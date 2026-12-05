@@ -13,15 +13,15 @@ from .synteny.command import add_mcscanx_parser, add_subcoli_parser
 TOOL_CLIS = {
     "busco": ("oggi.phylogeny.busco", "run_busco_cli"),
     "species-tree": ("oggi.phylogeny.species_tree", "run_species_tree_cli"),
-    "cdhit": ("oggi.tools.cdhit", "run_cdhit"),
-    "mmseqs": ("oggi.tools.mmseqs", "run_mmseqs_cli"),
-    "orthofinder": ("oggi.tools.orthofinder", "run_orthofinder_cli"),
+    "cdhit": ("oggi.clustering.cdhit", "run_cdhit"),
+    "mmseqs": ("oggi.clustering.mmseqs", "run_mmseqs_cli"),
+    "orthofinder": ("oggi.orthology.orthofinder", "run_orthofinder_cli"),
     "wgdi": ("oggi.synteny.wgdi", "run_wgdi_cli"),
 }
 
 
 def add_cluster_parser(sp):
-    from cluster_engine.cli import add_parser
+    from .clustering.cli import add_parser
     return add_parser(sp)
 
 
@@ -47,7 +47,7 @@ def command_parser(command):
 def main():
     argv = sys.argv[1:]
     if argv and argv[0] == "agents":
-        from oggi_agents.cli import main as agents_main
+        from .agents.entrypoints.tui import main as agents_main
         raise SystemExit(agents_main(argv[1:]))
     if argv and argv[0] in TOOL_CLIS:      # tool modules have their own CLI
         mod_name, func_name = TOOL_CLIS[argv[0]]
@@ -68,7 +68,7 @@ def main():
 
     for build in NATIVE_PARSERS.values():
         build(sp)
-    sp.add_parser("agents", help="open the GFA-Agent workbench for OGGI workflows")
+    sp.add_parser("agents", help="open the oggi agents terminal workbench")
 
     if len(argv) == 0:
         parser.print_help()

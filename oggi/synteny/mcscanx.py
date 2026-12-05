@@ -2,7 +2,7 @@ import os
 import shutil
 import subprocess
 import pandas as pd
-from oggi.synteny import windows as pre
+from oggi.preprocessing import agat as pre
 
 
 def _pair_prefix(file_1, file_2):

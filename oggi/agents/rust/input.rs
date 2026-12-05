@@ -1,0 +1,281 @@
+use crate::bridge::BridgeProcess;
+use crate::state::{AppState, Overlay};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
+use serde_json::{json, Value};
+use std::io;
+
+pub(crate) fn handle_key(
+    app: &mut AppState,
+    bridge: &mut BridgeProcess,
+    key: KeyEvent,
+) -> io::Result<()> {
+    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        if app.running {
+            bridge.send("cancel_current_turn", json!({}))?;
+        } else {
+            app.should_quit = true;
+        }
+        return Ok(());
+    }
+    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
+        bridge.send("query_command_palette", json!({ "query": "" }))?;
+        return Ok(());
+    }
+    match app.overlay {
+        Overlay::CommandPalette => return handle_palette_key(app, bridge, key),
+        Overlay::None => {}
+        _ => {
+            match key.code {
+                KeyCode::Esc => app.overlay = Overlay::None,
+                KeyCode::Char('q') => app.overlay = Overlay::None,
+                _ => {}
+            }
+            return Ok(());
+        }
+    }
+    match key.code {
+        KeyCode::Char(ch) => {
+            insert_char(app, ch);
+        }
+        KeyCode::Backspace => {
+            backspace(app);
+        }
+        KeyCode::Left => {
+            app.input_cursor = app.input_cursor.saturating_sub(1);
+        }
+        KeyCode::Right => {
+            app.input_cursor = (app.input_cursor + 1).min(app.input.chars().count());
+        }
+        KeyCode::Tab if app.input.starts_with('/') => {
+            bridge.send("query_command_palette", json!({ "query": app.input }))?;
+        }
+        KeyCode::Enter => submit_composer(app, bridge)?,
+        KeyCode::PageUp => scroll_transcript(app, 8),
+        KeyCode::PageDown => scroll_transcript_down(app, 8),
+        KeyCode::Home => {
+            app.scroll_offset = u16::MAX / 2;
+            app.stick_to_bottom = false;
+        }
+        KeyCode::End => follow_bottom(app),
+        KeyCode::Esc => {
+            app.input.clear();
+            app.input_cursor = 0;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn submit_composer(app: &mut AppState, bridge: &mut BridgeProcess) -> io::Result<()> {
+    let message = app.input.trim().to_string();
+    if message.is_empty() {
+        return Ok(());
+    }
+    app.input.clear();
+    app.input_cursor = 0;
+    follow_bottom(app);
+    bridge.send("submit_user_turn", json!({ "message": message }))
+}
+
+fn handle_palette_key(
+    app: &mut AppState,
+    bridge: &mut BridgeProcess,
+    key: KeyEvent,
+) -> io::Result<()> {
+    match key.code {
+        KeyCode::Esc => app.overlay = Overlay::None,
+        KeyCode::Up => {
+            if app.selected > 0 {
+                app.selected -= 1;
+            }
+        }
+        KeyCode::Down => {
+            if app.selected + 1 < app.palette_candidates.len() {
+                app.selected += 1;
+            }
+        }
+        KeyCode::Enter => {
+            if let Some(candidate) = app.palette_candidates.get(app.selected).cloned() {
+                dispatch_palette_candidate(app, bridge, &candidate)?;
+            }
+            app.overlay = Overlay::None;
+        }
+        KeyCode::Tab => {
+            if let Some(candidate) = app.palette_candidates.get(app.selected).cloned() {
+                apply_candidate_insert(app, &candidate)?;
+            }
+        }
+        KeyCode::Char(ch) => {
+            insert_char(app, ch);
+            bridge.send("query_command_palette", json!({ "query": app.input }))?;
+        }
+        KeyCode::Backspace => {
+            backspace(app);
+            bridge.send("query_command_palette", json!({ "query": app.input }))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn dispatch_palette_candidate(
+    app: &mut AppState,
+    bridge: &mut BridgeProcess,
+    candidate: &Value,
+) -> io::Result<()> {
+    let action = candidate
+        .get("action_on_enter")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if action == "insert" {
+        return apply_candidate_insert(app, candidate);
+    }
+    if action == "execute" {
+        if let Some(message) = candidate.get("insert_text").and_then(Value::as_str) {
+            if !message.is_empty() {
+                app.input.clear();
+                app.input_cursor = 0;
+                follow_bottom(app);
+                return bridge.send("submit_user_turn", json!({ "message": message }));
+            }
+        }
+    }
+    let kind = candidate
+        .get("command_kind")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let name = candidate.get("name").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "approve_run" => bridge.send(
+            "approve_permission",
+            json!({ "permission_type": "plan_execution" }),
+        ),
+        "show_results" | "open_result_path" => bridge.send("open_result_summary", json!({})),
+        "show_plan" => {
+            bridge.send("refresh_state", json!({}))?;
+            app.overlay = Overlay::PlanDetail;
+            Ok(())
+        }
+        "list_sessions" | "switch_session" | "rename_session" => {
+            bridge.send("list_sessions", json!({}))?;
+            app.overlay = Overlay::Sessions;
+            Ok(())
+        }
+        "list_runs" | "select_run" => {
+            bridge.send("list_runs", json!({}))?;
+            app.overlay = Overlay::Runs;
+            Ok(())
+        }
+        "show_settings" => {
+            app.overlay = Overlay::Settings;
+            bridge.send("refresh_state", json!({}))
+        }
+        "list_models" => {
+            app.overlay = Overlay::Settings;
+            bridge.send("submit_user_turn", json!({ "message": "/model list" }))
+        }
+        "select_model" => {
+            app.overlay = Overlay::None;
+            app.input = "/model select ".to_string();
+            app.input_cursor = app.input.chars().count();
+            Ok(())
+        }
+        "validate_model_profile" => {
+            app.overlay = Overlay::None;
+            app.input = "/model validate ".to_string();
+            app.input_cursor = app.input.chars().count();
+            Ok(())
+        }
+        "add_model_profile" | "edit_model_profile" => {
+            app.overlay = Overlay::Settings;
+            bridge.send("refresh_state", json!({}))
+        }
+        "set_skillenv_permission"
+        | "list_skillenv_environments"
+        | "select_skillenv_environment"
+        | "set_skill_runtime_environment" => {
+            app.overlay = Overlay::SkillEnv;
+            bridge.send("refresh_state", json!({}))
+        }
+        "show_tools" => {
+            app.overlay = Overlay::Tools;
+            bridge.send("refresh_state", json!({}))
+        }
+        "show_audit" => {
+            app.overlay = Overlay::Audit;
+            Ok(())
+        }
+        "exit" => {
+            app.should_quit = true;
+            Ok(())
+        }
+        _ if !name.is_empty() => {
+            bridge.send("submit_user_turn", json!({ "message": format!("/{name}") }))
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn apply_candidate_insert(app: &mut AppState, candidate: &Value) -> io::Result<()> {
+    let insert = candidate
+        .get("insert_text")
+        .and_then(Value::as_str)
+        .or_else(|| candidate.get("usage").and_then(Value::as_str))
+        .unwrap_or("");
+    if !insert.is_empty() {
+        app.input = insert.to_string();
+        app.input_cursor = app.input.chars().count();
+    }
+    app.overlay = Overlay::None;
+    Ok(())
+}
+
+fn insert_char(app: &mut AppState, ch: char) {
+    let byte_index = char_to_byte_index(&app.input, app.input_cursor);
+    app.input.insert(byte_index, ch);
+    app.input_cursor += 1;
+}
+
+fn backspace(app: &mut AppState) {
+    if app.input_cursor == 0 {
+        return;
+    }
+    let end = char_to_byte_index(&app.input, app.input_cursor);
+    let start = char_to_byte_index(&app.input, app.input_cursor - 1);
+    app.input.replace_range(start..end, "");
+    app.input_cursor -= 1;
+}
+
+fn char_to_byte_index(value: &str, char_index: usize) -> usize {
+    value
+        .char_indices()
+        .nth(char_index)
+        .map(|(index, _)| index)
+        .unwrap_or(value.len())
+}
+
+pub(crate) fn handle_mouse(app: &mut AppState, kind: MouseEventKind) {
+    match kind {
+        MouseEventKind::ScrollUp => scroll_transcript(app, 3),
+        MouseEventKind::ScrollDown => scroll_transcript_down(app, 3),
+        _ => {}
+    }
+}
+
+pub(crate) fn scroll_transcript(app: &mut AppState, amount: u16) {
+    app.scroll_offset = app.scroll_offset.saturating_add(amount);
+    app.stick_to_bottom = false;
+}
+
+fn scroll_transcript_down(app: &mut AppState, amount: u16) {
+    app.scroll_offset = app.scroll_offset.saturating_sub(amount);
+    if app.scroll_offset == 0 {
+        follow_bottom(app);
+    }
+}
+
+pub(crate) fn follow_bottom(app: &mut AppState) {
+    app.scroll_offset = 0;
+    app.stick_to_bottom = true;
+    app.unseen_message_count = 0;
+}

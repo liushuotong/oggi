@@ -152,7 +152,7 @@ conda install -c YOUR_CHANNEL -c conda-forge -c bioconda oggi
 
 ### Terminal agent
 
-Run `oggi agents` in the analysis directory to open the GFA-Agent Rust TUI.
+Run `oggi agents` in the analysis directory to open the Rust TUI for oggi agents.
 Use `oggi agents --workspace DIR` to select another directory. The TUI builds
 once with Cargo and reuses the cached executable. An existing OGGI TUI binary
 can be selected with `OGGI_AGENT_TUI_BIN`. The bridge uses the Python standard
@@ -1168,7 +1168,7 @@ Unified cluster tables use `gene_ID/assembly_ID/cluster_ID`. Numeric missing
 values are `NA` in TSV and `null` in JSON. Read identifiers as strings:
 
 ```python
-from cluster_engine.data import read_tsv
+from oggi.clustering.data import read_tsv
 
 scores = read_tsv(
     "runs/family_auto/scores.tsv",
@@ -1257,7 +1257,7 @@ a batch result includes status, completed runs, and the manifest path.
 <summary>Infer family HOGs directly</summary>
 
 ```python
-from cluster_engine.hog_tree import infer_hogs
+from oggi.clustering.hog_tree import infer_hogs
 
 result = infer_hogs(
     gene_tree="family.treefile",
@@ -1329,7 +1329,7 @@ assembly names are removed. For intentional standalone ABC clustering use
 `mcl edges.abc --abc -I 1.5 -o clusters.txt` directly.
 
 When updating a server checkout, synchronize the package and support modules
-together, including `cluster_engine/` and `orthofinder_hog/`. Updating only an
+together, including `oggi/clustering/` and `orthofinder_hog/`. Updating only an
 old wrapper can leave mismatched implementations. Historical performance or
 sample-specific import results are not validation of a new dataset.
 
@@ -1353,17 +1353,17 @@ real BUSCO/MAFFT/IQ-TREE or whole-proteome validation.
 | Location | Role |
 | --- | --- |
 | `oggi/cli.py` | Command registry for the console and agent |
-| `oggi/preprocessing.py` / `oggi/inputs.py` | Representative isoforms, protein extraction, assembly manifests |
+| `oggi/preprocessing/` / `oggi/inputs.py` | Representative isoforms, protein extraction, assembly manifests |
 | `oggi/family/` | Gene ID normalization and target-family identification |
 | `oggi/synteny/` | BED, window searches, collinear blocks, MCScanX and WGDI |
 | `oggi/phylogeny/` | BUSCO execution and species-tree inference |
-| `oggi/tools/` | CD-HIT, MMseqs2 and whole-proteome OrthoFinder wrappers |
+| `oggi/orthology/` | Whole-proteome OrthoFinder inference and conversion of existing results |
 | `oggi/matrices/` | Sequence, assembly and synteny matrices, MCL helpers |
-| `cluster_engine/` | Target-family clustering, evaluation, reporting and resume |
-| `oggi_agents/` | Terminal agent, Rust TUI and tool execution |
+| `oggi/clustering/` | CD-HIT and MMseqs2 wrappers, target-family clustering, evaluation, reporting and resume |
+| [oggi/agents/](oggi/agents/) | Terminal agent, model planner, local execution and Rust TUI |
 | `orthofinder_hog/` | Bundled OrthoFinder/ETE algorithms, licenses and provenance |
 | `reduce_rs/` / `subcoli_rs/` | Rust preprocessing tools and local synteny kernel |
-| `compat/` | Forwarders for Python modules published in v3.0.0 |
+| `legacy_imports/` | Former Python import names that forward to the current implementations |
 | `pyproject.toml` / `conda-recipe/meta.yaml` / `environment.yml` | Package, conda recipe, runtime environment |
 | `tests/` / `.github/workflows/` | Regression suite and CI |
 

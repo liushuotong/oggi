@@ -1,0 +1,64 @@
+"""Exchange JSONL commands and events with the Rust terminal."""
+import argparse
+import json
+from pathlib import Path
+import sys
+import threading
+
+from .agents.conversation import COMMANDS, Session
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--startup-config", required=True)
+    workspace = Path(json.loads(parser.parse_args().startup_config)["workspace"]).resolve(strict=True)
+    lock = threading.Lock()
+
+    def emit(event, payload):
+        with lock:
+            print(json.dumps({"event_type": event, "payload": payload}, ensure_ascii=False), flush=True)
+
+    session = Session(workspace, emit)
+    worker = None
+
+    def handle(message):
+        emit("turn_started", {})
+        try:
+            session.turn(message)
+        except Exception as exc:
+            emit("error", {"message": str(exc)})
+        finally:
+            emit("turn_completed", {})
+
+    try:
+        for line in sys.stdin:
+            obj = json.loads(line)
+            kind, data = obj["command_type"], obj.get("payload", {})
+            if kind == "shutdown":
+                break
+            if kind == "refresh_state":
+                session.snapshot()
+            elif kind == "query_command_palette":
+                query = data.get("query", "").lstrip("/")
+                emit("command_palette_update", {"candidates": [
+                    {"name": name, "description": desc, "usage": "/" + name, "insert_text": "/" + name +
+                     (" " if name in {"add", "workflow", "model"} else ""), "action_on_enter":
+                     "insert" if name in {"add", "workflow", "model"} else "execute"}
+                    for name, desc in COMMANDS.items() if name.startswith(query)]})
+            elif kind == "cancel_current_turn":
+                session.cancel.set()
+                emit("soft_interrupt_ack", {"message": "Cancelling the active turn…"})
+            elif kind == "submit_user_turn":
+                if worker and worker.is_alive():
+                    emit("error", {"message": "A turn is running. Ctrl-C cancels it."})
+                    continue
+                session.cancel.clear()
+                worker = threading.Thread(target=handle, args=(data["message"],), daemon=True)
+                worker.start()
+    finally:
+        session.cancel.set()
+        if worker:
+            worker.join(5)
+
+
+if __name__ == "__main__":
+    main()

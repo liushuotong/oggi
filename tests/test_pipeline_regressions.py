@@ -94,7 +94,7 @@ class UpstreamIntegrationTests(unittest.TestCase):
 
     def test_reduce_identify_subcoli_chain_with_mocked_external_tools(self):
         import oggi
-        import sub_collinearity_pre_process as pre
+        from oggi.preprocessing import agat as pre
         import gene_family_identification as gfi
         gffs,genomes,processed=[self.root/n for n in ('gff','genomes','processed')]
         for d in (gffs,genomes,processed): d.mkdir()
@@ -149,8 +149,8 @@ class ReduceFastModeTests(unittest.TestCase):
         return argparse.Namespace(**ns)
 
     def test_only_fast_enables_rust_even_with_engine_environment(self):
-        from oggi import preprocessing as oggi
-        import sub_collinearity_pre_process as pre
+        from oggi.preprocessing import reduce as oggi
+        from oggi.preprocessing import agat as pre
         parser = argparse.ArgumentParser()
         oggi.add_reduce_parser(parser.add_subparsers())
         argv = ['reduce', '--gff-dir', str(self.gffs), '--genome-dir', str(self.genomes), '-o', str(self.out)]
@@ -169,7 +169,7 @@ class ReduceFastModeTests(unittest.TestCase):
                 parser.parse_args(argv + [old])
 
     def test_windows_perl_is_launched_explicitly(self):
-        import sub_collinearity_pre_process as pre
+        from oggi.preprocessing import agat as pre
         paths = {'perl': r'C:\perl\perl.exe', 'agat_sp_keep_longest_isoform.pl': r'C:\AGAT tools\agat_sp_keep_longest_isoform.pl'}
         with patch.object(pre.os, 'name', 'nt'), \
              patch.object(pre.shutil, 'which', side_effect=paths.get), \
@@ -180,7 +180,7 @@ class ReduceFastModeTests(unittest.TestCase):
         self.assertFalse(run.call_args.kwargs['shell'])
 
     def test_rust_build_cache_changes_with_source(self):
-        from oggi import preprocessing as oggi
+        from oggi.preprocessing import reduce as oggi
         workspace = self.root / 'sources'
         workspace.mkdir()
         source = workspace / 'Cargo.toml'
@@ -192,8 +192,8 @@ class ReduceFastModeTests(unittest.TestCase):
             self.assertNotEqual(first, oggi._reduce_rs_cache(str(workspace)))
 
     def test_fast_mode_uses_rust_engine_and_skips_fasta_wrap(self):
-        from oggi import preprocessing as oggi
-        import sub_collinearity_pre_process as pre
+        from oggi.preprocessing import reduce as oggi
+        from oggi.preprocessing import agat as pre
         calls=[]
         def fake(cmd,shell=False,quiet=False): calls.append(cmd)
         def fake_fast(engine,keep,extract,bed,progress=None):
@@ -215,7 +215,7 @@ class ReduceFastModeTests(unittest.TestCase):
             self.assertTrue((self.out/('A'+ext)).is_file())
 
     def test_missing_engine_exits_with_build_instructions(self):
-        from oggi import preprocessing as oggi
+        from oggi.preprocessing import reduce as oggi
         with patch.object(oggi,'find_reduce_rs_engine',return_value=None):
             with self.assertRaises(SystemExit) as ctx:
                 oggi.run_reduce(self._args())
@@ -227,7 +227,7 @@ class ReduceFastModeTests(unittest.TestCase):
     def test_explicit_engine_dir_is_authoritative(self):
         """A bad --reduce-rs / $OGGI_REDUCE_RS must error, not silently use
         whatever engine happens to be installed."""
-        from oggi import preprocessing as oggi
+        from oggi.preprocessing import reduce as oggi
         empty=self.root/'empty-engine'; empty.mkdir()
         with self.assertRaises(SystemExit) as ctx:
             oggi.find_reduce_rs_engine(explicit=str(empty))
@@ -246,8 +246,8 @@ class ReduceFastModeTests(unittest.TestCase):
         """--fast must issue the same three steps with the same arguments as the
         AGAT path; the Rust engine additionally needs --force on keep_longest
         (it refuses to overwrite by default, like AGAT does)."""
-        from oggi import preprocessing as oggi
-        import sub_collinearity_pre_process as pre
+        from oggi.preprocessing import reduce as oggi
+        from oggi.preprocessing import agat as pre
         def norm(cmds):
             out=[]
             for c in cmds:

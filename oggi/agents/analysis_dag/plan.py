@@ -1,0 +1,57 @@
+"""Define, validate and display ordered workflow steps."""
+from pathlib import Path
+import shlex
+
+import oggi
+from ..tools import registry as tools
+from ..tools.member_identification import blast
+
+def step(tool, args, inputs=(), outputs=(), stdout=None):
+    return dict(tool=tool, args=list(map(str, args)), inputs=list(map(str, inputs)),
+                outputs=list(map(str, outputs)), stdout=str(stdout) if stdout else None)
+
+
+def parse(parser, args):
+    def invalid(message):
+        raise ValueError(f"{parser.prog}: {message}")
+    parser.error = invalid
+    if any(arg in ("-h", "--help") for arg in args):
+        invalid("use /help TOOL to inspect usage")
+    return parser.parse_args(args)
+
+
+def validate(steps):
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("A plan needs at least one step.")
+    result = []
+    for raw in steps:
+        if not isinstance(raw, dict) or set(raw) - {"tool", "args", "inputs", "outputs", "stdout"}:
+            raise ValueError("Invalid step fields.")
+        tool = raw.get("tool")
+        if tool not in tools.names():
+            raise ValueError(f"Unknown tool: {tool}")
+        for field in ("args", "inputs", "outputs"):
+            value = raw.get(field, [] if field != "args" else None)
+            if not isinstance(value, list) or any(not isinstance(v, str) or not v or "\0" in v for v in value):
+                raise ValueError(f"{tool}: {field} must contain strings")
+        dest = raw.get("stdout")
+        if dest is not None and (not isinstance(dest, str) or not dest or "\0" in dest):
+            raise ValueError(f"{tool}: invalid stdout file")
+        inputs = list(raw.get("inputs", []))
+        outputs = list(raw.get("outputs", []))
+        if tool not in tools.EXTERNAL:
+            args = parse(oggi.command_parser(tool), raw["args"])
+            if tool == "cluster":
+                selection = str(Path(args.output) / "selection.json")
+                if selection not in outputs:
+                    outputs.append(selection)
+        if tool in blast.SEARCH_COMMANDS:
+            blast.bind_files(tool, raw["args"], inputs, outputs)
+        result.append(step(tool, raw["args"], inputs, outputs, dest))
+    return result
+
+
+def display(s):
+    prefix = [] if s["tool"] in tools.EXTERNAL else ["oggi"]
+    cmd = shlex.join([*prefix, s["tool"], *s["args"]])
+    return cmd + (" > " + shlex.quote(s["stdout"]) if s["stdout"] else "")

@@ -16,8 +16,8 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertEqual(match.group(1), oggi.__version__)
 
     def test_legacy_imports_share_the_canonical_module(self):
-        compat = Path(__file__).resolve().parents[1] / "compat"
-        for path in sorted(compat.glob("*.py")):
+        legacy_imports = Path(__file__).resolve().parents[1] / "legacy_imports"
+        for path in sorted(legacy_imports.glob("*.py")):
             with self.subTest(module=path.stem):
                 module = import_module(path.stem)
                 self.assertTrue(module.__name__.startswith("oggi."))

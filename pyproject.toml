@@ -65,21 +65,21 @@ py-modules = [
 ]
 
 [tool.setuptools.package-dir]
-"" = "compat"
+"" = "legacy_imports"
 oggi = "oggi"
-oggi_agents = "oggi_agents"
-cluster_engine = "cluster_engine"
+oggi_agents = "legacy_imports/oggi_agents"
+cluster_engine = "legacy_imports/cluster_engine"
 orthofinder_hog = "orthofinder_hog"
 reduce_rs = "reduce_rs"
 
 [tool.setuptools.packages.find]
-where = ["."]
+where = [".", "legacy_imports"]
 namespaces = false
 include = ["oggi", "oggi.*", "oggi_agents*", "cluster_engine*", "orthofinder_hog*", "reduce_rs*"]
 exclude = ["reduce_rs.target*"]
 
 [tool.setuptools.package-data]
-oggi_agents = ["skills/*.md", "tui/Cargo.toml", "tui/Cargo.lock", "tui/*.rs"]
+"oggi.agents" = ["specs/analysis/skills/*/*/*.skill.md", "Cargo.toml", "Cargo.lock", "rust/*.rs"]
 orthofinder_hog = ["LICENSE", "README.md", "PROVENANCE.json"]
 reduce_rs = ["Cargo.toml", "Cargo.lock", "README.md", "*/Cargo.toml", "*/src/*.rs", "*/tests/*.rs"]
 

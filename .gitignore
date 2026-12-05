@@ -25,4 +25,4 @@ conda-bld/
 
 # Local macOS metadata and private source archive
 .DS_Store
-/GFA-Agent-dev.zip
+/*-Agent-dev.zip
