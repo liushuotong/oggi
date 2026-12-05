@@ -260,7 +260,7 @@ def parse_families(results_dir, level="N0", parsed_output=None):
         detail.to_csv(os.path.join(destination, level + ".metadata.long.tsv"), sep="\t", index=False)
     return long
 
-def run_orthofinder_cli():
+def build_parser():
     p = argparse.ArgumentParser(
         prog="orthofinder_process",
         description="Run OrthoFinder and parse families (N0 HOG by default)",
@@ -290,6 +290,11 @@ def run_orthofinder_cli():
                    help="HOG node (N0, N1, ...), all for separate available HOG tables, or OG")
     p.add_argument("--list-levels", action="store_true", help="list available HOG files without parsing")
     p.add_argument("--parsed-output", help="directory for converted tables (separate from inference -o)")
+    return p
+
+
+def run_orthofinder_cli():
+    p = build_parser()
     args = p.parse_args()
     if args.level != "all":
         _validate_level(args.level)

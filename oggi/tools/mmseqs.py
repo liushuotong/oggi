@@ -108,7 +108,7 @@ def run_mmseqs_search(query_fasta, target_fasta=None, out_m8=None,
     df = df.sort_values("bitscore", ascending=False).reset_index(drop=True)
     return df
 
-def run_mmseqs_cli():
+def build_parser():
     p = argparse.ArgumentParser(
         prog="mmseqs_process",
         description="Run MMseqs2 (easy-cluster/easy-linclust/easy-search) and parse",
@@ -137,6 +137,11 @@ def run_mmseqs_cli():
     p.add_argument("--keep-self", action="store_true",
                    help="keep self hits in search output")
     p.add_argument("--keep-tmp", action="store_true")
+    return p
+
+
+def run_mmseqs_cli():
+    p = build_parser()
     args = p.parse_args()
 
     gene_to_assembly = None

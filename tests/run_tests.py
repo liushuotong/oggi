@@ -10,6 +10,8 @@ def exit_code(result):
 
 def main():
     directory = Path(__file__).resolve().parent
+    # Exercise the installed compatibility import names in source-only runs too.
+    sys.path.insert(0, str(directory.parent / "compat"))
     suite = unittest.defaultTestLoader.discover(str(directory), pattern='test_*.py')
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     code = exit_code(result)

@@ -112,7 +112,7 @@ def main_identification(assembly_file_dict, hmm_dict, ref_seq_dict,
         sorted_id: set of all member gene IDs
         family_fasta: path of gene_family.fa
     """
-    from gene_id_utils import prepare_gene_inputs
+    from oggi.family.identifiers import prepare_gene_inputs
     rows = []
     for assembly, pep in assembly_file_dict:
         row = {"assembly": assembly, "pep": pep}

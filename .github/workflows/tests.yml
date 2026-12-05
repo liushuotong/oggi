@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install Python test dependencies
-        run: python -m pip install numpy pandas biopython -r requirements-metrics.txt
+        run: python -m pip install -e .
       - name: Prepare Rust toolchain
         run: rustup toolchain install stable --profile minimal
       - name: Test and build subcoli native library
@@ -25,6 +25,6 @@ jobs:
           cargo +stable test --locked --manifest-path subcoli_rs/Cargo.toml
           cargo +stable build --release --locked --manifest-path subcoli_rs/Cargo.toml
       - name: Verify Python can load the Rust backend
-        run: python -B -c "import collinearity; assert collinearity.resolve_backend('rust') == 'rust'"
+        run: python -B -c "from oggi.synteny import blocks; assert blocks.resolve_backend('rust') == 'rust'"
       - name: Run all tests with no skips allowed
         run: python -B tests/run_tests.py

@@ -11,7 +11,7 @@ from .data import json_write, partition, tsv
 
 
 def resolve_results(directory):
-    from orthofinder_process import find_results_dir, available_hog_levels
+    from oggi.tools.orthofinder import find_results_dir, available_hog_levels
     root = Path(find_results_dir(directory))
     # Some downloaded exports wrap the results in a directory with this name.
     # Inspect only this one known level, and never replace a populated HOG set.
@@ -28,7 +28,7 @@ def node_scope(results, level, table, required=False):
             raise ValueError('exported HOG results require Species_Tree/SpeciesTree_rooted_node_labels.txt')
         return dict(status='not_verified', reason='node-labelled species tree not supplied', leaves=[])
     from Bio import Phylo
-    from orthofinder_process import _FASTA_SUFFIXES
+    from oggi.tools.orthofinder import _FASTA_SUFFIXES
     tree = Phylo.read(str(path), 'newick')
     def assembly_name(value):
         for suffix in _FASTA_SUFFIXES:

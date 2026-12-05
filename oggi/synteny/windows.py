@@ -3,7 +3,7 @@ import os
 import shutil
 from Bio import SeqIO
 import subprocess
-import gene_family_identification as gfi
+from oggi.family import identification as gfi
 import pandas as pd
 
 EXTS = (".pep", ".fa", ".fasta")
@@ -193,7 +193,7 @@ def seq_BLASTP_for_collinearity(assembly_file_dict, evalue_blastp, gene_family_s
             raise FileNotFoundError(f"bed not found: {bed_path}")
 
         by_chr = {}
-        from bed_utils import read_bed
+        from oggi.synteny.bed import read_bed
         bed = read_bed(bed_path)
         for r in bed.to_dict('records'):
             by_chr.setdefault(r['chr'], []).append((int(r['start']), r['gene_id']))

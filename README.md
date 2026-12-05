@@ -150,6 +150,42 @@ conda install -c YOUR_CHANNEL -c conda-forge -c bioconda oggi
 | `oggi orthofinder` | Complete proteomes or an existing result | OrthoFinder analysis or HOG table conversion |
 | `oggi cdhit / mmseqs / wgdi / mcscanx` | Wrapper-specific inputs | Tool-specific outputs and converted tables |
 
+### Terminal agent
+
+Run `oggi agents` in the analysis directory to open the GFA-Agent Rust TUI.
+Use `oggi agents --workspace DIR` to select another directory. The TUI builds
+once with Cargo and reuses the cached executable. An existing OGGI TUI binary
+can be selected with `OGGI_AGENT_TUI_BIN`. The bridge uses the Python standard
+library. No web server starts.
+
+Type the task directly in the conversation. For natural-language planning, set
+`OPENAI_COMPATIBLE_BASE_URL` to the provider's API base (including its version
+prefix if required), `OPENAI_COMPATIBLE_MODEL`, and, for authenticated services,
+`OPENAI_COMPATIBLE_API_KEY` before launch. Local compatible endpoints may omit
+the key. The planner can request installed tool usage, directory listings in
+the workspace and a bounded preview of recorded outputs. These observations
+and the conversation are sent to the configured endpoint on demand.
+
+The command palette (Ctrl+P) and manual drafts also work offline. Inside the TUI:
+
+```text
+/workflow family --gff-dir gff --genome-dir genomes --hmm family.hmm --ref refs.faa -o results
+/plan
+/run
+/add blastp -query refs.faa -subject results/family/gene_family.fa -outfmt 6 -out hits.tsv
+/run
+/results
+```
+
+The family recipe chains reduce, identify, subcoli and cluster. The phylogeny
+recipe uses BUSCO and species-tree. The combined recipe feeds the resulting
+species tree to cluster. All accept an existing reduce manifest. Each native
+OGGI command is also available individually with its original arguments.
+Use `/tools` to list the independent programs, `/help TOOL` for installed
+usage and `/clear` to discard a draft. Relative paths use the workspace as
+their base. Each execution writes the reviewed arguments, step status,
+declared outputs and per-step logs under `.oggi/agent-runs/`.
+
 Use `oggi <command> -h` for the current arguments. From an uninstalled source
 checkout, use `python oggi.py <command> ...` in the configured environment.
 
@@ -364,7 +400,8 @@ oggi subcoli \
 | `rust` | Require a compatible prebuilt library; fail early if unavailable |
 
 Discovery checks an explicit `OGGI_SUBCOLI_LIB` filename, the directory containing
-`collinearity.py`, then `subcoli_rs/target/release`. Library names are
+`oggi/synteny/blocks.py`, the package parent (the old library location), then
+`subcoli_rs/target/release` under that parent. Library names are
 `liboggi_subcoli.so`, `liboggi_subcoli.dylib`, or `oggi_subcoli.dll`.
 An invalid explicit override fails even in auto mode. Builds are specific to
 the OS and architecture, and the C ABI is versioned.
@@ -1188,7 +1225,7 @@ on Python's import path.
 <summary>Run one BUSCO assembly or a batch</summary>
 
 ```python
-from busco_process import run_busco, run_busco_batch
+from oggi.phylogeny.busco import run_busco, run_busco_batch
 
 single = run_busco(
     input_file="proteomes/sample_A.faa",
@@ -1301,10 +1338,10 @@ sample-specific import results are not validation of a new dataset.
 Tests follow the installed dependencies and native build steps used by CI:
 
 ```bash
-python -m pip install numpy pandas biopython -r requirements-metrics.txt
+python -m pip install -e .
 cargo test --locked --manifest-path subcoli_rs/Cargo.toml
 cargo build --release --locked --manifest-path subcoli_rs/Cargo.toml
-python -B -c "import collinearity; assert collinearity.resolve_backend('rust') == 'rust'"
+python -B -c "from oggi.synteny import blocks; assert blocks.resolve_backend('rust') == 'rust'"
 python -B tests/run_tests.py
 ```
 
@@ -1315,16 +1352,26 @@ real BUSCO/MAFFT/IQ-TREE or whole-proteome validation.
 
 | Location | Role |
 | --- | --- |
-| `oggi.py` | Console entry point and pipeline dispatch |
-| `busco_process.py` / `species_tree.py` | BUSCO execution and species-tree workflow |
-| `gene_id_utils.py` / `gene_family_identification.py` | ID normalization and identification |
-| `sub_collinearity*.py` / `collinearity.py` / `subcoli_rs/` | Window searches and Python/Rust DP |
-| `cluster_engine/` | Adapters, evidence, evaluation, reports, resume |
-| `orthofinder_hog/` | Bundled OrthoFinder/ETE algorithms and provenance |
-| `reduce_rs/` | Optional Rust preprocessing tools and packaged sources |
-| `MCL_matrix.py` / `BLASTP_process.py` | Legacy helpers; unified cluster uses its own graph construction |
+| `oggi/cli.py` | Command registry for the console and agent |
+| `oggi/preprocessing.py` / `oggi/inputs.py` | Representative isoforms, protein extraction, assembly manifests |
+| `oggi/family/` | Gene ID normalization and target-family identification |
+| `oggi/synteny/` | BED, window searches, collinear blocks, MCScanX and WGDI |
+| `oggi/phylogeny/` | BUSCO execution and species-tree inference |
+| `oggi/tools/` | CD-HIT, MMseqs2 and whole-proteome OrthoFinder wrappers |
+| `oggi/matrices/` | Sequence, assembly and synteny matrices, MCL helpers |
+| `cluster_engine/` | Target-family clustering, evaluation, reporting and resume |
+| `oggi_agents/` | Terminal agent, Rust TUI and tool execution |
+| `orthofinder_hog/` | Bundled OrthoFinder/ETE algorithms, licenses and provenance |
+| `reduce_rs/` / `subcoli_rs/` | Rust preprocessing tools and local synteny kernel |
+| `compat/` | Forwarders for Python modules published in v3.0.0 |
 | `pyproject.toml` / `conda-recipe/meta.yaml` / `environment.yml` | Package, conda recipe, runtime environment |
 | `tests/` / `.github/workflows/` | Regression suite and CI |
+
+The installed `oggi` command, `python -m oggi` and the checkout launcher
+`python oggi.py` share the same dispatcher. Existing installed Python imports
+such as `from busco_process import run_busco` continue to resolve to the same
+implementation. In a source checkout, install with `python -m pip install -e .`
+to enable the old top-level import names.
 
 The former BUSCO, species-tree, cluster/metric, family-HOG, HOG-import, and
 subcoli guides have been merged into this README. Separate documents remain

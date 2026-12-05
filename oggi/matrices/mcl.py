@@ -3,9 +3,9 @@ import subprocess
 import tempfile
 import numpy as np
 import pandas as pd
-import assembly_matrix as am
-import BLASTP_process as bp
-import collinearity_matrix as cm
+from oggi.matrices import assembly as am
+from oggi.matrices import blastp as bp
+from oggi.matrices import collinearity as cm
 
 
 def create_mcl_matrix(seq_file, blastp_output_file, sorted_id,

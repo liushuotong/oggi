@@ -1,7 +1,7 @@
 import os
 import numpy as np
 import pandas as pd
-import collinearity as coli
+from oggi.synteny import blocks as coli
 
 BLAST6_COLS = ["qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
                "qstart", "qend", "sstart", "send", "evalue", "bitscore"]
@@ -10,7 +10,7 @@ BLAST6_COLS = ["qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
 def load_bed(bed_path):
     """Read an AGAT bed: chr,start,end,gene_id(,score,strand,...).
     Returns a DataFrame."""
-    from bed_utils import read_bed
+    from oggi.synteny.bed import read_bed
     return read_bed(bed_path)[['chr', 'start', 'end', 'gene_id']]
 
 

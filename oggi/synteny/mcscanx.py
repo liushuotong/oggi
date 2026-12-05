@@ -2,7 +2,7 @@ import os
 import shutil
 import subprocess
 import pandas as pd
-import sub_collinearity_pre_process as pre
+from oggi.synteny import windows as pre
 
 
 def _pair_prefix(file_1, file_2):

@@ -81,7 +81,7 @@ def process_cdhit_result(cluster_file, gene_to_assembly):
         df["assembly_ID"] = df["gene_ID"].map(gene_to_assembly)
     return df[["gene_ID", "ogg_cluster", "assembly_ID"]]
 
-def run_cdhit():
+def build_parser():
     p = argparse.ArgumentParser(
         prog="cdhit_process",
         description="Run cd-hit and parse .clstr into gene_ID/ogg_cluster/assembly_ID table",
@@ -121,6 +121,11 @@ def run_cdhit():
     p.add_argument("--out-tsv", dest="out_tsv", default=None,
                    help="output table path (default: <o>.clstr.tsv)")
 
+    return p
+
+
+def run_cdhit():
+    p = build_parser()
     args = p.parse_args()
 
     cdhit(

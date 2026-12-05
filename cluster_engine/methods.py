@@ -162,7 +162,7 @@ def hogs(context):
 
 
 def _hogs(context):
-    from orthofinder_process import parse_hogs, write_fasttree_config
+    from oggi.tools.orthofinder import parse_hogs, write_fasttree_config
     from .hog_import import resolve_results, node_scope, import_targets
     args, runner = context['args'], context['runner']
     cached = context.get('cached_hog_source')
@@ -381,7 +381,7 @@ def build_graph_edges(method, params, context):
     if method in ('weighted-mcl', 'weighted-louvain'):
         args = context['args']
         if args.collinear_pairs:
-            from collinearity_matrix import parse_collinearity_pairs
+            from oggi.matrices.collinearity import parse_collinearity_pairs
             pairs = parse_collinearity_pairs(args.collinear_pairs)
             for a, b in pairs.itertuples(index=False, name=None):
                 pair = tuple(sorted((a, b)))
@@ -389,7 +389,7 @@ def build_graph_edges(method, params, context):
                     edges[pair] *= context['config']['synteny_boost']
             factors.append('observed synteny boost; unobserved neutral; no inferred negatives')
         if args.tree:
-            from assembly_matrix import load_assembly_distances, distance_weight, resolve_tau, read_tree
+            from oggi.matrices.assembly import load_assembly_distances, distance_weight, resolve_tau, read_tree
             stack = [read_tree(args.tree)]
             while stack:
                 node = stack.pop()

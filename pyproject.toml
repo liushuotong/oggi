@@ -57,7 +57,6 @@ py-modules = [
   "MCL_matrix",
   "mcscan_all_vs_all",
   "mmseqs_process",
-  "oggi",
   "orthofinder_process",
   "species_tree",
   "sub_collinearity_pre_process",
@@ -65,13 +64,24 @@ py-modules = [
   "wgdi_all_vs_all",
 ]
 
+[tool.setuptools.package-dir]
+"" = "compat"
+oggi = "oggi"
+oggi_agents = "oggi_agents"
+cluster_engine = "cluster_engine"
+orthofinder_hog = "orthofinder_hog"
+reduce_rs = "reduce_rs"
+
 [tool.setuptools.packages.find]
-include = ["cluster_engine*", "orthofinder_hog*", "reduce_rs*"]
+where = ["."]
+namespaces = false
+include = ["oggi", "oggi.*", "oggi_agents*", "cluster_engine*", "orthofinder_hog*", "reduce_rs*"]
 exclude = ["reduce_rs.target*"]
 
 [tool.setuptools.package-data]
+oggi_agents = ["skills/*.md", "tui/Cargo.toml", "tui/Cargo.lock", "tui/*.rs"]
 orthofinder_hog = ["LICENSE", "README.md", "PROVENANCE.json"]
 reduce_rs = ["Cargo.toml", "Cargo.lock", "README.md", "*/Cargo.toml", "*/src/*.rs", "*/tests/*.rs"]
 
 [tool.setuptools.dynamic]
-version = { attr = "oggi.__version__" }
+version = { attr = "oggi._version.__version__" }

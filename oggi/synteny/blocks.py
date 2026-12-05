@@ -25,9 +25,10 @@ def _native_library():
     explicit = os.environ.get("OGGI_SUBCOLI_LIB")
     name = ("oggi_subcoli.dll" if sys.platform == "win32" else
             "liboggi_subcoli.dylib" if sys.platform == "darwin" else "liboggi_subcoli.so")
-    root = Path(__file__).resolve().parent
+    module_dir = Path(__file__).resolve().parent
+    root = module_dir.parents[1]
     candidates = ([Path(explicit)] if explicit else
-                  [root / name, root / "subcoli_rs" / "target" / "release" / name])
+                  [module_dir / name, root / name, root / "subcoli_rs" / "target" / "release" / name])
     for path in candidates:
         if not path.is_file():
             continue

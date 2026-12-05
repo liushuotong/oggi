@@ -1,0 +1,82 @@
+"""OGGI command registry and dispatch shared by the CLI and terminal agent."""
+import argparse
+import importlib
+import sys
+
+from . import __version__
+from .family.command import add_identify_parser
+from .preprocessing import add_reduce_parser
+from .synteny.command import add_mcscanx_parser, add_subcoli_parser
+
+# pass-through subcommands: (module, entry function); all remaining
+# arguments are handed to that module's own argparse
+TOOL_CLIS = {
+    "busco": ("oggi.phylogeny.busco", "run_busco_cli"),
+    "species-tree": ("oggi.phylogeny.species_tree", "run_species_tree_cli"),
+    "cdhit": ("oggi.tools.cdhit", "run_cdhit"),
+    "mmseqs": ("oggi.tools.mmseqs", "run_mmseqs_cli"),
+    "orthofinder": ("oggi.tools.orthofinder", "run_orthofinder_cli"),
+    "wgdi": ("oggi.synteny.wgdi", "run_wgdi_cli"),
+}
+
+
+def add_cluster_parser(sp):
+    from cluster_engine.cli import add_parser
+    return add_parser(sp)
+
+
+# Shared by the native CLI and the agent planner so they validate identical options.
+NATIVE_PARSERS = {
+    "reduce": add_reduce_parser,
+    "identify": add_identify_parser,
+    "subcoli": add_subcoli_parser,
+    "cluster": add_cluster_parser,
+    "mcscanx": add_mcscanx_parser,
+}
+
+
+def command_parser(command):
+    if command in TOOL_CLIS:
+        parser = importlib.import_module(TOOL_CLIS[command][0]).build_parser()
+    else:
+        parser = NATIVE_PARSERS[command](argparse.ArgumentParser().add_subparsers())
+    parser.prog = "oggi " + command
+    return parser
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv and argv[0] == "agents":
+        from oggi_agents.cli import main as agents_main
+        raise SystemExit(agents_main(argv[1:]))
+    if argv and argv[0] in TOOL_CLIS:      # tool modules have their own CLI
+        mod_name, func_name = TOOL_CLIS[argv[0]]
+        mod = importlib.import_module(mod_name)
+        sys.argv = [sys.argv[0] + " " + argv[0]] + argv[1:]
+        getattr(mod, func_name)()
+        return
+
+    parser = argparse.ArgumentParser(
+        prog="oggi",
+        description="OGGI pangenome pipeline: reduce -> identify -> subcoli -> cluster\n"
+                    "BUSCO phylogeny: busco -> species-tree\n"
+                    "tool wrappers (own CLI): cdhit | mmseqs | orthofinder | wgdi | mcscanx",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-v", "--version", action="version",
+                        version="oggi " + __version__)
+    sp = parser.add_subparsers(dest="module", metavar="<module>")
+
+    for build in NATIVE_PARSERS.values():
+        build(sp)
+    sp.add_parser("agents", help="open the GFA-Agent workbench for OGGI workflows")
+
+    if len(argv) == 0:
+        parser.print_help()
+        sys.exit(0)
+    args = parser.parse_args(argv)
+    if not hasattr(args, "func"):
+        parser.print_help()
+        sys.exit(1)
+    result = args.func(args)
+    if args.module == 'cluster' and isinstance(result, dict) and result.get('status') == 'failed':
+        sys.exit(2)

@@ -149,7 +149,7 @@ class ReduceFastModeTests(unittest.TestCase):
         return argparse.Namespace(**ns)
 
     def test_only_fast_enables_rust_even_with_engine_environment(self):
-        import oggi
+        from oggi import preprocessing as oggi
         import sub_collinearity_pre_process as pre
         parser = argparse.ArgumentParser()
         oggi.add_reduce_parser(parser.add_subparsers())
@@ -180,7 +180,7 @@ class ReduceFastModeTests(unittest.TestCase):
         self.assertFalse(run.call_args.kwargs['shell'])
 
     def test_rust_build_cache_changes_with_source(self):
-        import oggi
+        from oggi import preprocessing as oggi
         workspace = self.root / 'sources'
         workspace.mkdir()
         source = workspace / 'Cargo.toml'
@@ -192,7 +192,7 @@ class ReduceFastModeTests(unittest.TestCase):
             self.assertNotEqual(first, oggi._reduce_rs_cache(str(workspace)))
 
     def test_fast_mode_uses_rust_engine_and_skips_fasta_wrap(self):
-        import oggi
+        from oggi import preprocessing as oggi
         import sub_collinearity_pre_process as pre
         calls=[]
         def fake(cmd,shell=False,quiet=False): calls.append(cmd)
@@ -215,7 +215,7 @@ class ReduceFastModeTests(unittest.TestCase):
             self.assertTrue((self.out/('A'+ext)).is_file())
 
     def test_missing_engine_exits_with_build_instructions(self):
-        import oggi
+        from oggi import preprocessing as oggi
         with patch.object(oggi,'find_reduce_rs_engine',return_value=None):
             with self.assertRaises(SystemExit) as ctx:
                 oggi.run_reduce(self._args())
@@ -227,7 +227,7 @@ class ReduceFastModeTests(unittest.TestCase):
     def test_explicit_engine_dir_is_authoritative(self):
         """A bad --reduce-rs / $OGGI_REDUCE_RS must error, not silently use
         whatever engine happens to be installed."""
-        import oggi
+        from oggi import preprocessing as oggi
         empty=self.root/'empty-engine'; empty.mkdir()
         with self.assertRaises(SystemExit) as ctx:
             oggi.find_reduce_rs_engine(explicit=str(empty))
@@ -246,7 +246,7 @@ class ReduceFastModeTests(unittest.TestCase):
         """--fast must issue the same three steps with the same arguments as the
         AGAT path; the Rust engine additionally needs --force on keep_longest
         (it refuses to overwrite by default, like AGAT does)."""
-        import oggi
+        from oggi import preprocessing as oggi
         import sub_collinearity_pre_process as pre
         def norm(cmds):
             out=[]

@@ -11,7 +11,7 @@ BLAST6_COLS = ["qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
                "qstart", "qend", "sstart", "send", "evalue", "bitscore"]
 
 def read_agat_bed(bed_path):
-    from bed_utils import read_bed
+    from oggi.synteny.bed import read_bed
     return read_bed(bed_path)
 
 
@@ -185,7 +185,7 @@ def run_all_vs_all(pep_dir, bed_dir, out_dir, threads=8, process=8,
     comb.to_csv(out_tsv, sep="\t", index=False)
     return comb
 
-def run_wgdi_cli():
+def build_parser():
     p = argparse.ArgumentParser(
         prog="wgdi_all_vs_all",
         description="Run wgdi -icl for all assembly pairs and parse anchors",
@@ -200,6 +200,11 @@ def run_wgdi_cli():
     p.add_argument("--score", type=int, default=100)
     p.add_argument("--include-self", action="store_true")
     p.add_argument("--keep-tmp", action="store_true")
+    return p
+
+
+def run_wgdi_cli():
+    p = build_parser()
     args = p.parse_args()
 
     comb = run_all_vs_all(args.pep_dir, args.bed_dir, args.out_dir,

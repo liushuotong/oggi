@@ -259,18 +259,8 @@ def run(args):
         raise ValueError('output must not contain original input files')
     versions = tool_versions()
     project_root = Path(__file__).parents[1]
-    top_level_modules = (
-        'assembly_matrix.py', 'bed_utils.py', 'BLASTP_process.py',
-        'busco_process.py', 'cdhit_process.py', 'collinearity_matrix.py',
-        'collinearity.py', 'gene_family_identification.py', 'MCL_matrix.py',
-        'mcscan_all_vs_all.py', 'mmseqs_process.py', 'oggi.py',
-        'orthofinder_process.py', 'species_tree.py',
-        'sub_collinearity_pre_process.py', 'sub_collinearity.py',
-        'wgdi_all_vs_all.py',
-    )
     code_files = list(Path(__file__).parent.glob('*.py'))
-    code_files += [project_root / name for name in top_level_modules
-                   if (project_root / name).is_file()]
+    code_files += list((project_root / 'oggi').rglob('*.py'))
     code_files += list((project_root / 'orthofinder_hog').glob('*.py'))
     identity = {'inputs': hashes, 'config': config, 'tools': versions,
                 'code': {str(p.relative_to(project_root)): digest(p)

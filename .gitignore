@@ -15,9 +15,14 @@ conda-bld/
 .vscode/
 /results/
 /runs/
+/.oggi/agent-runs/
 /tmp/
 
 # Rust workspace (reduce_rs): keep sources, tests, Cargo manifests and
 # Cargo.lock; build artifacts stay local
 /reduce_rs/target/
 /subcoli_rs/target/
+
+# Local macOS metadata and private source archive
+.DS_Store
+/GFA-Agent-dev.zip
