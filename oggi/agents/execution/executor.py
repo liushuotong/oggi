@@ -9,6 +9,7 @@ import tempfile
 
 import oggi
 from ..analysis_dag.plan import display, parse, validate
+from ..analysis_dag.readiness import inspect_plan
 from ..tools import registry as tools
 
 def write_record(path, record):
@@ -25,6 +26,16 @@ def execute(steps, workspace, cancel, progress):
     record = {"workspace": str(workspace), "oggi_version": oggi.__version__, "status": "running",
               "steps": [dict(step, status="pending") for step in steps]}
     manifest = folder / "run.json"
+    report = inspect_plan(steps, workspace)
+    record["preflight"] = report
+    if report["issues"]:
+        record["status"] = "blocked"
+        for issue in report["issues"]:
+            item = record["steps"][issue["step"] - 1]
+            item["status"] = "blocked"
+            item["error"] = "\n".join(filter(None, (item.get("error"), issue["message"])))
+        write_record(manifest, record)
+        return manifest, record
     write_record(manifest, record)
     for i, item in enumerate(record["steps"], 1):
         temp = None

@@ -32,7 +32,6 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
         Overlay::Results => draw_results(frame, centered_rect(82, 78, size), app),
         Overlay::PlanDetail => draw_plan_detail(frame, centered_rect(86, 78, size), app),
         Overlay::Settings => draw_settings(frame, centered_rect(78, 68, size), app),
-        Overlay::SkillEnv => draw_skillenv(frame, centered_rect(82, 72, size), app),
         Overlay::Tools => draw_tools(frame, centered_rect(86, 78, size), app),
         Overlay::Audit => draw_audit(frame, centered_rect(76, 62, size), app),
         Overlay::Sessions => draw_simple_overlay(
@@ -362,19 +361,10 @@ fn draw_plan_detail(frame: &mut Frame, area: Rect, app: &AppState) {
 fn draw_settings(frame: &mut Frame, area: Rect, app: &AppState) {
     let settings_detail = settings_detail_lines(&app.settings_payload);
     let body = format!(
-        "Model: {}\nAI review: {}\nOutput root: {}\n\n{}\n{}\nUse /model, /review, /output-dir, /skillenv from the command palette.",
+        "Model: {}\nAI review: {}\nOutput root: {}\n\n{}\n{}\nUse /model to choose the session model.",
         app.model, app.ai_review, app.output_root, app.settings_message, settings_detail
     );
     draw_simple_overlay(frame, area, "Settings", &body);
-}
-
-fn draw_skillenv(frame: &mut Frame, area: Rect, app: &AppState) {
-    let body = format!(
-        "SkillEnv permission: {}\n\nPending permissions: {}\n\nUse /skillenv allow manual|plan-only|trusted|full.\nFull still means registered SkillEnv tools only.",
-        app.skillenv,
-        app.pending_permissions.len()
-    );
-    draw_simple_overlay(frame, area, "SkillEnv", &body);
 }
 
 fn draw_tools(frame: &mut Frame, area: Rect, app: &AppState) {

@@ -41,13 +41,24 @@ def validate(steps):
         outputs = list(raw.get("outputs", []))
         if tool not in tools.EXTERNAL:
             args = parse(oggi.command_parser(tool), raw["args"])
-            if tool == "cluster":
-                selection = str(Path(args.output) / "selection.json")
-                if selection not in outputs:
-                    outputs.append(selection)
+            if tool == "reduce":
+                inputs.extend([args.gff_dir, args.genome_dir])
+                outputs.append(str(Path(args.output) / "assembly_manifest.tsv"))
+            elif tool == "identify":
+                inputs.extend([args.manifest, *args.hmm.split(","), *args.ref.split(",")])
+                outputs.extend(str(Path(args.output) / name) for name in ("gene_to_assembly.tsv", "gene_family.fa"))
+            elif tool == "subcoli":
+                inputs.extend([args.manifest, args.id_table])
+                if args.blast:
+                    inputs.append(args.blast)
+                outputs.append(args.output + ".collinear_pairs.tsv")
+            elif tool == "cluster":
+                inputs.extend([args.input, args.gene_map])
+                inputs.extend(path for path in (args.tree, args.collinear_pairs) if path)
+                outputs.append(str(Path(args.output) / "selection.json"))
         if tool in blast.SEARCH_COMMANDS:
             blast.bind_files(tool, raw["args"], inputs, outputs)
-        result.append(step(tool, raw["args"], inputs, outputs, dest))
+        result.append(step(tool, raw["args"], list(dict.fromkeys(inputs)), list(dict.fromkeys(outputs)), dest))
     return result
 
 

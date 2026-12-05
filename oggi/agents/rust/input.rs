@@ -190,13 +190,6 @@ fn dispatch_palette_candidate(
             app.overlay = Overlay::Settings;
             bridge.send("refresh_state", json!({}))
         }
-        "set_skillenv_permission"
-        | "list_skillenv_environments"
-        | "select_skillenv_environment"
-        | "set_skill_runtime_environment" => {
-            app.overlay = Overlay::SkillEnv;
-            bridge.send("refresh_state", json!({}))
-        }
         "show_tools" => {
             app.overlay = Overlay::Tools;
             bridge.send("refresh_state", json!({}))

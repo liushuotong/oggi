@@ -82,7 +82,6 @@ fn run_tui(mut bridge: BridgeProcess) -> io::Result<()> {
     let mut terminal = Terminal::new(backend)?;
     let mut app = AppState {
         ai_review: "off".to_string(),
-        skillenv: "plan-only".to_string(),
         no_final_catalog: "oggi agents".to_string(),
         stick_to_bottom: true,
         ..AppState::default()

@@ -4,6 +4,7 @@ import shlex
 import threading
 
 from ..analysis_dag.plan import display, step, validate
+from ..analysis_dag.readiness import describe_readiness, inspect_plan
 from ..analysis_dag.recipes import recipe
 from ..execution.executor import execute
 from ..tools import registry as tools
@@ -14,6 +15,7 @@ COMMANDS = {
     "workflow": "Draft family, phylogeny or combined workflow",
     "add": "Append a step using native arguments",
     "plan": "Show the draft and exact commands",
+    "check": "Check declared inputs, step dependencies and direct tools",
     "run": "Execute the displayed draft",
     "results": "Inspect the latest run",
     "clear": "Discard the current draft",
@@ -99,6 +101,8 @@ class Session:
             self.say(f"Model: {self.model or 'offline'}. Endpoint: OPENAI_COMPATIBLE_BASE_URL.")
         elif name == "plan":
             self.show_plan()
+        elif name == "check":
+            self.say(describe_readiness(inspect_plan(self.steps, self.workspace)) if self.steps else "No pending steps.")
         elif name == "clear":
             self.steps = []
             self.show_plan()
@@ -130,5 +134,9 @@ class Session:
             files = list(item["outputs"])
             if item.get("stdout") and item["stdout"] not in files:
                 files.append(item["stdout"])
-            lines.append("  ".join(filter(None, (item["tool"], item["status"], ", ".join(files), item.get("selection_status"), item.get("error")))))
+            artifacts = ", ".join(files)
+            if artifacts and item["status"] != "completed":
+                artifacts = "planned: " + artifacts
+            lines.append("  ".join(filter(None, (item["tool"], item["status"], artifacts,
+                                                  item.get("selection_status"), item.get("error")))))
         self.say("\n".join(lines))

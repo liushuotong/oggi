@@ -10,7 +10,6 @@ pub(crate) enum Overlay {
     Results,
     PlanDetail,
     Settings,
-    SkillEnv,
     Tools,
     Audit,
 }
@@ -38,7 +37,6 @@ pub(crate) struct AppState {
     pub(crate) active_agent_mode: String,
     pub(crate) model: String,
     pub(crate) ai_review: String,
-    pub(crate) skillenv: String,
     pub(crate) output_root: String,
     pub(crate) no_final_catalog: String,
     pub(crate) running: bool,
@@ -49,7 +47,6 @@ pub(crate) struct AppState {
     pub(crate) plan_detail: Value,
     pub(crate) results: Value,
     pub(crate) tools: Value,
-    pub(crate) pending_permissions: Vec<Value>,
     pub(crate) palette_candidates: Vec<Value>,
     pub(crate) settings_message: String,
     pub(crate) settings_payload: Value,
@@ -282,7 +279,6 @@ fn apply_snapshot(app: &mut AppState, payload: &Value) {
     app.active_agent_mode = str_value(payload, "active_agent_mode", "analysis");
     app.model = str_value(payload, "active_model_profile_id", "");
     app.ai_review = str_value(payload, "ai_review_mode", "off");
-    app.skillenv = str_value(payload, "skillenv_permission", "plan-only");
     app.output_root = str_value(payload, "output_root", "");
     app.running = payload
         .get("running")
@@ -295,11 +291,6 @@ fn apply_snapshot(app: &mut AppState, payload: &Value) {
         .cloned()
         .unwrap_or(Value::Null);
     app.tools = payload.get("tool_status").cloned().unwrap_or(Value::Null);
-    app.pending_permissions = payload
-        .get("pending_permissions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
     app.queued_count = payload
         .get("queued_inputs")
         .and_then(Value::as_array)

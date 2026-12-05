@@ -13,10 +13,11 @@ palette, the planner and the executor.
 | [analysis_dag](analysis_dag/) | Compose the family, phylogeny and combined workflows and validate the ordered steps against native command arguments. |
 | [execution](execution/executor.py) | Run the reviewed steps, check outputs and write logs and run records. |
 | [tools](tools/registry.py) | List all native and standalone tools by biological task. BLAST and HMMER belong to member identification, MAFFT and IQ-TREE to phylogeny, MCScanX to synteny, and MEME to motif analysis. |
-| [skills](skills/registry.py) and [specs/analysis/skills](specs/analysis/skills/) | Load a tool's method guide on demand. Guides are grouped by analysis stage. |
+| [readiness.py](analysis_dag/readiness.py) | Check declared inputs, upstream outputs and standalone executable availability before execution. |
 
 To trace a request, start at [tui_bridge.py](tui_bridge.py), then follow
 [conversation.py](agents/conversation.py). Natural-language input goes to
 [planner.py](agents/planner.py). The planner and built-in recipes produce the
-same [step format](analysis_dag/plan.py). On `/run`, the executor launches each
+same [step format](analysis_dag/plan.py). Tool help comes from native parsers and installed programs. The session runs without loading skills.
+Use `/check` to inspect the draft offline. On `/run`, the executor repeats the check, records any blockers, then launches each ready
 step in the workspace and records its outcome in the run manifest.

@@ -166,11 +166,15 @@ the key. The planner can request installed tool usage, directory listings in
 the workspace and a bounded preview of recorded outputs. These observations
 and the conversation are sent to the configured endpoint on demand.
 
+Sessions start without skills. Tool help comes from the installed program or the oggi command parser.
+Use `/check` to inspect declared inputs, earlier steps that supply them and standalone executable availability.
+The executor repeats the check before starting the first step and writes the result into the run manifest.
 The command palette (Ctrl+P) and manual drafts also work offline. Inside the TUI:
 
 ```text
 /workflow family --gff-dir gff --genome-dir genomes --hmm family.hmm --ref refs.faa -o results
 /plan
+/check
 /run
 /add blastp -query refs.faa -subject results/family/gene_family.fa -outfmt 6 -out hits.tsv
 /run

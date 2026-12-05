@@ -5,9 +5,6 @@ import sys
 from pathlib import Path
 
 import oggi
-from ..skills.registry import guidance
-
-
 from . import member_identification, motifs, phylogeny, synteny
 from .member_identification import blast
 
@@ -52,10 +49,8 @@ def describe(tool):
         if tool not in names():
             raise ValueError(f"Unknown tool: {tool}")
         return oggi.command_parser(tool).format_help()
-    purpose, flag, skill = EXTERNAL[tool]
+    purpose, flag, _ = EXTERNAL[tool]
     parts = [purpose]
-    if skill:
-        parts.append(guidance(skill))
     if tool in blast.SEARCH_COMMANDS:
         parts.append(blast.USAGE)
     if shutil.which(tool):

@@ -3,6 +3,7 @@ import json
 import os
 
 from ..analysis_dag.plan import validate
+from ..analysis_dag.readiness import inspect_plan
 from ..llm import provider
 from ..tools.registry import describe, names
 
@@ -19,6 +20,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel):
         "registered oggi commands, or use a standalone biological tool when the task calls for it. "
         "Use only supplied paths or observed entries, ask for missing inputs. Do not invent findings. "
         "Return one JSON object per turn. Actions: {action:'list',path:'.'} lists a workspace directory; "
+        "{action:'check',steps:[...]} checks a proposed draft for declared input and tool availability without running it; "
         "{action:'help',tool:'blastp'} reads current usage; {action:'reply',text:'...'} answers or asks; "
         "{action:'plan',text:'...',steps:[{tool:'identify',args:['--manifest',...],inputs:[...],outputs:[...]}]} "
         "replaces the draft with all steps. {action:'result',path:'...'} reads a bounded preview of a declared output from the latest run. Use actual tool names and native argv, with no shell features. "
@@ -46,9 +48,12 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel):
             raise InterruptedError("Cancelled")
         if action == "reply":
             return str(obj["text"]), None
-        if action == "plan":
+        if action in {"plan", "check"}:
             try:
-                return str(obj.get("text", "")), validate(obj["steps"])
+                draft = validate(obj["steps"])
+                if action == "plan":
+                    return str(obj.get("text", "")), draft
+                observation = json.dumps(inspect_plan(draft, workspace), ensure_ascii=False)
             except (ValueError, KeyError, TypeError) as exc:
                 observation = f"Invalid draft. Correct it using current tool usage: {exc}"
         elif action == "help":
@@ -60,9 +65,12 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel):
             if name not in outputs:
                 observation = "Choose an output recorded in the latest completed steps."
             else:
-                with (workspace / name).open("rb") as source:
-                    observation = source.read(8192).decode("utf-8", errors="replace")
-                observation = "Output preview (up to 8192 bytes):\n" + observation
+                path = (workspace / name).resolve()
+                if path.is_relative_to(workspace) and path.is_file():
+                    with path.open("rb") as source:
+                        observation = "Output preview (up to 8192 bytes):\n" + source.read(8192).decode("utf-8", errors="replace")
+                else:
+                    observation = "The recorded output is unavailable for preview in this workspace."
         elif action == "list":
             path = (workspace / obj.get("path", ".")).resolve()
             if not path.is_relative_to(workspace) or not path.is_dir():
