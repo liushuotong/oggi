@@ -3,7 +3,7 @@ import json
 from urllib import request
 
 from . import pi, settings
-from .provider import _DirectEndpoint
+from .http_worker import _DirectEndpoint
 
 
 def configured(provider):

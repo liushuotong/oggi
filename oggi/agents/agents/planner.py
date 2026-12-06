@@ -6,12 +6,12 @@ from ..analysis_dag.readiness import inspect_plan
 from ..llm import provider
 from ..tools.registry import describe, names
 
-def converse(prompt, history, plan, workspace, model, last_result, cancel, api, review_id=None):
+def converse(prompt, history, plan, workspace, model, last_result, cancel, api=None, review_id=None, *, mode="api"):
     """Ask for a reply or plan, permitting on-demand inspection of actual tool usage."""
 
-    base = api["base_url"].rstrip("/")
-    if not model or (not base and not api.get("provider", "").startswith("pi:")):
-        raise ValueError("Open /api to set your endpoint and model. /workflow and /add work offline.")
+    if mode == "chatgpt" and not model:
+        from ..llm.chatgpt import models
+        model = models()[0]
     instructions = (
         "You are oggi agents, the terminal assistant for oggi. Reply in the user's language. Plan gene-family analyses with "
         "registered oggi commands, or use a standalone biological tool when the task calls for it. "
@@ -38,8 +38,8 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
     for _ in range(12):
         if cancel.is_set():
             raise InterruptedError("Cancelled")
+        content = provider.completion(mode, messages, model, cancel, api=api)
         try:
-            content = provider.complete(api, model, messages)
             obj = json.loads(content)
             action = obj["action"]
         except (ValueError, TypeError, KeyError, IndexError) as exc:

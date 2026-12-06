@@ -214,6 +214,24 @@ The configured endpoint receives the conversation and requested tool
 observations. The command palette (Ctrl+P), built-in workflows and manual
 drafts also work offline.
 
+**Use your ChatGPT plan.** Start `oggi agents --provider chatgpt` and enter
+`/login`. Choose your account in the browser and allow OGGI to use its plan.
+Use `/account` to check the selected account, `/login new` to choose another
+account, and `/model list` to see the models available to it. Then describe
+your task, review the draft with `/plan`, check it with `/check`, and enter
+`/run` when you are ready. Model requests use your plan allowance. The
+analysis programs run in your local environment.
+
+Alternatively, `/login codex` explicitly selects the ChatGPT login
+already managed by a local Codex CLI. OGGI never switches to API billing
+on a sign-in, model or usage-limit error.
+
+The selected model provider receives the request, recent conversation and
+requested tool observations. The command palette, built-in workflows and
+manual drafts continue to work offline. See the
+[agent sign-in guide](oggi/agents/README.md#model-access) for account storage,
+provider selection and sign-out.
+
 For example, with matching inputs in the workspace, enter the following
 commands in the TUI. The second run searches the resulting family FASTA with
 standalone BLASTp.
@@ -1262,7 +1280,7 @@ oggi mcscanx -h
 
 | Wrapper | Capabilities and output |
 | --- | --- |
-| `cdhit` | CD-HIT clustering; converted `*.clstr.tsv` |
+| `cdhit` | CD-HIT clustering and converted `*.clstr.tsv`. Use `-U` for an absolute unmatched residue limit. The legacy `-u` caps unmatched fractions on both sequences. |
 | `mmseqs` | `easy-cluster`, `easy-linclust`, `easy-search`; long table or m8 hits |
 | `orthofinder` | Full inference or separate HOG/OG conversion |
 | `wgdi` | BED/protein directories, DIAMOND, WGDI `-icl` collinearity |

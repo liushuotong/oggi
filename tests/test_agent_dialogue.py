@@ -14,7 +14,7 @@ class DialogueTests(unittest.TestCase):
         root = Path(temp.name)
         (root / "gff").mkdir()
         (root / "genomes").mkdir()
-        self.session = Session(root, lambda *_: None)
+        self.session = Session(root, lambda *_: None, mode="api")
         self.session.model = ""
         self.session.turn("/add reduce --gff-dir gff --genome-dir genomes -o out")
 
@@ -29,7 +29,7 @@ class DialogueTests(unittest.TestCase):
             {"action": "approve", "review_id": "1"},
         ]
 
-        def respond(api, model, messages):
+        def respond(api, model, messages, cancel=None):
             captured.append(messages)
             return json.dumps(actions.pop(0))
 

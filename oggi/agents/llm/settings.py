@@ -56,7 +56,9 @@ def load(provider=None):
                 return {**load(active["provider"]), "model": active["model"]}
             provider = active
         except FileNotFoundError:
-            provider = "openai"
+            custom = (config_path().exists() or os.environ.get("OPENAI_COMPATIBLE_MODEL")
+                      or os.environ.get("OPENAI_COMPATIBLE_BASE_URL"))
+            provider = "anthropic" if os.environ.get("ANTHROPIC_MODEL") and not custom else "openai"
     if not isinstance(provider, str):
         raise ValueError("Invalid saved API provider.")
     try:
