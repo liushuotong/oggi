@@ -60,7 +60,7 @@ def run_pair_diamond(pep1, pep2, out_blast, threads=8, evalue=1e-5,
 
 def write_wgdi_conf(conf_path, gff1, gff2, lens1, lens2, blast, savefile,
                     evalue=1e-5, score=100, multiple=1, repeat_number=20,
-                    process=8, over_gap=5, grading="50,30,25", mg="25,25",
+                    process=8, over_gap=None, grading="50,30,25", mg="25,25",
                     pvalue=0.2, blast_reverse="false",
                     comparison="genomes"):
     """Write the wgdi -icl [collinearity] config (keys identical to the
@@ -73,9 +73,13 @@ def write_wgdi_conf(conf_path, gff1, gff2, lens1, lens2, blast, savefile,
                  ("comparison", comparison), ("multiple", multiple),
                  ("process", process), ("evalue", evalue), ("score", score),
                  ("grading", grading), ("mg", mg), ("pvalue", pvalue),
-                 ("repeat_number", repeat_number), ("over_gap", over_gap),
+                 ("repeat_number", repeat_number),
                  ("positon", "order"), ("savefile", savefile)]:
         conf.set("collinearity", k, str(v))
+    # WGDI 0.75 leaves overrides of over_gap as strings and compares them
+    # with integers. Use the engine's numeric default unless explicitly set.
+    if over_gap is not None:
+        conf.set("collinearity", "over_gap", str(over_gap))
     with open(conf_path, "w") as fh:
         conf.write(fh)
     return conf_path
@@ -162,7 +166,8 @@ def run_all_vs_all(pep_dir, bed_dir, out_dir, threads=8, process=8,
             savefile = base + ".collinearity"
             conf = write_wgdi_conf(base + ".conf", gff1, gff2, lens1, lens2,
                                    blast, savefile, evalue=evalue,
-                                   score=score, process=process)
+                                   # DIAMOND query=n2, subject=n1; WGDI expects gff1 then gff2.
+                                   score=score, process=process, blast_reverse="true")
             run_wgdi_icl(conf, verbose=verbose)
 
             anchors = parse_wgdi_collinearity(savefile)
