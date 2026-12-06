@@ -4,6 +4,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from . import actions
+from .context import ToolReply
 from .settings import DEEPSEEK
 
 class _DirectEndpoint(urllib.request.HTTPRedirectHandler):
@@ -50,8 +52,23 @@ def complete(api, model, messages):
         return unwrap_json(text)
     payload = {"model": model, "messages": messages, "stream": False,
                "response_format": {"type": "json_object"}}
+    native = api.get("provider") == DEEPSEEK and api.get("actions")
+    if native:
+        tool = actions.function(native)
+        payload.pop("response_format")
+        payload.update(tools=[tool], thinking={"type": "disabled"},
+                       tool_choice={"type": "function", "function": {"name": "next_action"}})
     raw = _post_json(base + "/chat/completions", payload, api_key=api["api_key"], timeout_seconds=90)
-    return json.loads(raw)["choices"][0]["message"]["content"]
+    response = json.loads(raw)
+    message = response["choices"][0]["message"]
+    if native and message.get("tool_calls"):
+        calls = message["tool_calls"]
+        if len(calls) != 1 or calls[0]["function"]["name"] != "next_action":
+            raise ValueError("Expected one next_action call.")
+        if not isinstance(calls[0].get("id"), str) or not calls[0]["id"]:
+            raise ValueError("Missing tool call ID.")
+        return ToolReply(calls[0], response.get("usage") or {})
+    return message["content"]
 
 
 def unwrap_json(text):

@@ -8,10 +8,12 @@ from ..analysis_dag.plan import display, step, validate
 from ..analysis_dag.readiness import describe_readiness, inspect_plan
 from ..analysis_dag.recipes import recipe
 from ..llm import model_selection, settings
+from ..llm.context import ModelContext
 from ..execution.executor import execute
 from ..tools import registry as tools
 
 COMMANDS = {
+    "usage": "Show DeepSeek input cache usage for this session",
     "tools": "List oggi commands and standalone tools",
     "help": "Show available commands or /help TOOL",
     "workflow": "Draft family, phylogeny or combined workflow",
@@ -49,6 +51,7 @@ class Session:
         self.emit = emit
         self.steps = []
         self.history = []
+        self.model_context = ModelContext(lambda text: self.emit("progress_delta", {"message": text}))
         self.review_number = 0
         self.review_id = None
         try:
@@ -63,6 +66,8 @@ class Session:
     def say(self, text, role="agent"):
         self.history.append({"role": "user" if role == "user" else "assistant", "content": text[:4000]})
         self.history = self.history[-13:]
+        self.model_context.pending.append(self.history[-1])
+        self.model_context.pending = self.model_context.pending[-13:]
         self.emit("transcript_delta", {"item": {"role": role, "text": text}})
 
     def planbox(self):
@@ -96,7 +101,7 @@ class Session:
         if self.model:
             from .planner import converse
             answer, decision = converse(message, self.history[:-1], self.steps, self.workspace,
-                                        self.model, self.result, self.cancel, self.api, review_id=self.review_id)
+                                        self.model, self.result, self.cancel, self.api, review_id=self.review_id, context=self.model_context)
         else:
             decision = replies.plain_reply(message)
             answer = ""
@@ -135,6 +140,9 @@ class Session:
             self.say("No plan is awaiting execution.")
 
     def turn(self, message):
+        if message.strip() == "/usage":
+            self.say(self.model_context.usage_text())
+            return
         if message.strip() == "/model":
             self.emit("api_open", model_selection.menu(self.api.get("provider", "openai"), self.model))
             return

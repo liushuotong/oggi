@@ -187,6 +187,10 @@ official model list, keeps the configured model if available, and otherwise
 prefers `deepseek-flash`. Use `/model` to switch to another listed model.
 For other providers, choose a model, enter a key if required, and press Ctrl+S to save
 and use it. To switch back, highlight a configured provider and press Ctrl+S.
+In a DeepSeek session the planner keeps tool calls and their matching results
+across turns. It can search workspace filenames recursively, including compressed
+FASTA and GFF files. Ask follow-up questions in the same session. Use `/usage`
+for the provider-reported cache-hit and cache-miss input token totals.
 For routine switching, open `/model`, select a configured provider, then
 select a model and press Enter. The next turn and the next launch use that
 selection. For a custom endpoint, enter a model ID or press F5 to fetch its
