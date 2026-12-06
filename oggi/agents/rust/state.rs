@@ -41,6 +41,7 @@ pub(crate) struct AppState {
     pub(crate) no_final_catalog: String,
     pub(crate) running: bool,
     pub(crate) queued_count: usize,
+    pub(crate) document: Option<crate::markdown::Document>,
     pub(crate) transcript: Vec<ChatMessage>,
     pub(crate) transient_progress: String,
     pub(crate) planbox: Value,
@@ -82,6 +83,12 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
         "plan_detail_update" => {
             app.plan_detail = event.payload;
             app.overlay = Overlay::PlanDetail;
+        }
+        "markdown_document" => {
+            app.document = Some(crate::markdown::Document::new(
+                str_value(&event.payload, "title", ""),
+                str_value(&event.payload, "text", ""),
+            ));
         }
         "transcript_delta" => {
             let item = &event.payload["item"];

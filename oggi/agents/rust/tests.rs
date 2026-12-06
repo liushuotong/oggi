@@ -29,7 +29,7 @@ fn renders_main_screen_with_running_planbox() {
             {"ordinal": 2, "label": "Tree", "status": "running", "detail": "FastTree"}
         ]
     });
-    terminal.draw(|frame| draw_app(frame, &app)).unwrap();
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
     let buffer = format!("{:?}", terminal.backend().buffer());
     assert!(buffer.contains("[running]"));
     assert!(buffer.contains("[done]"));
@@ -41,9 +41,9 @@ fn renders_main_screen_with_running_planbox() {
 fn empty_transcript_points_to_slash_and_ctrl_p_not_function_keys() {
     let backend = TestBackend::new(120, 20);
     let mut terminal = Terminal::new(backend).unwrap();
-    let app = AppState::default();
+    let mut app = AppState::default();
 
-    terminal.draw(|frame| draw_app(frame, &app)).unwrap();
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
 
     let buffer = format!("{:?}", terminal.backend().buffer());
     assert!(buffer.contains("/commands"));
@@ -66,7 +66,7 @@ fn renders_command_palette_candidates() {
         "description": "List models",
         "command_kind": "list_models"
     })];
-    terminal.draw(|frame| draw_app(frame, &app)).unwrap();
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
     let buffer = format!("{:?}", terminal.backend().buffer());
     assert!(buffer.contains("Model settings"));
 }
@@ -159,7 +159,7 @@ fn renders_results_without_raw_json_dump() {
             }]
         }]
     });
-    terminal.draw(|frame| draw_app(frame, &app)).unwrap();
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
     let buffer = format!("{:?}", terminal.backend().buffer());
     assert!(buffer.contains("art_1"));
     assert!(buffer.contains("report.md"));
@@ -217,7 +217,7 @@ fn home_is_labelled_and_secret_entry_is_masked() {
             session_name: "~".into(),
             ..Default::default()
         };
-        terminal.draw(|f| draw_app(f, &app)).unwrap();
+        terminal.draw(|f| draw_app(f, &mut app)).unwrap();
         let screen = format!("{:?}", terminal.backend().buffer());
         assert!(screen.contains("workspace: ~"));
         assert!(!screen.contains("/api"));
@@ -231,7 +231,7 @@ fn home_is_labelled_and_secret_entry_is_masked() {
         form.cursor = 0;
         form.insert("test-private-value");
         app.api = Some(form);
-        terminal.draw(|f| draw_app(f, &app)).unwrap();
+        terminal.draw(|f| draw_app(f, &mut app)).unwrap();
         let screen = format!("{:?}", terminal.backend().buffer());
         assert!(screen.contains("••••"));
         assert!(!screen.contains("test-private-value"));
@@ -255,15 +255,66 @@ fn deepseek_setup_focuses_key_and_picker_replaces_retired_models() {
 #[test]
 fn composer_uses_terminal_background_through_right_edge() {
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-    let app = AppState {
+    let mut app = AppState {
         input: "你好".into(),
         ..Default::default()
     };
-    terminal.draw(|frame| draw_app(frame, &app)).unwrap();
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
     let buffer = terminal.backend().buffer();
     for y in 25..28 {
         for x in 0..120 {
-            assert_eq!(buffer.get(x, y).bg, ratatui::style::Color::Reset);
+            assert_eq!(buffer[(x, y)].bg, ratatui::style::Color::Reset);
         }
     }
+}
+
+#[test]
+fn markdown_reply_styles_text_and_preserves_literal_code() {
+    let mut app = AppState::default();
+    apply_event(
+        &mut app,
+        TuiEvent {
+            event_type: "transcript_delta".into(),
+            payload: json!({"item":{"role":"agent","item_type":"markdown",
+            "text":"## Inputs\n\n**Genome** and `sample_id`\n\n```txt\n**literal**\n```\n\n| A | B |\n|---|---|\n| 水稻 | rice |"}}),
+        },
+    );
+    let mut terminal = Terminal::new(TestBackend::new(48, 25)).unwrap();
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let screen = format!("{buffer:?}");
+    for expected in ["Inputs", "Genome", "sample_id", "**literal**", "rice", "│"] {
+        assert!(screen.contains(expected), "{screen}");
+    }
+    assert!(
+        !screen.contains("**Genome**") && !screen.contains("## Inputs") && !screen.contains("```")
+    );
+    assert!(
+        buffer
+            .content
+            .iter()
+            .any(|cell| cell.symbol() == "G"
+                && cell.modifier.contains(ratatui::style::Modifier::BOLD))
+    );
+}
+
+#[test]
+fn document_reader_starts_at_top_and_reaches_the_last_line() {
+    let mut app = AppState::default();
+    apply_event(
+        &mut app,
+        TuiEvent {
+            event_type: "markdown_document".into(),
+            payload: json!({"title":"Report.md","text":format!("# First section\n\n{}\nLast section", "paragraph\n\n".repeat(20))}),
+        },
+    );
+    let mut terminal = Terminal::new(TestBackend::new(42, 12)).unwrap();
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
+    assert!(format!("{:?}", terminal.backend().buffer()).contains("First section"));
+    app.document
+        .as_mut()
+        .unwrap()
+        .navigate(crossterm::event::KeyCode::End);
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
+    assert!(format!("{:?}", terminal.backend().buffer()).contains("Last section"));
 }

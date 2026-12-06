@@ -1,6 +1,7 @@
 mod api;
 mod bridge;
 mod input;
+mod markdown;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -109,7 +110,7 @@ fn run_tui(mut bridge: BridgeProcess) -> io::Result<()> {
     result
 }
 
-fn run_event_loop<B: Backend>(
+fn run_event_loop<B: Backend<Error = io::Error>>(
     terminal: &mut Terminal<B>,
     bridge: &mut BridgeProcess,
     app: &mut AppState,

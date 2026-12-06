@@ -1,0 +1,92 @@
+use crossterm::event::KeyCode;
+use ratatui::{
+    layout::{Constraint, Layout},
+    style::{Color, Modifier, Style},
+    text::Text,
+    widgets::{Paragraph, Wrap},
+    Frame,
+};
+use tui_markdown::{from_str_with_options, Options, StyleSheet};
+
+#[derive(Clone)]
+struct TerminalStyle;
+
+impl StyleSheet for TerminalStyle {
+    fn heading(&self, _level: u8) -> Style {
+        Style::default()
+            .fg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD)
+    }
+    fn heading_marker(&self, _level: u8) -> &str {
+        ""
+    }
+    fn code(&self) -> Style {
+        Style::default().fg(Color::LightYellow)
+    }
+    fn code_block_fence(&self) -> &str {
+        ""
+    }
+}
+
+pub(crate) fn render(source: &str, width: u16) -> Text<'_> {
+    from_str_with_options(source, &Options::new(TerminalStyle).table_width(width))
+}
+
+#[derive(Default)]
+pub(crate) struct Document {
+    pub title: String,
+    pub source: String,
+    offset: u16,
+    last: u16,
+    page: u16,
+}
+
+impl Document {
+    pub fn new(title: String, source: String) -> Self {
+        Self {
+            title,
+            source,
+            ..Self::default()
+        }
+    }
+
+    pub fn navigate(&mut self, key: KeyCode) {
+        self.offset = match key {
+            KeyCode::Home => 0,
+            KeyCode::End => self.last,
+            KeyCode::Up => self.offset.saturating_sub(1),
+            KeyCode::Down => self.offset.saturating_add(1),
+            KeyCode::PageUp => self.offset.saturating_sub(self.page),
+            KeyCode::PageDown | KeyCode::Char(' ') => self.offset.saturating_add(self.page),
+            _ => self.offset,
+        }
+        .min(self.last);
+    }
+
+    pub fn draw(&mut self, frame: &mut Frame) {
+        let [title, body, footer] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .areas(frame.area());
+        let content = Paragraph::new(render(&self.source, body.width)).wrap(Wrap { trim: false });
+        self.page = body.height.saturating_sub(1).max(1);
+        self.last = content
+            .line_count(body.width.max(1))
+            .saturating_sub(body.height as usize)
+            .min(u16::MAX as usize) as u16;
+        self.offset = self.offset.min(self.last);
+        frame.render_widget(
+            Paragraph::new(self.title.as_str())
+                .style(Style::default().add_modifier(Modifier::BOLD)),
+            title,
+        );
+        frame.render_widget(content.scroll((self.offset, 0)), body);
+        frame.render_widget(
+            Paragraph::new("↑↓ scroll   PgUp/PgDn page   Esc back")
+                .style(Style::default().add_modifier(Modifier::DIM)),
+            footer,
+        );
+    }
+}

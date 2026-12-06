@@ -12,6 +12,13 @@ pub(crate) fn handle_key(
     if key.kind == crossterm::event::KeyEventKind::Release {
         return Ok(());
     }
+    if let Some(doc) = app.document.as_mut() {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => app.document = None,
+            _ => doc.navigate(key.code),
+        }
+        return Ok(());
+    }
     if app.api.is_some() {
         return crate::api::handle_key(app, bridge, key);
     }
@@ -100,6 +107,9 @@ fn suggest(app: &mut AppState) {
 }
 
 pub(crate) fn paste(app: &mut AppState, text: &str) {
+    if app.document.is_some() {
+        return;
+    }
     if let Some(form) = &mut app.api {
         if !form.saving {
             form.insert(text.trim_end_matches(['\r', '\n']));
@@ -300,6 +310,14 @@ fn char_to_byte_index(value: &str, char_index: usize) -> usize {
 }
 
 pub(crate) fn handle_mouse(app: &mut AppState, kind: MouseEventKind) {
+    if let Some(doc) = app.document.as_mut() {
+        match kind {
+            MouseEventKind::ScrollUp => doc.navigate(KeyCode::Up),
+            MouseEventKind::ScrollDown => doc.navigate(KeyCode::Down),
+            _ => {}
+        }
+        return;
+    }
     match kind {
         MouseEventKind::ScrollUp => scroll_transcript(app, 3),
         MouseEventKind::ScrollDown => scroll_transcript_down(app, 3),

@@ -8,7 +8,7 @@ It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
 internal clustering quality; they are not orthology accuracy or allele calls.
 
-The 3.1.3 terminal workbench includes an in-session API configuration form. Start
+The 3.1.4 terminal workbench includes an in-session API configuration form. Start
 `oggi agents` to plan a workflow from local inputs, review the commands and
 run them in the same workspace. You can also use a single tool such as BLASTp.
 See [Terminal agent](#terminal-agent) for a worked example.
@@ -180,6 +180,13 @@ repeats the check and runs the steps in order. It checks declared output files
 and records each step's status. Use `/results` to find the logs and
 `.oggi/agent-runs/<run-directory>/run.json`. The planner can preview recorded
 outputs from completed steps when you ask a follow-up question.
+
+The terminal renders Markdown in assistant replies, including headings, lists,
+code blocks, links and tables. To read a Markdown file locally, enter
+`/md README.md` or `/md path with spaces/notes.md`. Paths are relative to the
+analysis workspace or absolute. Use the arrow keys or Page Up / Page Down to
+scroll, and Esc to return to the conversation. Opening a document uses no model
+tokens. Building this frontend requires Rust 1.88 or later.
 
 Open `/api` and type a provider name to filter the list. Enter opens its
 settings. For DeepSeek, enter the API key and press Enter. oggi queries the
@@ -1339,7 +1346,7 @@ checks stage boundaries; the CLI worker additionally enforces process timeouts.
 
 ### Upgrading from v3.0.0
 
-Reinstall the 3.1.3 checkout and run `oggi --version` to verify the installed
+Reinstall the 3.1.4 checkout and run `oggi --version` to verify the installed
 version. To try the new terminal workbench, run `oggi agents --smoke` and
 then `oggi agents` in your analysis directory.
 
@@ -1368,7 +1375,7 @@ an existing source environment.
   `--backend auto`, uses a compatible prebuilt Rust library when available,
   and otherwise uses Python. See the build instructions above.
 - Reinstall the updated checkout in your environment and check that
-  `oggi --version` reports `oggi 3.1.3`.
+  `oggi --version` reports `oggi 3.1.4`.
 
 ### Common issues
 

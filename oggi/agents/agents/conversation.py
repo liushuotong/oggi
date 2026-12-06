@@ -14,6 +14,7 @@ from ..tools import registry as tools
 
 COMMANDS = {
     "usage": "Show DeepSeek input cache usage for this session",
+    "md": "Read a local Markdown file: /md PATH",
     "tools": "List oggi commands and standalone tools",
     "help": "Show available commands or /help TOOL",
     "workflow": "Draft family, phylogeny or combined workflow",
@@ -38,7 +39,7 @@ def command_candidates(prefix=""):
     for name, description in COMMANDS.items():
         if not name.startswith(prefix):
             continue
-        takes_args = name in {"workflow", "add"}
+        takes_args = name in {"md", "workflow", "add"}
         candidates.append({"name": name, "description": description, "usage": "/" + name,
                            "insert_text": "/" + name + (" " if takes_args else ""),
                            "action_on_enter": "insert" if takes_args else "execute"})
@@ -63,12 +64,15 @@ class Session:
         self.result = None
         self.cancel = threading.Event()
 
-    def say(self, text, role="agent"):
+    def say(self, text, role="agent", *, markdown=False):
         self.history.append({"role": "user" if role == "user" else "assistant", "content": text[:4000]})
         self.history = self.history[-13:]
         self.model_context.pending.append(self.history[-1])
         self.model_context.pending = self.model_context.pending[-13:]
-        self.emit("transcript_delta", {"item": {"role": role, "text": text}})
+        item = {"role": role, "text": text}
+        if markdown:
+            item["item_type"] = "markdown"
+        self.emit("transcript_delta", {"item": item})
 
     def planbox(self):
         return {"items": [{"ordinal": i, "label": display(s), "status": "pending"}
@@ -120,7 +124,7 @@ class Session:
             self.run_plan()
             return
         if decision == "explain" and self.review_id:
-            self.say(answer)
+            self.say(answer, markdown=True)
             self.say("Proceed with the current plan?")
             return
         if decision == "hold" and not self.model:
@@ -132,7 +136,7 @@ class Session:
             self.emit("planbox_update", self.planbox())
             answer = answer or "Draft cancelled."
         if answer:
-            self.say(answer)
+            self.say(answer, markdown=True)
         if isinstance(decision, list):
             self.steps = decision
             self.show_plan()
@@ -140,6 +144,18 @@ class Session:
             self.say("No plan is awaiting execution.")
 
     def turn(self, message):
+        if message.split(maxsplit=1)[:1] == ["/md"]:
+            name = message.strip()[3:].strip()
+            if len(name) >= 2 and name[0] in ("'", '"') and name[0] == name[-1]:
+                name = name[1:-1]
+            path = self.workspace / Path(name).expanduser()
+            if path.suffix.lower() not in {".md", ".markdown"}:
+                raise ValueError("Usage: /md PATH.md")
+            if not path.is_file():
+                raise ValueError(f"Markdown file not found: {path}")
+            text = path.read_text(encoding="utf-8-sig")
+            self.emit("markdown_document", {"title": str(path), "text": text})
+            return
         if message.strip() == "/usage":
             self.say(self.model_context.usage_text())
             return

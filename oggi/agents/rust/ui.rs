@@ -8,8 +8,12 @@ use ratatui::{
 };
 use serde_json::Value;
 
-pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
-    let size = frame.size();
+pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
+    if let Some(doc) = app.document.as_mut() {
+        doc.draw(frame);
+        return;
+    }
+    let size = frame.area();
     let palette = app.overlay == Overlay::CommandPalette && app.api.is_none();
     let menu_height = if palette {
         app.palette_candidates.len().min(8) as u16
@@ -277,6 +281,16 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &AppState) {
         }
     }
     for message in &app.transcript {
+        if message.item_type == "markdown" {
+            for mut line in
+                crate::markdown::render(&message.text, area.width.saturating_sub(2)).lines
+            {
+                line.spans.insert(0, Span::raw("  "));
+                lines.push(line);
+            }
+            lines.push(Line::default());
+            continue;
+        }
         let (mark, style) = if message.item_type == "error" || message.status == "failed" {
             ("! ", Style::default().fg(Color::Red))
         } else if message.role == "user" {
@@ -382,7 +396,7 @@ fn draw_composer(frame: &mut Frame, area: Rect, rows: &[String], x: usize, y: us
         Paragraph::new(lines),
         Rect::new(area.x, area.y + 1, area.width, area.height - 2),
     );
-    frame.set_cursor(area.x + 3 + x as u16, area.y + 1 + (y - first) as u16);
+    frame.set_cursor_position((area.x + 3 + x as u16, area.y + 1 + (y - first) as u16));
 }
 
 fn draw_command_palette(frame: &mut Frame, area: Rect, app: &AppState) {
