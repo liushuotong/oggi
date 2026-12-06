@@ -68,6 +68,8 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
             "  Filter providers".to_string()
         } else if form.saving {
             "  Saving…".to_string()
+        } else if form.model_only {
+            "  Filter models".to_string()
         } else {
             format!(
                 "  Editing {}",
@@ -87,7 +89,15 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
     };
     frame.render_widget(Paragraph::new(summary).style(dim), layout[4]);
     let hint = if let Some(form) = &app.api {
-        if form.picking {
+        if form.model_only {
+            if form.picking {
+                "  ↑↓ select   Enter choose provider   Esc close"
+            } else if form.provider == "openai" {
+                "  ↑↓ select   Enter use   F5 load endpoint models   Esc back"
+            } else {
+                "  ↑↓ select   Enter use   Esc back"
+            }
+        } else if form.picking {
             "  ↑↓ select   Enter configure   Ctrl+S use saved   Esc close"
         } else {
             "  Enter next / save   Ctrl+S use   Tab field   Esc providers"
@@ -129,7 +139,11 @@ fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
     let mut lines = vec![
         Line::from(""),
         Line::styled(
-            "  API connection",
+            if form.model_only {
+                "  Select model"
+            } else {
+                "  API connection"
+            },
             Style::default().add_modifier(Modifier::BOLD),
         ),
         Line::styled(
@@ -156,6 +170,26 @@ fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
                 "{}{}",
                 if form.selected == index { "› " } else { "  " },
                 form.label(id)
+            )));
+        }
+        frame.render_widget(Paragraph::new(lines), area);
+        return;
+    }
+    if form.model_only {
+        if !form.error.is_empty() {
+            lines.push(Line::styled(format!("  {}", form.error), dim));
+        }
+        let height = usize::from(area.height).saturating_sub(lines.len()).max(1);
+        let start = (form.model_index + 1).saturating_sub(height);
+        let models = form.model_matches();
+        if models.is_empty() {
+            lines.push(Line::styled("  No matching models", dim));
+        }
+        for (i, id) in models.iter().enumerate().skip(start).take(height) {
+            lines.push(Line::from(format!(
+                "{}{}",
+                if i == form.model_index { "› " } else { "  " },
+                id
             )));
         }
         frame.render_widget(Paragraph::new(lines), area);

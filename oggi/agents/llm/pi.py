@@ -16,7 +16,7 @@ def request(payload, timeout):
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("The pi provider request timed out.") from exc
     if result.returncode:
-        if payload["action"] == "catalog":
+        if payload["action"] in {"catalog", "model_ids"}:
             raise RuntimeError("Pi catalog unavailable. Install the pi-ai runtime as described in the README.")
         message = result.stderr.strip()
         raise RuntimeError(message if message.startswith("Provider request failed") else "Pi could not run this provider request.")
@@ -26,3 +26,8 @@ def request(payload, timeout):
 @lru_cache(maxsize=1)
 def catalog():
     return request({"action": "catalog"}, 10)
+
+
+@lru_cache(maxsize=64)
+def model_ids(provider):
+    return request({"action": "model_ids", "provider": provider}, 5)

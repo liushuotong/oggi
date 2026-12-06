@@ -49,7 +49,12 @@ def validate(base, model, key, provider="openai"):
 def load(provider=None):
     if provider is None:
         try:
-            provider = json.loads(config_path().with_name("api-active.json").read_text(encoding="utf-8"))
+            active = json.loads(config_path().with_name("api-active.json").read_text(encoding="utf-8"))
+            if isinstance(active, dict):
+                if not isinstance(active.get("provider"), str) or not isinstance(active.get("model"), str):
+                    raise ValueError("Invalid saved model selection.")
+                return {**load(active["provider"]), "model": active["model"]}
+            provider = active
         except FileNotFoundError:
             provider = "openai"
     if not isinstance(provider, str):

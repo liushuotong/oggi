@@ -8,6 +8,7 @@ pub(crate) struct ApiForm {
     order: Vec<String>,
     pub provider: String,
     pub picking: bool,
+    pub model_only: bool,
     pub query: String,
     pub selected: usize,
     pub model_index: usize,
@@ -36,6 +37,7 @@ impl ApiForm {
             fields: Default::default(),
             provider: current.clone(),
             picking: true,
+            model_only: data["model_only"].as_bool().unwrap_or(false),
             query: String::new(),
             active: 0,
             cursor: 0,
@@ -76,7 +78,12 @@ impl ApiForm {
             data["model"].as_str().unwrap_or("").into(),
             String::new(),
         ];
-        self.focus(usize::from(self.managed()));
+        if self.model_only {
+            self.fields[1].clear();
+            self.focus(1);
+        } else {
+            self.focus(usize::from(self.managed()));
+        }
     }
 
     fn index(&self) -> usize {
@@ -106,16 +113,54 @@ impl ApiForm {
     }
 
     pub fn model_matches(&self) -> Vec<&str> {
-        self.profiles[&self.provider]["models"]
+        let query = self.fields[1].to_lowercase();
+        let mut matches: Vec<_> = self.profiles[&self.provider]["models"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|id| id.to_lowercase().contains(&self.fields[1].to_lowercase()))
-            .collect()
+            .filter(|id| id.to_lowercase().contains(&query))
+            .collect();
+        let typed = self.fields[1].trim();
+        if self.model_only && !self.managed() && !typed.is_empty() && !matches.contains(&typed) {
+            matches.push(typed);
+        }
+        matches
+    }
+
+    pub fn update_models(&mut self, payload: &Value) {
+        if !self.model_only || payload["provider"].as_str() != Some(self.provider.as_str()) {
+            return;
+        }
+        if let Some(models) = payload["models"].as_array() {
+            let profile = &mut self.profiles[&self.provider];
+            let preferred = profile["model"].as_str().unwrap_or("").to_owned();
+            let mut ids = vec![json!(preferred)];
+            ids.extend(
+                models
+                    .iter()
+                    .filter(|id| id.as_str() != Some(&preferred))
+                    .cloned(),
+            );
+            profile["models"] = Value::Array(ids);
+            self.model_index = self
+                .model_index
+                .min(self.model_matches().len().saturating_sub(1));
+        }
+        self.error = payload["error"].as_str().unwrap_or("").to_string();
     }
 
     fn save(&mut self, bridge: &mut BridgeProcess) -> io::Result<()> {
+        if self.model_only {
+            if let Some(model) = self.model_matches().get(self.model_index) {
+                bridge.send(
+                    "use_model",
+                    json!({"provider":self.provider, "model":model}),
+                )?;
+                self.saving = true;
+            }
+            return Ok(());
+        }
         let key = if self.retain_key && self.fields[2].is_empty() {
             None
         } else {
@@ -139,7 +184,9 @@ pub fn handle_key(app: &mut AppState, bridge: &mut BridgeProcess, key: KeyEvent)
             KeyCode::Down => {
                 form.selected = (form.selected + 1).min(form.choices().len().saturating_sub(1))
             }
-            KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char('s')
+                if !form.model_only && key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
                 if let Some(id) = form.choices().get(form.selected).cloned().cloned() {
                     form.choose(&id);
                     form.picking = false;
@@ -152,6 +199,12 @@ pub fn handle_key(app: &mut AppState, bridge: &mut BridgeProcess, key: KeyEvent)
                 if let Some(id) = form.choices().get(form.selected).cloned().cloned() {
                     form.choose(&id);
                     form.picking = false;
+                    if form.model_only {
+                        form.error.clear();
+                        if id != "openai" {
+                            bridge.send("list_model_choices", json!({"provider":id}))?;
+                        }
+                    }
                 }
             }
             KeyCode::Backspace => {
@@ -176,6 +229,15 @@ pub fn handle_key(app: &mut AppState, bridge: &mut BridgeProcess, key: KeyEvent)
                 .position(|id| id == &form.provider)
                 .unwrap_or(0);
         }
+        KeyCode::Enter if form.model_only => form.save(bridge)?,
+        KeyCode::F(5) if form.model_only && form.provider == "openai" => {
+            form.error = "Loading endpoint models…".into();
+            bridge.send(
+                "list_model_choices",
+                json!({"provider":"openai","refresh":true}),
+            )?;
+        }
+        KeyCode::Tab | KeyCode::BackTab if form.model_only => {}
         KeyCode::BackTab => form.focus(if form.active == first {
             2
         } else {

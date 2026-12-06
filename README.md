@@ -184,7 +184,10 @@ outputs from completed steps when you ask a follow-up question.
 Open `/api` and type a provider name to filter the list. Enter opens its
 settings. Choose a model, enter a key if required, and press Ctrl+S to save
 and use it. To switch back, highlight a configured provider and press Ctrl+S.
-In the model field, type to filter IDs, use Up and Down to select a match,
+For routine switching, open `/model`, select a configured provider, then
+select a model and press Enter. The next turn and the next launch use that
+selection. For a custom endpoint, enter a model ID or press F5 to fetch its
+model list. In the `/api` model field, type to filter IDs, use Up and Down to select a match,
 and press Right to fill it. Esc returns to the provider list.
 
 Custom Chat Completions and Claude Messages take a base URL and model ID.

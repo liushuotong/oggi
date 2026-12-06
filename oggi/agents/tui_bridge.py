@@ -6,7 +6,7 @@ import sys
 import threading
 
 from .agents.conversation import Session, command_candidates
-from .llm import settings
+from .llm import model_selection, settings
 
 def main():
     parser = argparse.ArgumentParser()
@@ -20,6 +20,14 @@ def main():
 
     session = Session(workspace, emit)
     worker = None
+    discovery = None
+
+    def list_models(provider, refresh):
+        try:
+            models = model_selection.list_models(provider, refresh)
+            emit("model_choices", {"provider": provider, "models": models})
+        except (ValueError, RuntimeError, OSError) as exc:
+            emit("model_choices", {"provider": provider, "error": str(exc)})
 
     def handle(message):
         emit("turn_started", {})
@@ -41,20 +49,31 @@ def main():
             elif kind == "query_command_palette":
                 query = data.get("query", "").lstrip("/")
                 emit("command_palette_update", {"candidates": command_candidates(query)})
-            elif kind == "save_api":
+            elif kind == "list_model_choices":
+                target = data["provider"]
+                if target == "openai" and data.get("refresh"):
+                    if not discovery or not discovery.is_alive():
+                        discovery = threading.Thread(target=list_models, args=(target, True), daemon=True)
+                        discovery.start()
+                else:
+                    list_models(target, False)
+            elif kind in {"save_api", "use_model"}:
                 if worker and worker.is_alive():
                     emit("api_error", {"message": "Finish the active turn before saving."})
                     continue
                 try:
-                    session.api = settings.save(data["base_url"], data["model"], data["api_key"],
-                                                data.get("provider", "openai"))
+                    if kind == "use_model":
+                        session.api = model_selection.activate(data["provider"], data["model"])
+                    else:
+                        session.api = settings.save(data["base_url"], data["model"], data["api_key"],
+                                                    data.get("provider", "openai"))
                 except (OSError, ValueError, RuntimeError) as exc:
                     emit("api_error", {"message": str(exc)})
                 else:
                     session.model = session.api["model"]
                     session.snapshot()
                     emit("api_saved", {})
-                    session.say("API settings saved.")
+                    session.say(f"Model: {session.model}" if kind == "use_model" else "API settings saved.")
             elif kind == "cancel_current_turn":
                 session.cancel.set()
                 emit("soft_interrupt_ack", {"message": "Cancelling the active turn…"})

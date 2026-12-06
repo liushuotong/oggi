@@ -6,7 +6,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 
-from oggi.agents.llm import provider, settings
+from oggi.agents.llm import model_selection, provider, settings
 
 
 class ProviderTests(unittest.TestCase):
@@ -29,6 +29,27 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(settings.load("pi:google")["api_key"], "second-secret")
             settings.save("https://first.test/v1", "next", "")
             self.assertEqual(settings.load()["api_key"], "")
+
+    def test_model_picker_reuses_profiles_without_loading_catalog_or_rewriting_keys(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}, clear=True), \
+                patch.object(settings.pi, "catalog", side_effect=AssertionError("loaded full catalog")):
+            self.assertEqual(model_selection.menu("openai", "")["order"], [])
+            settings.save("https://one.test/v1", "original", "private-one")
+            settings.save("https://two.test/v1", "claude", "private-two", "anthropic")
+            original = settings.config_path().read_bytes()
+            picker = model_selection.menu("anthropic", "claude")
+            self.assertEqual(picker["order"], ["openai", "anthropic"])
+            self.assertNotIn("private-", json.dumps(picker))
+            self.assertNotIn("one.test", json.dumps(picker))
+            selected = model_selection.activate("openai", "second")
+            self.assertEqual(selected["api_key"], "private-one")
+            self.assertEqual(settings.load(), selected)
+            self.assertEqual(settings.config_path().read_bytes(), original)
+            self.assertEqual(settings.load("anthropic")["api_key"], "private-two")
+            self.assertNotIn("private-", settings.config_path().with_name("api-active.json").read_text())
+            with self.assertRaisesRegex(ValueError, "/api"):
+                model_selection.activate("pi:deepseek", "unknown")
+            self.assertEqual(settings.load(), selected)
 
     def test_anthropic_native_http(self):
         received = []

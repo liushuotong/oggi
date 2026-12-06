@@ -6,7 +6,7 @@ import threading
 from ..analysis_dag.plan import display, step, validate
 from ..analysis_dag.readiness import describe_readiness, inspect_plan
 from ..analysis_dag.recipes import recipe
-from ..llm import settings
+from ..llm import model_selection, settings
 from ..execution.executor import execute
 from ..tools import registry as tools
 
@@ -20,7 +20,7 @@ COMMANDS = {
     "run": "Execute the displayed draft",
     "results": "Inspect the latest run",
     "clear": "Discard the current draft",
-    "model": "Show or set the model for this session",
+    "model": "Select a configured provider and model",
     "api": "Configure the API endpoint, model and key",
     "quit": "Exit the terminal UI",
 }
@@ -35,7 +35,7 @@ def command_candidates(prefix=""):
     for name, description in COMMANDS.items():
         if not name.startswith(prefix):
             continue
-        takes_args = name in {"workflow", "model", "add"}
+        takes_args = name in {"workflow", "add"}
         candidates.append({"name": name, "description": description, "usage": "/" + name,
                            "insert_text": "/" + name + (" " if takes_args else ""),
                            "action_on_enter": "insert" if takes_args else "execute"})
@@ -78,6 +78,9 @@ class Session:
         self.say(text + "\n/run executes this draft." if text else "No pending steps.")
 
     def turn(self, message):
+        if message.strip() == "/model":
+            self.emit("api_open", model_selection.menu(self.api.get("provider", "openai"), self.model))
+            return
         if message.split(maxsplit=1)[:1] == ["/api"]:
             self.emit("api_open", settings.form(self.api.get("provider", "openai"), self.model))
             return
