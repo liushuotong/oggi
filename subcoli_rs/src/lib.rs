@@ -1,4 +1,4 @@
-//! OGGI anchor DP. The caller retains legacy NumPy sorting and p-value semantics.
+//! oggi anchor DP. The caller retains legacy NumPy sorting and p-value semantics.
 use std::slice;
 
 #[repr(C)]

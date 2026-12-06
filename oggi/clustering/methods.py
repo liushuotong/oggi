@@ -137,7 +137,7 @@ def applicable(method, context):
         try:
             from networkx.algorithms.community import louvain_communities
         except ImportError:
-            return 'missing dependency: networkx; run python -m pip install . from the OGGI source directory'
+            return 'missing dependency: networkx; run python -m pip install . from the oggi source directory'
         if not args.similarity:
             dependencies.append('mmseqs')
     if method == 'weighted-mcl' and not (args.tree or args.collinear_pairs or

@@ -1,4 +1,4 @@
-"""Run OGGI as a module or from its exact path in an agent subprocess."""
+"""Run oggi as a module or from its exact path in an agent subprocess."""
 if not __package__:
     import sys
     from pathlib import Path

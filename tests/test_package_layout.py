@@ -1,4 +1,4 @@
-"""Compatibility of the reorganized OGGI Python distribution."""
+"""Compatibility of the reorganized oggi Python distribution."""
 from importlib import import_module
 from pathlib import Path
 import re

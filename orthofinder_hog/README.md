@@ -1,7 +1,7 @@
 # Vendored OrthoFinder HOG algorithms
 
 For end-user commands and outputs, see
-[family HOG inference in the OGGI user guide](../README.md#family-hog-inference).
+[family HOG inference in the oggi user guide](../README.md#family-hog-inference).
 This document retains the bundled source provenance and low-level adaptation API.
 
 This package copies the rooting, gene-tree reconciliation, and hierarchical
@@ -84,12 +84,12 @@ core.GetHOGs_from_tree(0, gene_tree, writer, None, False)
 `[HOG_ID, OG_ID, gene_tree_node, ...one column per species]`. Species order is
 available as `writer.iSps` and human-readable headers as `writer.header`.
 `N0.ids` is the upstream auxiliary output containing numeric gene identifiers.
-An OGGI adapter can omit that auxiliary level from user-facing HOG tables.
+An oggi adapter can omit that auxiliary level from user-facing HOG tables.
 
 ## Preserved upstream behavior and boundaries
 
 The algorithms are not a generic Newick parser or an outgroup-selection policy.
-The OGGI adapter is responsible for input validation and explicit outgroup
+The oggi adapter is responsible for input validation and explicit outgroup
 handling before these functions run. `CheckAndRootTree` retains the original
 OrthoFinder file parser; a caller accepting IQ-TREE composite support labels can
 parse Newick separately and call `GetRoot` directly.

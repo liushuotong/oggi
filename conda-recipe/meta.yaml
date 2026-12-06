@@ -64,9 +64,9 @@ test:
 
 about:
   home: https://github.com/liushuotong/oggi
-  summary: Orthologous-Gene-Group Inference toolkit for plant pangenome analyses
+  summary: orthologous-gene-group integrity toolkit for plant pangenome analyses
   description: |
-    OGGI integrates gene-family identification, synteny evidence,
+    oggi integrates gene-family identification, synteny evidence,
     orthology-aware clustering, BUSCO species-tree construction, and wrappers
     for common plant pangenome analysis tools.
   license: BSD-2-Clause AND GPL-3.0-only AND GPL-3.0-or-later

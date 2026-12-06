@@ -2,7 +2,7 @@
 # Derived from OrthoFinder, by David Emms and contributors.
 # Distributed under the GNU General Public License, version 3.
 # See LICENSE and PROVENANCE.json for the exact local source snapshots.
-# OGGI modifications (2026-09-15): isolate dependencies and collect output in memory.
+# oggi modifications (2026-09-15): isolate dependencies and collect output in memory.
 """Vendored OrthoFinder rooting, reconciliation, and recursive HOG algorithms.
 
 Computational definitions are copied from the supplied OrthoFinder sources.

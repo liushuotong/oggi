@@ -1,4 +1,4 @@
-"""Orthologous-Gene-Group Inference toolkit."""
+"""orthologous-gene-group integrity toolkit."""
 from ._version import __version__
 
 # Keep the public functions originally exposed by the oggi module.

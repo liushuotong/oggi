@@ -1,4 +1,4 @@
-# OGGI pangenome pipeline - conda environment
+# oggi pangenome pipeline - conda environment
 # Create:   conda env create -f environment.yml
 # Update:   conda env update  -f environment.yml
 # Activate: conda activate oggi

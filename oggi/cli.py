@@ -1,4 +1,4 @@
-"""OGGI command registry and dispatch shared by the CLI and terminal agent."""
+"""oggi command registry and dispatch shared by the CLI and terminal agent."""
 import argparse
 import importlib
 import sys
@@ -58,7 +58,7 @@ def main():
 
     parser = argparse.ArgumentParser(
         prog="oggi",
-        description="OGGI pangenome pipeline: reduce -> identify -> subcoli -> cluster\n"
+        description="oggi pangenome pipeline: reduce -> identify -> subcoli -> cluster\n"
                     "BUSCO phylogeny: busco -> species-tree\n"
                     "tool wrappers (own CLI): cdhit | mmseqs | orthofinder | wgdi | mcscanx",
         formatter_class=argparse.RawDescriptionHelpFormatter)

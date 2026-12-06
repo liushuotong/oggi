@@ -16,7 +16,7 @@ def check_dependencies():
             missing.append(package)
     if missing:
         raise ValueError('auto metric dependencies missing: '+', '.join(missing)+
-                         '; run python -m pip install . from the OGGI source directory')
+                         '; run python -m pip install . from the oggi source directory')
 
 
 def sequence_distances(seqs, max_genes, seed):

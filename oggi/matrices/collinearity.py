@@ -76,7 +76,7 @@ def parse_collinearity_pairs(block_file, min_n=1):
         mcscan = re.match(r"^\s*\d+\s*-\s*\d+:\s+(\S+)\s+(\S+)", ln)
         if mcscan:                         # MCScanX permits padding within rank labels
             a, b = mcscan.groups()
-        else:                              # WGDI/OGGI: geneA locA geneB locB
+        else:                              # WGDI/oggi: geneA locA geneB locB
             a, b = f[0], f[2]
         if a != b:
             pairs.append((a, b) if a < b else (b, a))

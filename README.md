@@ -1,8 +1,8 @@
 # oggi
 
-**O**rthologous-**G**ene-**G**roup **I**nference toolkit for plant pangenome analyses.
+**orthologous-gene-group integrity** toolkit for plant pangenome analyses.
 
-OGGI combines gene-family identification, local synteny, BUSCO species-tree
+oggi combines gene-family identification, local synteny, BUSCO species-tree
 construction, and target-family clustering in one command-line interface.
 It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
@@ -62,7 +62,7 @@ Use **Linux or WSL** for the complete workflow and **Python 3.11 or newer**.
 Some Python components are portable, but the full external-tool environment is
 not supported on native Windows.
 
-To download OGGI and the optional GPU tool sources together:
+To download oggi and the optional GPU tool sources together:
 
 ```bash
 git clone --recurse-submodules https://github.com/liushuotong/oggi.git
@@ -73,7 +73,7 @@ In an existing clone, run `git submodule update --init --recursive` from the
 repository root. The source checkouts are pinned under `external/fasttree_gpu`
 and `external/muscle_gpu`. For the earlier 3.0.0 checkout, see the
 [3.0.0 source bundle with GPU tools](https://github.com/liushuotong/oggi/releases/download/v3.0.0/oggi-3.0.0-with-gpu-sources.tar.gz).
-If you downloaded OGGI as a GitHub-generated source ZIP, use
+If you downloaded oggi as a GitHub-generated source ZIP, use
 the matching [FastTree GPU archive](https://github.com/liushuotong/fasttree_gpu/archive/26292feec5600004b90a311c4f2101f0d395259d.tar.gz)
 and [MUSCLE GPU archive](https://github.com/liushuotong/muscle_gpu/archive/0512711a9ebd60ebfc4392c3e593f30928ed2ccc.tar.gz).
 
@@ -168,7 +168,7 @@ gene-to-assembly map from `identify` and the collinear pairs from `subcoli` to
 
 **Planning.** Describe the biological task in your own words. The planner can
 list workspace files, look up command arguments and ask for missing inputs.
-It draws on the same tool registry as the executor. OGGI commands expose their
+It draws on the same tool registry as the executor. oggi commands expose their
 own argument parsers, and standalone tools use installed help or built-in
 usage notes. Sessions start without loading skills. The resulting draft lists
 the commands in execution order, with their arguments and declared files.
@@ -292,7 +292,7 @@ leading zeros, and the literal string `NA`.
 | Protein FASTA | First whitespace-delimited header token is the gene ID |
 | BED | Chromosome, start, end, gene ID in the first four columns; AGAT BED12 is accepted |
 | Search hits | Twelve outfmt-6 columns: `qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore` |
-| Collinearity | Two-column pairs or supported MCScanX/WGDI/OGGI block files |
+| Collinearity | Two-column pairs or supported MCScanX/WGDI/oggi block files |
 | Species tree | Newick tips match assembly IDs |
 | Family gene tree | Newick tips match target protein IDs |
 
@@ -347,7 +347,7 @@ the source-versioned cache, then a one-time offline Cargo build. A location must
 provide all three binaries. Failed lookup/build stops with instructions.
 `OGGI_REDUCE_CACHE` overrides the cache base; installed sources are not modified.
 
-The Rust implementation supports the three paths needed by OGGI, with documented
+The Rust implementation supports the three paths needed by oggi, with documented
 annotation-repair differences from AGAT. It does not perform the large-genome
 FASTA rewrapping needed by Bio::DB::Fasta. Record the engine used, especially
 when synthetic `agat-*` IDs are generated. Detailed supported semantics,
@@ -605,7 +605,7 @@ CDS mode uses the `.fna` matching each selected BUSCO `.faa`. For protein-only
 BUSCO runs, add a `cds_fasta` column to the manifest with the corresponding
 CDS FASTA for each assembly. Plain and gzip-compressed FASTA files are
 supported. The first field of each CDS FASTA header must match the original
-BUSCO protein ID. Paths resolve relative to the manifest. OGGI checks frame and
+BUSCO protein ID. Paths resolve relative to the manifest. oggi checks frame and
 translation under the standard genetic code before aligning proteins, then
 projects sequence gaps and trim columns to whole codons. IQ-TREE analyzes
 the resulting nucleotide alignments as DNA.
@@ -615,7 +615,7 @@ the resulting nucleotide alignments as DNA.
 `oggi species-tree --tree-method fasttree` runs ordinary FastTree (discovery:
 `FastTree`, `fasttree`, `FastTreeMP`). `--tree-method fasttree_gpu` runs
 [fasttree_gpu](https://github.com/liushuotong/fasttree_gpu). Build it from the
-optional sources before running OGGI. If you cloned without submodules, first
+optional sources before running oggi. If you cloned without submodules, first
 run `git submodule update --init -- external/fasttree_gpu`.
 
 ```bash
@@ -649,7 +649,7 @@ See the upstream [GPU controls](https://github.com/liushuotong/fasttree_gpu/blob
 
 The [MUSCLE GPU](https://github.com/liushuotong/muscle_gpu) submodule provides
 the separate protein alignment tool. Follow its build instructions under
-`external/muscle_gpu` to use it directly. OGGI's species-tree alignment step
+`external/muscle_gpu` to use it directly. oggi's species-tree alignment step
 currently invokes MAFFT.
 
 ### Outputs and optional concatenation
@@ -903,7 +903,7 @@ oggi orthofinder -i proteomes/ -o results/orthofinder_gpu \
 ```
 
 This requires OrthoFinder 3 with `--config` support (tested with 3.1.5).
-OGGI writes `results/orthofinder_gpu.fasttree_gpu.json`, registers the
+oggi writes `results/orthofinder_gpu.fasttree_gpu.json`, registers the
 `fasttree_gpu` tree method with an absolute executable path and passes it via
 `--config`. Existing installations and user configuration are preserved.
 `--fasttree /path/to/fasttree_gpu` selects an explicit executable.
@@ -1436,14 +1436,14 @@ only where they serve a distinct purpose:
 
 ## Licenses and citation
 
-Original OGGI code carries the [BSD 2-Clause license](LICENSE). Bundled
+Original oggi code carries the [BSD 2-Clause license](LICENSE). Bundled
 OrthoFinder/ETE code retains GPL-3.0-only / GPL-3.0-or-later notices; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 [orthofinder_hog/LICENSE](orthofinder_hog/LICENSE). The integrated distribution
 must not be described as entirely BSD-only. External executables retain their
 own licenses.
 
-Please cite OGGI as:
+Please cite oggi as:
 
 > Liu S., Zhang W., Yu P. (2026). Methodological pitfalls in plant pangenome
 > gene family identification may lead to biased evolutionary inferences.

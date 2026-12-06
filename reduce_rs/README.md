@@ -1,7 +1,7 @@
 # reduce_rs — Rust reimplementation of the AGAT steps used by `oggi reduce`
 
 For installation and pipeline commands, see the consolidated
-[OGGI user guide](../README.md#preprocessing-and-family-identification).
+[oggi user guide](../README.md#preprocessing-and-family-identification).
 This document retains detailed compatibility semantics and historical validation
 records for the optional preprocessing engine.
 
