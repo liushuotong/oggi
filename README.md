@@ -1,4 +1,4 @@
-# oggi 3.1.0
+# oggi
 
 **O**rthologous-**G**ene-**G**roup **I**nference toolkit for plant pangenome analyses.
 
