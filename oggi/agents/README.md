@@ -83,6 +83,12 @@ return actions to the same OGGI planner. Approve the current reviewed plan in co
 or use `/run`. Switching accounts or API profiles keeps the draft and clears its
 confirmation. Use `/plan` to review it again before approving in conversation.
 
+For a real terminal check on artificial data, install `pexpect` and `pyte` in
+the development environment, put MAFFT on PATH and run
+`python tests/manual/agents_terminal.py --provider chatgpt --workspace /tmp/oggi-test-new`
+from the source root. The directory must be new. This opt-in check opens the
+actual Rust terminal and makes a real planning request using the chosen provider.
+
 ### Inspecting a run
 
 The status line shows the current session's run ID and the status written to its
