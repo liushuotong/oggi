@@ -1,4 +1,4 @@
-# oggi
+# oggi 3.1.0
 
 **O**rthologous-**G**ene-**G**roup **I**nference toolkit for plant pangenome analyses.
 
@@ -7,6 +7,11 @@ construction, and target-family clustering in one command-line interface.
 It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
 internal clustering quality; they are not orthology accuracy or allele calls.
+
+Version 3.1.0 adds a terminal workbench for gene-family analysis. Start
+`oggi agents` to plan a workflow from local inputs, review the commands and
+run them in the same workspace. You can also use a single tool such as BLASTp.
+See [Terminal agent](#terminal-agent) for a worked example.
 
 Starting with 3.0.0, `oggi species-tree` defaults to per-marker protein or
 CDS gene trees summarized with ASTRAL-IV. Read the
@@ -33,6 +38,7 @@ family protein alignment + gene tree --------> cluster -M tree / hog-tree
 
 - [Installation](#installation)
 - [Command overview](#command-overview)
+- [Terminal agent](#terminal-agent)
 - [Quick start](#quick-start)
 - [Inputs and identifiers](#inputs-and-identifiers)
 - [Preprocessing and family identification](#preprocessing-and-family-identification)
@@ -65,8 +71,8 @@ cd oggi
 
 In an existing clone, run `git submodule update --init --recursive` from the
 repository root. The source checkouts are pinned under `external/fasttree_gpu`
-and `external/muscle_gpu`. For a single download, use the
-[source bundle with GPU tools](https://github.com/liushuotong/oggi/releases/download/v3.0.0/oggi-3.0.0-with-gpu-sources.tar.gz).
+and `external/muscle_gpu`. For the earlier 3.0.0 checkout, see the
+[3.0.0 source bundle with GPU tools](https://github.com/liushuotong/oggi/releases/download/v3.0.0/oggi-3.0.0-with-gpu-sources.tar.gz).
 If you downloaded OGGI as a GitHub-generated source ZIP, use
 the matching [FastTree GPU archive](https://github.com/liushuotong/fasttree_gpu/archive/26292feec5600004b90a311c4f2101f0d395259d.tar.gz)
 and [MUSCLE GPU archive](https://github.com/liushuotong/muscle_gpu/archive/0512711a9ebd60ebfc4392c3e593f30928ed2ccc.tar.gz).
@@ -111,8 +117,8 @@ file and conda recipe declare those programs:
 | Rust toolchain | Optional native builds | `reduce --fast` and native subcoli library |
 
 NumPy, pandas, SciPy, Biopython, scikit-learn, NetworkX, and hdbscan are
-declared Python dependencies. For an older environment, the additional metric
-libraries can also be installed with `python -m pip install -r requirements-metrics.txt`.
+declared Python dependencies. To install these dependencies in an existing
+Python environment, run `python -m pip install -e .` from the repository root.
 Auto checks metric dependencies before starting expensive candidate runs.
 
 <details>
@@ -141,6 +147,7 @@ conda install -c YOUR_CHANNEL -c conda-forge -c bioconda oggi
 
 | Command | Input | Main result |
 | --- | --- | --- |
+| `oggi agents` | Analysis workspace and a task or draft commands | Reviewable plan, per-step logs and run record |
 | `oggi reduce` | Matching GFF and genome directories | Per-assembly GFF/PEP/BED and manifest |
 | `oggi identify` | Assembly manifest, HMMs, reference proteins | Family FASTA and gene-to-assembly map |
 | `oggi subcoli` | Manifest and family map | Window hits, significant blocks, anchor pairs |
@@ -152,24 +159,38 @@ conda install -c YOUR_CHANNEL -c conda-forge -c bioconda oggi
 
 ### Terminal agent
 
-Run `oggi agents` in the analysis directory to open the Rust TUI for oggi agents.
-Use `oggi agents --workspace DIR` to select another directory. The TUI builds
-once with Cargo and reuses the cached executable. An existing OGGI TUI binary
-can be selected with `OGGI_AGENT_TUI_BIN`. The bridge uses the Python standard
-library. No web server starts.
+Start `oggi agents` in your analysis directory, or select one with
+`oggi agents --workspace DIR`. A single terminal session can carry a family
+analysis from genome annotations to clusters, or run one program against files
+you already have. For example, the family workflow passes the FASTA and
+gene-to-assembly map from `identify` and the collinear pairs from `subcoli` to
+`cluster`. The combined workflow also supplies a BUSCO-based species tree.
 
-Type the task directly in the conversation. For natural-language planning, set
-`OPENAI_COMPATIBLE_BASE_URL` to the provider's API base (including its version
-prefix if required), `OPENAI_COMPATIBLE_MODEL`, and, for authenticated services,
-`OPENAI_COMPATIBLE_API_KEY` before launch. Local compatible endpoints may omit
-the key. The planner can request installed tool usage, directory listings in
-the workspace and a bounded preview of recorded outputs. These observations
-and the conversation are sent to the configured endpoint on demand.
+**Planning.** Describe the biological task in your own words. The planner can
+list workspace files, look up command arguments and ask for missing inputs.
+It draws on the same tool registry as the executor. OGGI commands expose their
+own argument parsers, and standalone tools use installed help or built-in
+usage notes. Sessions start without loading skills. The resulting draft lists
+the commands in execution order, with their arguments and declared files.
 
-Sessions start without skills. Tool help comes from the installed program or the oggi command parser.
-Use `/check` to inspect declared inputs, earlier steps that supply them and standalone executable availability.
-The executor repeats the check before starting the first step and writes the result into the run manifest.
-The command palette (Ctrl+P) and manual drafts also work offline. Inside the TUI:
+**Checking and running.** Use `/plan` to review the draft and `/check` to see
+which inputs exist, which will come from an earlier step, and whether each
+standalone executable is available. When you enter `/run`, the local executor
+repeats the check and runs the steps in order. It checks declared output files
+and records each step's status. Use `/results` to find the logs and
+`.oggi/agent-runs/<run-directory>/run.json`. The planner can preview recorded
+outputs from completed steps when you ask a follow-up question.
+
+For natural-language planning, set `OPENAI_COMPATIBLE_BASE_URL` (including
+the provider's version prefix when required), `OPENAI_COMPATIBLE_MODEL`,
+and `OPENAI_COMPATIBLE_API_KEY` if the provider requires authentication.
+The configured endpoint receives the conversation and requested tool
+observations. The command palette (Ctrl+P), built-in workflows and manual
+drafts also work offline.
+
+For example, with matching inputs in the workspace, enter the following
+commands in the TUI. The second run searches the resulting family FASTA with
+standalone BLASTp.
 
 ```text
 /workflow family --gff-dir gff --genome-dir genomes --hmm family.hmm --ref refs.faa -o results
@@ -177,18 +198,17 @@ The command palette (Ctrl+P) and manual drafts also work offline. Inside the TUI
 /check
 /run
 /add blastp -query refs.faa -subject results/family/gene_family.fa -outfmt 6 -out hits.tsv
+/check
 /run
 /results
 ```
 
-The family recipe chains reduce, identify, subcoli and cluster. The phylogeny
-recipe uses BUSCO and species-tree. The combined recipe feeds the resulting
-species tree to cluster. All accept an existing reduce manifest. Each native
-OGGI command is also available individually with its original arguments.
-Use `/tools` to list the independent programs, `/help TOOL` for installed
-usage and `/clear` to discard a draft. Relative paths use the workspace as
-their base. Each execution writes the reviewed arguments, step status,
-declared outputs and per-step logs under `.oggi/agent-runs/`.
+Use `/tools` to browse tools by biological task, `/help TOOL` for usage, and
+`/clear` to discard a draft. The `family`, `phylogeny` and `combined` recipes
+also accept an existing reduce manifest. The Rust TUI builds on first launch
+with Cargo and reuses its cached binary. Set `OGGI_AGENT_TUI_BIN` to use an
+existing build. See the [agent implementation guide](oggi/agents/README.md)
+for the Python and Rust entry points.
 
 Use `oggi <command> -h` for the current arguments. From an uninstalled source
 checkout, use `python oggi.py <command> ...` in the configured environment.
@@ -1284,6 +1304,12 @@ checks stage boundaries; the CLI worker additionally enforces process timeouts.
 
 ## Troubleshooting and migration
 
+### Upgrading from v3.0.0
+
+Reinstall the 3.1.0 checkout and run `oggi --version` to verify the installed
+version. To try the new terminal workbench, run `oggi agents --smoke` and
+then `oggi agents` in your analysis directory.
+
 ### Upgrading from v2.0.0
 
 The default `oggi species-tree` now needs ASTER's `astral4` executable and
@@ -1309,7 +1335,7 @@ an existing source environment.
   `--backend auto`, uses a compatible prebuilt Rust library when available,
   and otherwise uses Python. See the build instructions above.
 - Reinstall the updated checkout in your environment and check that
-  `oggi --version` reports `oggi 3.0.0`.
+  `oggi --version` reports `oggi 3.1.0`.
 
 ### Common issues
 
@@ -1384,7 +1410,6 @@ only where they serve a distinct purpose:
 - [Rust reduce compatibility](reduce_rs/README.md): detailed port semantics and historical benchmarks.
 - [Bundled OrthoFinder source notes](orthofinder_hog/README.md): provenance and adaptation API.
 - [Third-party notices](THIRD_PARTY_NOTICES.md): licenses and attribution.
-- [Historical implementation log](docs/history/CHANGES_20260914.md): dated audit context, not current behavior.
 
 <details>
 <summary>Tool and method references retained from the consolidated guides</summary>

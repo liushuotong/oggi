@@ -79,7 +79,7 @@ include = ["oggi", "oggi.*", "oggi_agents*", "cluster_engine*", "orthofinder_hog
 exclude = ["reduce_rs.target*"]
 
 [tool.setuptools.package-data]
-"oggi.agents" = ["specs/analysis/skills/*/*/*.skill.md", "Cargo.toml", "Cargo.lock", "rust/*.rs"]
+"oggi.agents" = ["Cargo.toml", "Cargo.lock", "rust/*.rs"]
 orthofinder_hog = ["LICENSE", "README.md", "PROVENANCE.json"]
 reduce_rs = ["Cargo.toml", "Cargo.lock", "README.md", "*/Cargo.toml", "*/src/*.rs", "*/tests/*.rs"]
 
