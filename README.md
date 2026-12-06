@@ -8,7 +8,7 @@ It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
 internal clustering quality; they are not orthology accuracy or allele calls.
 
-The 3.1.2 terminal workbench includes an in-session API configuration form. Start
+The 3.1.3 terminal workbench includes an in-session API configuration form. Start
 `oggi agents` to plan a workflow from local inputs, review the commands and
 run them in the same workspace. You can also use a single tool such as BLASTp.
 See [Terminal agent](#terminal-agent) for a worked example.
@@ -175,7 +175,7 @@ the commands in execution order, with their arguments and declared files.
 
 **Checking and running.** Use `/plan` to review the draft and `/check` to see
 which inputs exist, which will come from an earlier step, and whether each
-standalone executable is available. When you enter `/run`, the local executor
+standalone executable is available. After you confirm the displayed plan in the conversation, the local executor
 repeats the check and runs the steps in order. It checks declared output files
 and records each step's status. Use `/results` to find the logs and
 `.oggi/agent-runs/<run-directory>/run.json`. The planner can preview recorded
@@ -1332,7 +1332,7 @@ checks stage boundaries; the CLI worker additionally enforces process timeouts.
 
 ### Upgrading from v3.0.0
 
-Reinstall the 3.1.2 checkout and run `oggi --version` to verify the installed
+Reinstall the 3.1.3 checkout and run `oggi --version` to verify the installed
 version. To try the new terminal workbench, run `oggi agents --smoke` and
 then `oggi agents` in your analysis directory.
 
@@ -1361,7 +1361,7 @@ an existing source environment.
   `--backend auto`, uses a compatible prebuilt Rust library when available,
   and otherwise uses Python. See the build instructions above.
 - Reinstall the updated checkout in your environment and check that
-  `oggi --version` reports `oggi 3.1.2`.
+  `oggi --version` reports `oggi 3.1.3`.
 
 ### Common issues
 

@@ -19,5 +19,5 @@ To trace a request, start at [tui_bridge.py](tui_bridge.py), then follow
 [conversation.py](agents/conversation.py). Natural-language input goes to
 [planner.py](agents/planner.py). The planner and built-in recipes produce the
 same [step format](analysis_dag/plan.py). Tool help comes from native parsers and installed programs. The session runs without loading skills.
-Use `/check` to inspect the draft offline. On `/run`, the executor repeats the check, records any blockers, then launches each ready
+Use `/check` to inspect the draft offline. Confirm the displayed plan in the conversation to start it. The executor repeats the check, records any blockers, then launches each ready
 step in the workspace and records its outcome in the run manifest.

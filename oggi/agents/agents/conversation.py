@@ -3,6 +3,7 @@ from pathlib import Path
 import shlex
 import threading
 
+from . import replies
 from ..analysis_dag.plan import display, step, validate
 from ..analysis_dag.readiness import describe_readiness, inspect_plan
 from ..analysis_dag.recipes import recipe
@@ -48,6 +49,8 @@ class Session:
         self.emit = emit
         self.steps = []
         self.history = []
+        self.review_number = 0
+        self.review_id = None
         try:
             self.api = settings.load()
         except (OSError, ValueError):
@@ -58,6 +61,8 @@ class Session:
         self.cancel = threading.Event()
 
     def say(self, text, role="agent"):
+        self.history.append({"role": "user" if role == "user" else "assistant", "content": text[:4000]})
+        self.history = self.history[-13:]
         self.emit("transcript_delta", {"item": {"role": role, "text": text}})
 
     def planbox(self):
@@ -75,7 +80,59 @@ class Session:
     def show_plan(self):
         self.emit("planbox_update", self.planbox())
         text = "\n".join(f"{i}. {display(s)}" for i, s in enumerate(self.steps, 1))
-        self.say(text + "\n/run executes this draft." if text else "No pending steps.")
+        self.review_id = None
+        if not text:
+            self.say("No pending steps.")
+            return
+        report = inspect_plan(self.steps, self.workspace)
+        if report["issues"]:
+            self.say(text + "\n" + describe_readiness(report))
+            return
+        self.review_number += 1
+        self.review_id = str(self.review_number)
+        self.say(text + "\nProceed with this plan?")
+
+    def converse(self, message):
+        if self.model:
+            from .planner import converse
+            answer, decision = converse(message, self.history[:-1], self.steps, self.workspace,
+                                        self.model, self.result, self.cancel, self.api, review_id=self.review_id)
+        else:
+            decision = replies.plain_reply(message)
+            answer = ""
+            if decision == "question" and self.review_id:
+                self.show_plan()
+                return
+            if decision not in {"approve", "decline", "hold"}:
+                self.say("Open /api for conversational planning, or use /workflow and /add offline.")
+                return
+        if self.cancel.is_set():
+            return
+        if decision == "approve" and self.review_id:
+            if inspect_plan(self.steps, self.workspace)["issues"]:
+                self.show_plan()
+                return
+            self.run_plan()
+            return
+        if decision == "explain" and self.review_id:
+            self.say(answer)
+            self.say("Proceed with the current plan?")
+            return
+        if decision == "hold" and not self.model:
+            self.say("Plan on hold.")
+            return
+        self.review_id = None
+        if decision == "decline":
+            self.steps = []
+            self.emit("planbox_update", self.planbox())
+            answer = answer or "Draft cancelled."
+        if answer:
+            self.say(answer)
+        if isinstance(decision, list):
+            self.steps = decision
+            self.show_plan()
+        elif decision == "approve":
+            self.say("No plan is awaiting execution.")
 
     def turn(self, message):
         if message.strip() == "/model":
@@ -85,18 +142,8 @@ class Session:
             self.emit("api_open", settings.form(self.api.get("provider", "openai"), self.model))
             return
         self.say(message, "user")
-        if message.strip().lower() in {"运行", "执行", "开始执行", "执行计划", "run it", "run the plan"}:
-            message = "/run"
         if not message.startswith("/"):
-            from .planner import converse
-            answer, draft = converse(message, self.history, self.steps, self.workspace,
-                                     self.model, self.result, self.cancel, self.api)
-            self.history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": answer}])
-            self.history = self.history[-12:]
-            self.say(answer)
-            if draft is not None:
-                self.steps = draft
-                self.show_plan()
+            self.converse(message)
             return
         parts = shlex.split(message[1:])
         name, args = (parts[0], parts[1:]) if parts else ("help", [])
@@ -135,23 +182,27 @@ class Session:
             self.steps = []
             self.show_plan()
         elif name == "run":
-            def progress(text):
-                self.emit("progress_delta", {"message": text})
-                self.say(text)
-            path, record = execute(self.steps, self.workspace, self.cancel, progress)
-            self.result = {"status": record["status"], "manifest": str(path), "steps": [
-                {key: item[key] for key in ("tool", "status", "outputs", "stdout", "log", "error", "selection_status") if key in item}
-                for item in record["steps"]]}
-            if record["status"] == "completed":
-                self.steps = []
-                self.emit("planbox_update", self.planbox())
-            self.show_results()
+            self.run_plan()
         elif name == "results":
             self.show_results()
         elif name in ("exit", "quit"):
             self.emit("exit", {})
         else:
             raise ValueError(f"Unknown command /{name}. Use /help.")
+
+    def run_plan(self):
+        self.review_id = None
+        def progress(text):
+            self.emit("progress_delta", {"message": text})
+            self.say(text)
+        path, record = execute(self.steps, self.workspace, self.cancel, progress)
+        self.result = {"status": record["status"], "manifest": str(path), "steps": [
+            {key: item[key] for key in ("tool", "status", "outputs", "stdout", "log", "error", "selection_status") if key in item}
+            for item in record["steps"]]}
+        if record["status"] == "completed":
+            self.steps = []
+            self.emit("planbox_update", self.planbox())
+        self.show_results()
 
     def show_results(self):
         if not self.result:
