@@ -9,6 +9,12 @@ pub(crate) fn handle_key(
     bridge: &mut BridgeProcess,
     key: KeyEvent,
 ) -> io::Result<()> {
+    if key.kind == crossterm::event::KeyEventKind::Release {
+        return Ok(());
+    }
+    if app.api.is_some() {
+        return crate::api::handle_key(app, bridge, key);
+    }
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         if app.running {
             bridge.send("cancel_current_turn", json!({}))?;
@@ -18,7 +24,9 @@ pub(crate) fn handle_key(
         return Ok(());
     }
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
-        bridge.send("query_command_palette", json!({ "query": "" }))?;
+        app.palette_candidates = app.commands.clone();
+        app.selected = 0;
+        app.overlay = Overlay::CommandPalette;
         return Ok(());
     }
     match app.overlay {
@@ -36,9 +44,11 @@ pub(crate) fn handle_key(
     match key.code {
         KeyCode::Char(ch) => {
             insert_char(app, ch);
+            suggest(app);
         }
         KeyCode::Backspace => {
             backspace(app);
+            suggest(app);
         }
         KeyCode::Left => {
             app.input_cursor = app.input_cursor.saturating_sub(1);
@@ -47,7 +57,7 @@ pub(crate) fn handle_key(
             app.input_cursor = (app.input_cursor + 1).min(app.input.chars().count());
         }
         KeyCode::Tab if app.input.starts_with('/') => {
-            bridge.send("query_command_palette", json!({ "query": app.input }))?;
+            suggest(app);
         }
         KeyCode::Enter => submit_composer(app, bridge)?,
         KeyCode::PageUp => scroll_transcript(app, 8),
@@ -64,6 +74,42 @@ pub(crate) fn handle_key(
         _ => {}
     }
     Ok(())
+}
+
+fn suggest(app: &mut AppState) {
+    let Some(prefix) = app.input.strip_prefix('/') else {
+        app.overlay = Overlay::None;
+        return;
+    };
+    app.palette_candidates = app
+        .commands
+        .iter()
+        .filter(|cmd| {
+            cmd["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with(prefix))
+        })
+        .cloned()
+        .collect();
+    app.selected = 0;
+    app.overlay = if app.palette_candidates.is_empty() {
+        Overlay::None
+    } else {
+        Overlay::CommandPalette
+    };
+}
+
+pub(crate) fn paste(app: &mut AppState, text: &str) {
+    if let Some(form) = &mut app.api {
+        if !form.saving {
+            form.insert(text.trim_end_matches(['\r', '\n']));
+        }
+    } else if matches!(app.overlay, Overlay::None | Overlay::CommandPalette) {
+        for ch in text.chars().filter(|c| *c != '\r') {
+            insert_char(app, ch);
+        }
+        suggest(app);
+    }
 }
 
 fn submit_composer(app: &mut AppState, bridge: &mut BridgeProcess) -> io::Result<()> {
@@ -96,7 +142,13 @@ fn handle_palette_key(
         }
         KeyCode::Enter => {
             if let Some(candidate) = app.palette_candidates.get(app.selected).cloned() {
-                dispatch_palette_candidate(app, bridge, &candidate)?;
+                if candidate["usage"].as_str() == Some(app.input.as_str()) {
+                    submit_composer(app, bridge)?;
+                } else {
+                    dispatch_palette_candidate(app, bridge, &candidate)?;
+                }
+            } else {
+                submit_composer(app, bridge)?;
             }
             app.overlay = Overlay::None;
         }
@@ -107,11 +159,11 @@ fn handle_palette_key(
         }
         KeyCode::Char(ch) => {
             insert_char(app, ch);
-            bridge.send("query_command_palette", json!({ "query": app.input }))?;
+            suggest(app);
         }
         KeyCode::Backspace => {
             backspace(app);
-            bridge.send("query_command_palette", json!({ "query": app.input }))?;
+            suggest(app);
         }
         _ => {}
     }

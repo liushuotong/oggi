@@ -8,7 +8,7 @@ It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
 internal clustering quality; they are not orthology accuracy or allele calls.
 
-Version 3.1.0 adds a terminal workbench for gene-family analysis. Start
+Version 3.1.1 updates the terminal workbench and adds an in-session API configuration form. Start
 `oggi agents` to plan a workflow from local inputs, review the commands and
 run them in the same workspace. You can also use a single tool such as BLASTp.
 See [Terminal agent](#terminal-agent) for a worked example.
@@ -181,7 +181,13 @@ and records each step's status. Use `/results` to find the logs and
 `.oggi/agent-runs/<run-directory>/run.json`. The planner can preview recorded
 outputs from completed steps when you ask a follow-up question.
 
-For natural-language planning, set `OPENAI_COMPATIBLE_BASE_URL` (including
+Inside the TUI, open `/api` to enter the base URL, model ID and optional API key
+for an OpenAI-compatible chat endpoint. Enter advances through the fields and
+saves on the key field. Esc cancels. The key is masked during entry. Settings
+are stored in `~/.config/oggi/api.json` (or under `XDG_CONFIG_HOME`) and are
+used immediately and on the next launch. A blank key saves a keyless connection.
+
+For environment-based configuration without a saved profile, set `OPENAI_COMPATIBLE_BASE_URL` (including
 the provider's version prefix when required), `OPENAI_COMPATIBLE_MODEL`,
 and `OPENAI_COMPATIBLE_API_KEY` if the provider requires authentication.
 The configured endpoint receives the conversation and requested tool
@@ -1306,7 +1312,7 @@ checks stage boundaries; the CLI worker additionally enforces process timeouts.
 
 ### Upgrading from v3.0.0
 
-Reinstall the 3.1.0 checkout and run `oggi --version` to verify the installed
+Reinstall the 3.1.1 checkout and run `oggi --version` to verify the installed
 version. To try the new terminal workbench, run `oggi agents --smoke` and
 then `oggi agents` in your analysis directory.
 
@@ -1335,7 +1341,7 @@ an existing source environment.
   `--backend auto`, uses a compatible prebuilt Rust library when available,
   and otherwise uses Python. See the build instructions above.
 - Reinstall the updated checkout in your environment and check that
-  `oggi --version` reports `oggi 3.1.0`.
+  `oggi --version` reports `oggi 3.1.1`.
 
 ### Common issues
 

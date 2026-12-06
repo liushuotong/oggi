@@ -1,3 +1,4 @@
+mod api;
 mod bridge;
 mod input;
 mod state;
@@ -7,7 +8,10 @@ mod ui;
 
 use bridge::{run_smoke, spawn_bridge, BridgeProcess};
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event as CEvent},
+    event::{
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event as CEvent,
+    },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -77,7 +81,12 @@ Start the workbench with `oggi agents`. Use Ctrl+P for commands, /plan to review
 fn run_tui(mut bridge: BridgeProcess) -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    execute!(
+        stdout,
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableBracketedPaste
+    )?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
     let mut app = AppState {
@@ -90,6 +99,7 @@ fn run_tui(mut bridge: BridgeProcess) -> io::Result<()> {
     disable_raw_mode()?;
     execute!(
         terminal.backend_mut(),
+        DisableBracketedPaste,
         DisableMouseCapture,
         LeaveAlternateScreen
     )?;
@@ -126,6 +136,7 @@ fn run_event_loop<B: Backend>(
         if event::poll(Duration::from_millis(80))? {
             match event::read()? {
                 CEvent::Key(key) => handle_key(app, bridge, key)?,
+                CEvent::Paste(text) => input::paste(app, &text),
                 CEvent::Mouse(mouse) => handle_mouse(app, mouse.kind),
                 _ => {}
             }

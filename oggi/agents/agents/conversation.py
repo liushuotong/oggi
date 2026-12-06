@@ -1,11 +1,12 @@
 """Manage a single oggi agents conversation and its pending plan."""
-import os
+from pathlib import Path
 import shlex
 import threading
 
 from ..analysis_dag.plan import display, step, validate
 from ..analysis_dag.readiness import describe_readiness, inspect_plan
 from ..analysis_dag.recipes import recipe
+from ..llm import settings
 from ..execution.executor import execute
 from ..tools import registry as tools
 
@@ -20,6 +21,7 @@ COMMANDS = {
     "results": "Inspect the latest run",
     "clear": "Discard the current draft",
     "model": "Show or set the model for this session",
+    "api": "Configure the API endpoint, model and key",
     "quit": "Exit the terminal UI",
 }
 
@@ -28,13 +30,30 @@ EXAMPLE = ("/workflow family --gff-dir gff --genome-dir genomes --hmm family.hmm
            "--lineage viridiplantae_odb12.2 -o results\nUse combined with both sets of inputs.")
 
 
+def command_candidates(prefix=""):
+    candidates = []
+    for name, description in COMMANDS.items():
+        if not name.startswith(prefix):
+            continue
+        takes_args = name in {"workflow", "model", "add"}
+        candidates.append({"name": name, "description": description, "usage": "/" + name,
+                           "insert_text": "/" + name + (" " if takes_args else ""),
+                           "action_on_enter": "insert" if takes_args else "execute"})
+    return candidates
+
+
 class Session:
     def __init__(self, workspace, emit):
         self.workspace = workspace
         self.emit = emit
         self.steps = []
         self.history = []
-        self.model = os.environ.get("OPENAI_COMPATIBLE_MODEL", "")
+        try:
+            self.api = settings.load()
+        except (OSError, ValueError):
+            self.api = {"base_url": "", "model": "", "api_key": ""}
+            self.say("Could not read API settings. Open /api to configure the connection.")
+        self.model = self.api["model"]
         self.result = None
         self.cancel = threading.Event()
 
@@ -46,7 +65,10 @@ class Session:
                           for i, s in enumerate(self.steps, 1)]}
 
     def snapshot(self):
-        self.emit("state_snapshot", {"session": {"name": self.workspace.name or str(self.workspace)},
+        home = Path.home()
+        label = "~" if self.workspace == home else (
+            "~/" + str(self.workspace.relative_to(home)) if self.workspace.is_relative_to(home) else str(self.workspace))
+        self.emit("state_snapshot", {"session": {"name": label}, "commands": command_candidates(),
                   "active_model_profile_id": self.model or "offline", "planbox": self.planbox(),
                   "no_final_catalog_statement": "oggi + bioinformatics tools"})
 
@@ -56,13 +78,16 @@ class Session:
         self.say(text + "\n/run executes this draft." if text else "No pending steps.")
 
     def turn(self, message):
+        if message.split(maxsplit=1)[:1] == ["/api"]:
+            self.emit("api_open", {"base_url": self.api["base_url"], "model": self.model})
+            return
         self.say(message, "user")
         if message.strip().lower() in {"运行", "执行", "开始执行", "执行计划", "run it", "run the plan"}:
             message = "/run"
         if not message.startswith("/"):
             from .planner import converse
             answer, draft = converse(message, self.history, self.steps, self.workspace,
-                                     self.model, self.result, self.cancel)
+                                     self.model, self.result, self.cancel, self.api)
             self.history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": answer}])
             self.history = self.history[-12:]
             self.say(answer)
@@ -98,7 +123,7 @@ class Session:
             if args:
                 self.model = args[0]
             self.snapshot()
-            self.say(f"Model: {self.model or 'offline'}. Endpoint: OPENAI_COMPATIBLE_BASE_URL.")
+            self.say(f"Model: {self.model or 'offline'}. Use /api for connection settings.")
         elif name == "plan":
             self.show_plan()
         elif name == "check":

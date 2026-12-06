@@ -29,7 +29,7 @@ pub(crate) struct ChatMessage {
     pub(crate) replace_key: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct AppState {
     pub(crate) session_name: String,
     pub(crate) session_id: String,
@@ -50,6 +50,8 @@ pub(crate) struct AppState {
     pub(crate) palette_candidates: Vec<Value>,
     pub(crate) settings_message: String,
     pub(crate) settings_payload: Value,
+    pub(crate) commands: Vec<Value>,
+    pub(crate) api: Option<crate::api::ApiForm>,
     pub(crate) input: String,
     pub(crate) input_cursor: usize,
     pub(crate) overlay: Overlay,
@@ -62,6 +64,19 @@ pub(crate) struct AppState {
 
 pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
     match event.event_type.as_str() {
+        "api_open" => {
+            app.api = Some(crate::api::ApiForm::new(
+                str_value(&event.payload, "base_url", ""),
+                str_value(&event.payload, "model", ""),
+            ))
+        }
+        "api_saved" => app.api = None,
+        "api_error" => {
+            if let Some(form) = &mut app.api {
+                form.saving = false;
+                form.error = str_value(&event.payload, "message", "Could not save settings");
+            }
+        }
         "state_snapshot" => apply_snapshot(app, &event.payload),
         "planbox_update" => app.planbox = event.payload,
         "plan_detail_update" => {
@@ -263,9 +278,10 @@ fn run_state_message(payload: &Value) -> ChatMessage {
 }
 
 fn apply_snapshot(app: &mut AppState, payload: &Value) {
+    app.commands = payload["commands"].as_array().cloned().unwrap_or_default();
     app.session_name = payload["session"]["name"]
         .as_str()
-        .unwrap_or("oggi agents")
+        .unwrap_or("")
         .to_string();
     app.session_id = payload["session"]["session_id"]
         .as_str()

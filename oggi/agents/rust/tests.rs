@@ -208,3 +208,28 @@ fn run_state_event_replaces_compact_status_cell() {
         .text
         .contains("ActionUnits: sequence_input_qc"));
 }
+
+#[test]
+fn home_is_labelled_and_secret_entry_is_masked() {
+    for (width, height) in [(60, 16), (134, 48)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut app = AppState {
+            session_name: "~".into(),
+            ..Default::default()
+        };
+        terminal.draw(|f| draw_app(f, &app)).unwrap();
+        let screen = format!("{:?}", terminal.backend().buffer());
+        assert!(screen.contains("workspace: ~"));
+        assert!(!screen.contains("/api"));
+        assert!(!screen.contains("oggi"));
+        assert!(!screen.contains("PlanBox"));
+        let mut form = crate::api::ApiForm::new("https://example.test/v1".into(), "model".into());
+        form.active = 2;
+        form.insert("test-private-value");
+        app.api = Some(form);
+        terminal.draw(|f| draw_app(f, &app)).unwrap();
+        let screen = format!("{:?}", terminal.backend().buffer());
+        assert!(screen.contains("••••"));
+        assert!(!screen.contains("test-private-value"));
+    }
+}

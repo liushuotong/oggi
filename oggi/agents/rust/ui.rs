@@ -1,34 +1,94 @@
-use crate::state::{result_rows, settings_detail_lines, str_value, AppState, ChatMessage, Overlay};
+use crate::state::{result_rows, settings_detail_lines, str_value, AppState, Overlay};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Cell, Clear, List, ListItem, Paragraph, Row, Table, Wrap},
+    widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, Wrap},
     Frame,
 };
 use serde_json::Value;
 
 pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
     let size = frame.size();
-    let plan_height = planbox_height(app).min(7);
+    let palette = app.overlay == Overlay::CommandPalette && app.api.is_none();
+    let menu_height = if palette {
+        app.palette_candidates.len().min(8) as u16
+    } else {
+        0
+    };
+    let (text, cursor) = if let Some(form) = &app.api {
+        let text = if form.active == 2 {
+            "•".repeat(form.fields[2].chars().count())
+        } else {
+            form.fields[form.active].clone()
+        };
+        (text, form.cursor)
+    } else {
+        (app.input.clone(), app.input_cursor)
+    };
+    let width = usize::from(size.width.saturating_sub(4).max(1));
+    let (rows, x, y) = editor_rows(&text, cursor, width);
     let layout = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
+            Constraint::Min(1),
+            Constraint::Length(if app.api.is_none() {
+                planbox_items(&app.planbox).len().min(4) as u16
+            } else {
+                0
+            }),
+            Constraint::Length(menu_height.min(size.height.saturating_sub(7))),
+            Constraint::Length(rows.len().min(6) as u16 + 2),
             Constraint::Length(1),
-            Constraint::Min(8),
-            Constraint::Length(plan_height),
-            Constraint::Length(3),
             Constraint::Length(1),
         ])
         .split(size);
-    draw_status(frame, layout[0], app);
-    draw_transcript(frame, layout[1], app);
-    draw_planbox(frame, layout[2], app);
-    draw_composer(frame, layout[3], app);
-    draw_footer(frame, layout[4], app);
+    if let Some(form) = &app.api {
+        draw_api(frame, layout[0], form);
+    } else {
+        draw_transcript(frame, layout[0], app);
+        draw_planbox(frame, layout[1], app);
+        if palette {
+            draw_command_palette(frame, layout[2], app);
+        }
+    }
+    draw_composer(frame, layout[3], &rows, x, y);
+    let dim = Style::default().add_modifier(Modifier::DIM);
+    let summary = if let Some(form) = &app.api {
+        if form.saving {
+            "  Saving…".to_string()
+        } else {
+            format!(
+                "  Editing {}",
+                ["base URL", "model", "API key"][form.active]
+            )
+        }
+    } else {
+        format!(
+            "  {}   ·   workspace: {}",
+            if app.model.is_empty() {
+                "offline"
+            } else {
+                &app.model
+            },
+            app.session_name
+        )
+    };
+    frame.render_widget(Paragraph::new(summary).style(dim), layout[4]);
+    let hint = if app.api.is_some() {
+        "  Enter next / save   Tab switch field   Esc cancel"
+    } else if palette {
+        "  ↑↓ select   Tab complete   Enter choose   Esc close"
+    } else if app.running {
+        "  Working   Ctrl+C interrupt"
+    } else if app.scroll_offset > 0 {
+        "  Reading history   End return to latest"
+    } else {
+        "  / commands   Ctrl+P menu"
+    };
+    frame.render_widget(Paragraph::new(hint).style(dim), layout[5]);
     match app.overlay {
-        Overlay::None => {}
-        Overlay::CommandPalette => draw_command_palette(frame, centered_rect(74, 60, size), app),
+        Overlay::None | Overlay::CommandPalette => {}
         Overlay::Results => draw_results(frame, centered_rect(82, 78, size), app),
         Overlay::PlanDetail => draw_plan_detail(frame, centered_rect(86, 78, size), app),
         Overlay::Settings => draw_settings(frame, centered_rect(78, 68, size), app),
@@ -49,119 +109,97 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
     }
 }
 
-fn draw_status(frame: &mut Frame, area: Rect, app: &AppState) {
-    let status = if app.running { "running" } else { "idle" };
-    let run = if app.selected_run_id.is_empty() {
-        "no run"
-    } else {
-        app.selected_run_id.as_str()
-    };
-    let line = Line::from(vec![
-        Span::styled(
-            " oggi agents ",
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Blue)
-                .add_modifier(Modifier::BOLD),
+fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
+    let dim = Style::default().add_modifier(Modifier::DIM);
+    let mut lines = vec![
+        Line::from(""),
+        Line::styled(
+            "  API connection",
+            Style::default().add_modifier(Modifier::BOLD),
         ),
-        Span::raw(format!(
-            " {} | run: {} | model: {} | {} ",
-            app.session_name, run, app.model, status
-        )),
-    ]);
-    frame.render_widget(
-        Paragraph::new(line).style(Style::default().bg(Color::DarkGray)),
-        area,
-    );
+        Line::styled("  OpenAI-compatible chat completions", dim),
+        Line::default(),
+    ];
+    for (i, (label, hint)) in [
+        ("Base URL", "https://host/v1"),
+        ("Model", "model ID"),
+        ("API key", "optional · blank saves without a key"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let value = if form.fields[i].is_empty() {
+            hint.to_string()
+        } else if i == 2 {
+            "••••••".into()
+        } else {
+            form.fields[i].clone()
+        };
+        lines.push(Line::from(vec![
+            Span::raw(if i == form.active { "› " } else { "  " }),
+            Span::raw(format!("{label:<10}")),
+            Span::styled(value, dim),
+        ]));
+    }
+    if !form.error.is_empty() {
+        lines.push(Line::styled(
+            format!("  {}", form.error),
+            Style::default().fg(Color::Red),
+        ));
+    }
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
 }
 
 fn draw_transcript(frame: &mut Frame, area: Rect, app: &AppState) {
-    let mut lines: Vec<Line> = Vec::new();
-    if app.transcript.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "Start with a natural-language request. Use /commands or Ctrl+P for the command palette.",
-            Style::default().fg(Color::Gray),
-        )));
+    let dim = Style::default().add_modifier(Modifier::DIM);
+    let mut lines = Vec::new();
+    if app.transcript.is_empty() && app.input.is_empty() && app.overlay == Overlay::None {
+        lines.push(Line::default());
+        for (name, help) in [
+            ("/workflow", "Draft an analysis"),
+            ("/commands", "Browse commands"),
+        ] {
+            lines.push(Line::from(vec![
+                Span::raw(format!("  {name:<12}")),
+                Span::styled(help, dim),
+            ]));
+        }
     }
     for message in &app.transcript {
-        push_message_cell(&mut lines, message);
+        let (mark, style) = if message.item_type == "error" || message.status == "failed" {
+            ("! ", Style::default().fg(Color::Red))
+        } else if message.role == "user" {
+            ("› ", Style::default().add_modifier(Modifier::BOLD))
+        } else {
+            ("  ", Style::default())
+        };
+        for (i, line) in message.text.lines().enumerate() {
+            lines.push(Line::from(vec![
+                Span::styled(if i == 0 { mark } else { "  " }, style),
+                Span::styled(line, style),
+            ]));
+        }
+        lines.push(Line::default());
     }
     if !app.transient_progress.is_empty() {
-        push_message_cell(
-            &mut lines,
-            &ChatMessage {
-                role: "progress".to_string(),
-                text: app.transient_progress.clone(),
-                item_type: "progress".to_string(),
-                status: "running".to_string(),
-                replace_key: "transient_progress".to_string(),
-            },
-        );
+        lines.push(Line::styled(&*app.transient_progress, dim));
     }
-    let viewport = area.height.saturating_sub(2) as usize;
-    let total = lines.len();
-    let max_scroll = total.saturating_sub(viewport);
-    let scroll = (app.scroll_offset as usize).min(max_scroll);
-    let end = total.saturating_sub(scroll);
-    let start = end.saturating_sub(viewport);
-    let visible = if total > viewport {
-        lines[start..end].to_vec()
-    } else {
-        lines
-    };
-    let title = if app.unseen_message_count > 0 && !app.stick_to_bottom {
-        format!(
-            "Chat - {} new messages, End to follow",
-            app.unseen_message_count
-        )
-    } else if app.scroll_offset > 0 {
-        "Chat - history scroll, End to bottom".to_string()
-    } else {
-        "Chat".to_string()
-    };
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let hidden = paragraph
+        .line_count(area.width.max(1))
+        .saturating_sub(area.height.into())
+        .min(u16::MAX as usize) as u16;
     frame.render_widget(
-        Paragraph::new(visible)
-            .block(Block::default().title(title).borders(Borders::ALL))
-            .wrap(Wrap { trim: false }),
+        paragraph.scroll((hidden.saturating_sub(app.scroll_offset), 0)),
         area,
     );
-}
-
-fn push_message_cell(lines: &mut Vec<Line>, message: &ChatMessage) {
-    let color = match message.item_type.as_str() {
-        "error" => Color::Red,
-        "progress" => Color::Yellow,
-        "result" => Color::Magenta,
-        "permission" => Color::Yellow,
-        "notice" => Color::Blue,
-        _ => role_color(&message.role),
-    };
-    let status = if message.status.is_empty() {
-        String::new()
-    } else {
-        format!(" [{}]", message.status)
-    };
-    lines.push(Line::from(vec![
-        Span::styled("▌ ", Style::default().fg(color)),
-        Span::styled(
-            format!("{}{}", message.role, status),
-            Style::default().fg(color).add_modifier(Modifier::BOLD),
-        ),
-    ]));
-    for body_line in message.text.lines() {
-        lines.push(Line::from(vec![
-            Span::styled("  ", Style::default().fg(color)),
-            Span::raw(body_line.to_string()),
-        ]));
-    }
-    lines.push(Line::from(""));
 }
 
 fn draw_planbox(frame: &mut Frame, area: Rect, app: &AppState) {
     let mut lines = Vec::new();
     for item in planbox_items(&app.planbox)
         .into_iter()
-        .take(area.height.saturating_sub(2) as usize)
+        .take(area.height as usize)
     {
         let status = match item.2.as_str() {
             "running" => "[running]",
@@ -178,140 +216,96 @@ fn draw_planbox(frame: &mut Frame, area: Rect, app: &AppState) {
             Span::raw(format!("{}. {}{}", item.0, item.1, detail)),
         ]));
     }
-    if lines.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "No registered plan yet. Ask for an analysis plan or run a recipe.",
-            Style::default().fg(Color::Gray),
-        )));
-    }
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(Block::default().title("PlanBox").borders(Borders::ALL))
-            .wrap(Wrap { trim: true }),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn draw_composer(frame: &mut Frame, area: Rect, app: &AppState) {
-    let queued = if app.queued_count > 0 {
-        format!(" | queued: {}", app.queued_count)
-    } else {
-        String::new()
-    };
-    let text = if app.input.is_empty() {
-        "Type message or /command".to_string()
-    } else {
-        render_input_with_cursor(app)
-    };
-    frame.render_widget(
-        Paragraph::new(text)
-            .style(if app.input.is_empty() {
-                Style::default().fg(Color::Gray)
-            } else {
-                Style::default()
-            })
-            .block(
-                Block::default()
-                    .title(format!("Composer{queued}"))
-                    .borders(Borders::ALL),
-            ),
-        area,
-    );
-}
-
-fn render_input_with_cursor(app: &AppState) -> String {
-    let mut rendered = String::new();
-    for (index, ch) in app.input.chars().enumerate() {
-        if index == app.input_cursor {
-            rendered.push('▌');
+fn editor_rows(text: &str, cursor: usize, width: usize) -> (Vec<String>, usize, usize) {
+    use unicode_width::UnicodeWidthChar;
+    let mut rows = vec![String::new()];
+    let (mut col, mut caret) = (0, (0, 0));
+    for (index, ch) in text.chars().chain(std::iter::once('\0')).enumerate() {
+        let cells = ch.width().unwrap_or(0);
+        if col >= width || (cells > 0 && col + cells > width) {
+            rows.push(String::new());
+            col = 0;
         }
-        rendered.push(ch);
+        if index == cursor {
+            caret = (col, rows.len() - 1);
+        }
+        if ch == '\n' {
+            rows.push(String::new());
+            col = 0;
+        } else if ch != '\0' {
+            rows.last_mut().unwrap().push(ch);
+            col += cells;
+        }
     }
-    if app.input_cursor >= app.input.chars().count() {
-        rendered.push('▌');
-    }
-    rendered
+    (rows, caret.0, caret.1)
 }
 
-fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
-    let footer = format!(
-        " /commands or Ctrl+P palette  /plan /results /run /help  mode:{}  Ctrl-C {}  | {}",
-        app.active_agent_mode,
-        if app.running {
-            "soft interrupt"
-        } else {
-            "quit"
-        },
-        app.no_final_catalog
-    );
-    frame.render_widget(
-        Paragraph::new(footer).style(Style::default().fg(Color::Gray)),
-        area,
-    );
-}
-
-fn draw_command_palette(frame: &mut Frame, area: Rect, app: &AppState) {
-    frame.render_widget(Clear, area);
-    let items: Vec<ListItem> = app
-        .palette_candidates
+fn draw_composer(frame: &mut Frame, area: Rect, rows: &[String], x: usize, y: usize) {
+    let band = Style::default()
+        .fg(Color::Rgb(235, 237, 242))
+        .bg(Color::Rgb(58, 63, 75));
+    frame.render_widget(Block::default().style(band), area);
+    if area.height < 3 || area.width < 4 {
+        return;
+    }
+    let height = area.height as usize - 2;
+    let first = (y + 1).saturating_sub(height);
+    let lines: Vec<_> = rows
         .iter()
+        .skip(first)
+        .take(height)
         .enumerate()
-        .map(|(index, candidate)| {
-            let marker = if index == app.selected { "> " } else { "  " };
-            let name = candidate
-                .get("display_name")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let usage = candidate.get("usage").and_then(Value::as_str).unwrap_or("");
-            let desc = candidate
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let category = candidate
-                .get("category")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let action = candidate
-                .get("action_on_enter")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let hint = candidate
-                .get("argument_hint")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            ListItem::new(vec![
-                Line::from(vec![
-                    Span::styled(marker, Style::default().fg(Color::Yellow)),
-                    Span::styled(name, Style::default().add_modifier(Modifier::BOLD)),
-                    Span::styled(format!("  {category}"), Style::default().fg(Color::Blue)),
-                    Span::raw(format!("  {usage}")),
-                    Span::styled(format!("  {action}"), Style::default().fg(Color::Yellow)),
-                ]),
-                Line::from(Span::styled(
-                    format!("   {desc}"),
-                    Style::default().fg(Color::Gray),
-                )),
-                if hint.is_empty() {
-                    Line::from("")
-                } else {
-                    Line::from(Span::styled(
-                        format!("   hint: {hint}"),
-                        Style::default().fg(Color::DarkGray),
-                    ))
-                },
-            ])
+        .map(|(i, row)| {
+            Line::from(format!(
+                " {} {row}",
+                if i == 0 && first == 0 { "›" } else { " " }
+            ))
         })
         .collect();
     frame.render_widget(
-        List::new(items)
-            .block(
-                Block::default()
-                    .title("Command Palette")
-                    .borders(Borders::ALL),
-            )
-            .style(Style::default().bg(Color::Black)),
-        area,
+        Paragraph::new(lines).style(band),
+        Rect::new(area.x, area.y + 1, area.width, area.height - 2),
     );
+    frame.set_cursor(area.x + 3 + x as u16, area.y + 1 + (y - first) as u16);
+}
+
+fn draw_command_palette(frame: &mut Frame, area: Rect, app: &AppState) {
+    let first = (app.selected + 1).saturating_sub(area.height.into());
+    let lines: Vec<_> = app
+        .palette_candidates
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(area.height as usize)
+        .map(|(index, cmd)| {
+            let label = cmd["display_name"]
+                .as_str()
+                .or_else(|| cmd["usage"].as_str())
+                .unwrap_or("");
+            let selected = index == app.selected;
+            let style = if selected {
+                Style::default()
+                    .fg(Color::LightCyan)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            Line::from(vec![
+                Span::styled(
+                    format!(" {} {label:<14}", if selected { "›" } else { " " }),
+                    style,
+                ),
+                Span::styled(
+                    str_value(cmd, "description", ""),
+                    Style::default().add_modifier(Modifier::DIM),
+                ),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 fn draw_results(frame: &mut Frame, area: Rect, app: &AppState) {
@@ -435,11 +429,6 @@ fn centered_rect(percent_x: u16, percent_y: u16, rect: Rect) -> Rect {
         .split(popup_layout[1])[1]
 }
 
-fn planbox_height(app: &AppState) -> u16 {
-    let count = planbox_items(&app.planbox).len() as u16;
-    (count + 2).clamp(3, 7)
-}
-
 fn planbox_items(value: &Value) -> Vec<(usize, String, String, String)> {
     value
         .get("items")
@@ -479,15 +468,6 @@ fn plan_detail_rows(value: &Value) -> Vec<String> {
             )
         })
         .collect()
-}
-
-fn role_color(role: &str) -> Color {
-    match role {
-        "user" => Color::Cyan,
-        "agent" | "assistant" => Color::Green,
-        "system" => Color::Yellow,
-        _ => Color::White,
-    }
 }
 
 fn status_style(status: &str) -> Style {

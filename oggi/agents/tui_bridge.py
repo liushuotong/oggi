@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 import threading
 
-from .agents.conversation import COMMANDS, Session
+from .agents.conversation import Session, command_candidates
+from .llm import settings
 
 def main():
     parser = argparse.ArgumentParser()
@@ -39,11 +40,20 @@ def main():
                 session.snapshot()
             elif kind == "query_command_palette":
                 query = data.get("query", "").lstrip("/")
-                emit("command_palette_update", {"candidates": [
-                    {"name": name, "description": desc, "usage": "/" + name, "insert_text": "/" + name +
-                     (" " if name in {"add", "workflow", "model"} else ""), "action_on_enter":
-                     "insert" if name in {"add", "workflow", "model"} else "execute"}
-                    for name, desc in COMMANDS.items() if name.startswith(query)]})
+                emit("command_palette_update", {"candidates": command_candidates(query)})
+            elif kind == "save_api":
+                if worker and worker.is_alive():
+                    emit("api_error", {"message": "Finish the active turn before saving."})
+                    continue
+                try:
+                    session.api = settings.save(data["base_url"], data["model"], data["api_key"])
+                except (OSError, ValueError) as exc:
+                    emit("api_error", {"message": str(exc)})
+                else:
+                    session.model = session.api["model"]
+                    session.snapshot()
+                    emit("api_saved", {})
+                    session.say("API settings saved.")
             elif kind == "cancel_current_turn":
                 session.cancel.set()
                 emit("soft_interrupt_ack", {"message": "Cancelling the active turn…"})

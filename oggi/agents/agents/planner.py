@@ -1,20 +1,17 @@
 """Use tool descriptions, workspace inputs and observed results to draft a plan."""
 import json
-import os
 
 from ..analysis_dag.plan import validate
 from ..analysis_dag.readiness import inspect_plan
 from ..llm import provider
 from ..tools.registry import describe, names
 
-def converse(prompt, history, plan, workspace, model, last_result, cancel):
+def converse(prompt, history, plan, workspace, model, last_result, cancel, api):
     """Ask for a reply or plan, permitting on-demand inspection of actual tool usage."""
 
-    base = os.environ.get("OPENAI_COMPATIBLE_BASE_URL", "").rstrip("/")
+    base = api["base_url"].rstrip("/")
     if not base or not model:
-        raise ValueError("For natural-language planning, set OPENAI_COMPATIBLE_BASE_URL and "
-                         "OPENAI_COMPATIBLE_MODEL (or /model NAME). Set OPENAI_COMPATIBLE_API_KEY "
-                         "if your endpoint requires it. /workflow and /add also work offline.")
+        raise ValueError("Open /api to set your endpoint and model. /workflow and /add work offline.")
     instructions = (
         "You are oggi agents, the terminal assistant for oggi. Reply in the user's language. Plan gene-family analyses with "
         "registered oggi commands, or use a standalone biological tool when the task calls for it. "
@@ -37,7 +34,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel):
             raise InterruptedError("Cancelled")
         raw = provider._post_json(base + "/chat/completions", {"model": model, "messages": messages,
                          "response_format": {"type": "json_object"}, "stream": False},
-                         api_key=os.environ.get("OPENAI_COMPATIBLE_API_KEY", ""), timeout_seconds=90)
+                         api_key=api["api_key"], timeout_seconds=90)
         try:
             content = json.loads(raw)["choices"][0]["message"]["content"]
             obj = json.loads(content)

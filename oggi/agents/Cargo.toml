@@ -5,7 +5,8 @@ edition = "2021"
 
 [dependencies]
 crossterm = "0.27"
-ratatui = "0.26"
+ratatui = { version = "0.26", features = ["unstable-rendered-line-info"] }
+unicode-width = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
