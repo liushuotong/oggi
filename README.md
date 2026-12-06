@@ -1,6 +1,6 @@
 # oggi
 
-**orthologous-gene-group integrity** toolkit for plant pangenome analyses.
+**orthologous-gene-group integrative analysis** toolkit for plant pangenome analyses.
 
 oggi combines gene-family identification, local synteny, BUSCO species-tree
 construction, and target-family clustering in one command-line interface.
