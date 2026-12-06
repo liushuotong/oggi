@@ -1,2 +1,2 @@
 """Release version used by the Python package, CLI and build metadata."""
-__version__ = "3.1.1"
+__version__ = "3.1.2"
