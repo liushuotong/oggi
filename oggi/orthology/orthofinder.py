@@ -151,25 +151,103 @@ def _validate_level(level):
     return level
 
 
+def hog_source_files(results_dir, level):
+    """Inputs for this node, in precedence order by format, also used for cache keys."""
+    _validate_level(level)
+    root = Path(results_dir)
+    named = root / "Phylogenetic_Hierarchical_Orthogroups" / (level + ".tsv")
+    wd = root / "WorkingDirectory"
+    final = wd / "N0.ids.tsv"
+    if named.is_file() or level != "N0" or not final.is_file():
+        return [named]
+    # The final-pass root table in 3.2; never use N0_mcl.ids.tsv (first pass).
+    return [final, wd / "SequenceIDs.txt", wd / "SpeciesIDs.txt",
+            root / "Orthogroups" / "Orthogroups.tsv"]
+
+
 def available_hog_levels(results_dir):
-    directory = os.path.join(results_dir, "Phylogenetic_Hierarchical_Orthogroups")
-    return sorted((os.path.splitext(os.path.basename(p))[0]
-                   for p in glob.glob(os.path.join(directory, "N*.tsv"))
-                   if re.fullmatch(r"N\d+\.tsv", os.path.basename(p))),
-                  key=lambda node: int(node[1:]))
+    directory = Path(results_dir) / "Phylogenetic_Hierarchical_Orthogroups"
+    levels = {p.stem for p in directory.glob("N*.tsv") if re.fullmatch(r"N\d+", p.stem)}
+    if all(p.is_file() for p in hog_source_files(results_dir, "N0")):
+        levels.add("N0")
+    return sorted(levels, key=lambda node: int(node[1:]))
+
+
+def _read_id_map(path):
+    mapping = {}
+    with path.open(encoding="utf-8-sig") as fh:
+        for line in fh:
+            if not line.strip() or line.startswith("#"):
+                continue
+            key, sep, label = line.rstrip("\r\n").partition(": ")
+            if not sep or not label.strip() or key in mapping:
+                raise ValueError(f"invalid or duplicate ID mapping {key!r} in {path}")
+            mapping[key] = label.strip()
+    return mapping
+
+
+def _decode_root_ids(df, sources):
+    """Resolve exact root memberships; only emit names verified in the published OG."""
+    path, seq_path, sp_path, og_path = sources
+    seq, species = _read_id_map(seq_path), _read_id_map(sp_path)
+    named = pd.read_csv(og_path, sep="\t", dtype=str, keep_default_na=False)
+    if "Orthogroup" not in named or named["Orthogroup"].duplicated().any():
+        raise ValueError("invalid published Orthogroup column: " + str(og_path))
+    named = named.set_index("Orthogroup")
+    meta = {"HOG", "OG", "Gene Tree Parent Clade"}
+    columns = [c for c in df if c not in meta]
+    if not {"HOG", "OG"} <= set(df) or set(columns) != set(named.columns):
+        raise ValueError("root HOG and published orthogroup columns disagree: " + str(path))
+
+    # OrthoFinder 3.2 cleans names for its tables and may add a species prefix
+    # or keep the full FASTA header when IDs collide. Only accept a spelling
+    # that actually occurs in the same published OG and species column.
+    def clean(text):
+        return re.sub(r"""[\s\x00-\x1f\x7f-\x9f:;(),\[\]='"]""", "_", text)
+
+    species = {k: re.sub(r"[*?<>|\\/]", "_", clean(Path(v).stem)) for k, v in species.items()}
+    if len(set(species.values())) != len(species):
+        raise ValueError("ambiguous species names in " + str(sp_path))
+    for i, row in df.iterrows():
+        og = row["OG"]
+        if not row["HOG"].startswith("N0.HOG") or og not in named.index:
+            raise ValueError(f"invalid root HOG or absent published OG: {row['HOG']}, {og}")
+        for col in columns:
+            if not row[col].strip():
+                continue
+            published = {x.strip() for x in named.at[og, col].split(",")}
+            decoded = []
+            for key in (x.strip() for x in row[col].split(",")):
+                sp = key.partition("_")[0]
+                if not re.fullmatch(r"\d+_\d+", key) or key not in seq or species.get(sp) != col:
+                    raise ValueError(f"unmapped root sequence ID {key!r} in assembly {col!r}")
+                labels = {clean(seq[key]), clean(seq[key].split()[0])}
+                prefix = col.replace(".", "_") + "_"
+                matches = published & (labels | {prefix + v for v in labels})
+                if len(matches) != 1:
+                    raise ValueError(f"no unique published name for {key!r} in {og}/{col}")
+                decoded.append(matches.pop())
+            df.at[i, col] = ", ".join(decoded)
+    return df
 
 
 def parse_hogs(results_dir, level="N0", detailed=False):
     _validate_level(level)
     if level == "OG":
         raise ValueError("use parse_orthogroups for OG")
-    p = os.path.join(results_dir, "Phylogenetic_Hierarchical_Orthogroups", level + ".tsv")
-    if not os.path.isfile(p):
+    sources = hog_source_files(results_dir, level)
+    p = str(sources[0])
+    missing = [str(f) for f in sources if not f.is_file()]
+    if missing and len(sources) > 1:
+        raise FileNotFoundError("cannot decode final N0.ids.tsv without its companion files: " + ", ".join(missing))
+    if missing:
         raise FileNotFoundError("%s.tsv not found under %s; available HOG levels: %s. "
                                 "Copy the missing node file or explicitly select a present node; "
                                 "different nodes are not interchangeable."
                                 % (level, results_dir, ", ".join(available_hog_levels(results_dir)) or "none"))
     df = pd.read_csv(p, sep="\t", dtype=str, keep_default_na=False)
+    if len(sources) > 1:
+        df = _decode_root_ids(df, sources)
     if "HOG" not in df.columns or not ({"OG", "Orthogroup"} & set(df.columns)):
         raise ValueError("HOG table requires HOG and OG (or Orthogroup) columns: " + p)
     if df["HOG"].str.strip().eq("").any() or df["HOG"].duplicated().any():

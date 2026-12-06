@@ -207,8 +207,9 @@ def input_hashes(args):
         files.extend(p for p in Path(args.proteomes).iterdir() if p.is_file())
     if args.orthofinder_results:
         from .hog_import import resolve_results
+        from oggi.orthology.orthofinder import hog_source_files
         result = resolve_results(args.orthofinder_results)
-        files.extend(p for p in [result/'Log.txt', result/'Phylogenetic_Hierarchical_Orthogroups'/(args.hog_level+'.tsv'),
+        files.extend(p for p in [result/'Log.txt', *hog_source_files(result, args.hog_level),
                                 result/'Species_Tree'/'SpeciesTree_rooted_node_labels.txt'] if p.exists())
     return {str(p.resolve()): digest(p) for p in sorted(set(files))}
 

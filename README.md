@@ -955,7 +955,15 @@ parent contains multiple runs, provide the exact result directory.
 `--level N0` is the default; another `N<number>` selects that node.
 `--level all` converts each available node separately, excluding already
 converted tables. A missing N0 is an error, never a substitution with N1.
-`--level OG` reads the legacy orthogroup table, not root HOGs.
+Named node files take precedence. For OrthoFinder 3.2 results without a named
+root file, OGGI reads the final `WorkingDirectory/N0.ids.tsv` and resolves its
+gene IDs using `SequenceIDs.txt` and `SpeciesIDs.txt` from the same directory.
+Each name must occur in the matching species and parent OG in
+`Orthogroups/Orthogroups.tsv`. Missing or ambiguous mappings stop conversion.
+Only the final root table defines membership in this mode. Unassigned genes
+remain unassigned. The first-pass `N0_mcl.ids.tsv` is never used.
+
+`--level OG` reads the published orthogroup table directly.
 
 Each HOG level yields `N1.long.tsv` with `gene_ID/ogg_cluster/assembly_ID` and
 `N1.metadata.long.tsv` adding `Orthogroup`, `Gene Tree Parent Clade`, and
