@@ -10,7 +10,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api):
     """Ask for a reply or plan, permitting on-demand inspection of actual tool usage."""
 
     base = api["base_url"].rstrip("/")
-    if not base or not model:
+    if not model or (not base and not api.get("provider", "").startswith("pi:")):
         raise ValueError("Open /api to set your endpoint and model. /workflow and /add work offline.")
     instructions = (
         "You are oggi agents, the terminal assistant for oggi. Reply in the user's language. Plan gene-family analyses with "
@@ -32,11 +32,8 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api):
     for _ in range(12):
         if cancel.is_set():
             raise InterruptedError("Cancelled")
-        raw = provider._post_json(base + "/chat/completions", {"model": model, "messages": messages,
-                         "response_format": {"type": "json_object"}, "stream": False},
-                         api_key=api["api_key"], timeout_seconds=90)
         try:
-            content = json.loads(raw)["choices"][0]["message"]["content"]
+            content = provider.complete(api, model, messages)
             obj = json.loads(content)
             action = obj["action"]
         except (ValueError, TypeError, KeyError, IndexError) as exc:

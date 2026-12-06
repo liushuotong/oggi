@@ -17,12 +17,21 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
         0
     };
     let (text, cursor) = if let Some(form) = &app.api {
-        let text = if form.active == 2 {
+        let text = if form.picking {
+            form.query.clone()
+        } else if form.active == 2 {
             "•".repeat(form.fields[2].chars().count())
         } else {
             form.fields[form.active].clone()
         };
-        (text, form.cursor)
+        (
+            text,
+            if form.picking {
+                form.query.chars().count()
+            } else {
+                form.cursor
+            },
+        )
     } else {
         (app.input.clone(), app.input_cursor)
     };
@@ -55,7 +64,9 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
     draw_composer(frame, layout[3], &rows, x, y);
     let dim = Style::default().add_modifier(Modifier::DIM);
     let summary = if let Some(form) = &app.api {
-        if form.saving {
+        if form.picking {
+            "  Filter providers".to_string()
+        } else if form.saving {
             "  Saving…".to_string()
         } else {
             format!(
@@ -75,8 +86,12 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
         )
     };
     frame.render_widget(Paragraph::new(summary).style(dim), layout[4]);
-    let hint = if app.api.is_some() {
-        "  Enter next / save   Tab switch field   Esc cancel"
+    let hint = if let Some(form) = &app.api {
+        if form.picking {
+            "  ↑↓ select   Enter configure   Ctrl+S use saved   Esc close"
+        } else {
+            "  Enter next / save   Ctrl+S use   Tab field   Esc providers"
+        }
     } else if palette {
         "  ↑↓ select   Tab complete   Enter choose   Esc close"
     } else if app.running {
@@ -117,17 +132,53 @@ fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
             "  API connection",
             Style::default().add_modifier(Modifier::BOLD),
         ),
-        Line::styled("  OpenAI-compatible chat completions", dim),
+        Line::styled(
+            if form.picking {
+                "  Select a provider".to_string()
+            } else {
+                format!("  {}", form.label(&form.provider))
+            },
+            dim,
+        ),
         Line::default(),
     ];
+    if form.picking {
+        if !form.error.is_empty() {
+            lines.push(Line::styled(
+                format!("  {}", form.error),
+                Style::default().fg(Color::Yellow),
+            ));
+        }
+        let height = usize::from(area.height).saturating_sub(lines.len()).max(1);
+        let start = (form.selected + 1).saturating_sub(height);
+        for (index, id) in form.choices().iter().enumerate().skip(start).take(height) {
+            lines.push(Line::from(format!(
+                "{}{}",
+                if form.selected == index { "› " } else { "  " },
+                form.label(id)
+            )));
+        }
+        frame.render_widget(Paragraph::new(lines), area);
+        return;
+    }
     for (i, (label, hint)) in [
         ("Base URL", "https://host/v1"),
         ("Model", "model ID"),
-        ("API key", "optional · blank saves without a key"),
+        (
+            "API key",
+            if form.retain_key {
+                "saved · Ctrl+U clears"
+            } else {
+                "optional"
+            },
+        ),
     ]
     .iter()
     .enumerate()
     {
+        if i == 0 && form.managed() {
+            continue;
+        }
         let value = if form.fields[i].is_empty() {
             hint.to_string()
         } else if i == 2 {
@@ -140,6 +191,30 @@ fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
             Span::raw(format!("{label:<10}")),
             Span::styled(value, dim),
         ]));
+    }
+    if form.active == 1 {
+        let matches = form.model_matches();
+        if !matches.is_empty() {
+            lines.push(Line::styled("  Type to filter · ↑↓ select · → fill", dim));
+            for (index, id) in matches
+                .iter()
+                .enumerate()
+                .skip((form.model_index + 1).saturating_sub(5))
+                .take(5)
+            {
+                lines.push(Line::styled(
+                    format!(
+                        "  {} {id}",
+                        if index == form.model_index {
+                            "›"
+                        } else {
+                            " "
+                        }
+                    ),
+                    dim,
+                ));
+            }
+        }
     }
     if !form.error.is_empty() {
         lines.push(Line::styled(

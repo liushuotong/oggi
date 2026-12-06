@@ -46,8 +46,9 @@ def main():
                     emit("api_error", {"message": "Finish the active turn before saving."})
                     continue
                 try:
-                    session.api = settings.save(data["base_url"], data["model"], data["api_key"])
-                except (OSError, ValueError) as exc:
+                    session.api = settings.save(data["base_url"], data["model"], data["api_key"],
+                                                data.get("provider", "openai"))
+                except (OSError, ValueError, RuntimeError) as exc:
                     emit("api_error", {"message": str(exc)})
                 else:
                     session.model = session.api["model"]

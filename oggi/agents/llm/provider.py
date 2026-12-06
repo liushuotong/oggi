@@ -1,4 +1,4 @@
-"""HTTP transport for OpenAI-compatible model endpoints."""
+"""HTTP transport for OpenAI-compatible and Anthropic model endpoints."""
 import json
 import urllib.error
 import urllib.request
@@ -10,15 +10,19 @@ class _DirectEndpoint(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_seconds: int = 120) -> str:
+def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_seconds: int = 120, anthropic=False) -> str:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if anthropic:
+        headers["anthropic-version"] = "2023-06-01"
+        if api_key:
+            headers["x-api-key"] = api_key
+    elif api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     http_request = urllib.request.Request(
         endpoint,
         data=body,
-        headers={
-            **({"Authorization": f"Bearer {api_key}"} if api_key else {}),
-            "Content-Type": "application/json",
-        },
+        headers=headers,
         method="POST",
     )
     try:
@@ -26,3 +30,31 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
             return response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"model endpoint returned HTTP {exc.code} ({exc.reason})") from exc
+
+def complete(api, model, messages):
+    base = api["base_url"].rstrip("/")
+    if api.get("provider", "").startswith("pi:"):
+        from .pi import request
+        text = request({"action": "complete", "provider": api["provider"][3:], "model": model,
+                        "key": api["api_key"], "messages": messages}, 90)
+        return unwrap_json(text)
+    if api.get("provider") == "anthropic":
+        payload = {"model": model, "system": messages[0]["content"],
+                   "messages": messages[1:], "max_tokens": 4096}
+        raw = _post_json(base + "/messages", payload, api_key=api["api_key"],
+                         timeout_seconds=90, anthropic=True)
+        blocks = json.loads(raw)["content"]
+        text = "".join(b["text"] for b in blocks if b["type"] == "text").strip()
+        return unwrap_json(text)
+    payload = {"model": model, "messages": messages, "stream": False,
+               "response_format": {"type": "json_object"}}
+    raw = _post_json(base + "/chat/completions", payload, api_key=api["api_key"], timeout_seconds=90)
+    return json.loads(raw)["choices"][0]["message"]["content"]
+
+
+def unwrap_json(text):
+    text = text.strip()
+    lines = text.splitlines()
+    if len(lines) >= 3 and lines[0].lower() in {"```json", "```"} and lines[-1] == "```":
+        return "\n".join(lines[1:-1])
+    return text

@@ -64,12 +64,7 @@ pub(crate) struct AppState {
 
 pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
     match event.event_type.as_str() {
-        "api_open" => {
-            app.api = Some(crate::api::ApiForm::new(
-                str_value(&event.payload, "base_url", ""),
-                str_value(&event.payload, "model", ""),
-            ))
-        }
+        "api_open" => app.api = Some(crate::api::ApiForm::new(&event.payload)),
         "api_saved" => app.api = None,
         "api_error" => {
             if let Some(form) = &mut app.api {

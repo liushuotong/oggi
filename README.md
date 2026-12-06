@@ -181,11 +181,28 @@ and records each step's status. Use `/results` to find the logs and
 `.oggi/agent-runs/<run-directory>/run.json`. The planner can preview recorded
 outputs from completed steps when you ask a follow-up question.
 
-Inside the TUI, open `/api` to enter the base URL, model ID and optional API key
-for an OpenAI-compatible chat endpoint. Enter advances through the fields and
-saves on the key field. Esc cancels. The key is masked during entry. Settings
-are stored in `~/.config/oggi/api.json` (or under `XDG_CONFIG_HOME`) and are
-used immediately and on the next launch. A blank key saves a keyless connection.
+Open `/api` and type a provider name to filter the list. Enter opens its
+settings. Choose a model, enter a key if required, and press Ctrl+S to save
+and use it. To switch back, highlight a configured provider and press Ctrl+S.
+In the model field, type to filter IDs, use Up and Down to select a match,
+and press Right to fill it. Esc returns to the provider list.
+
+Custom Chat Completions and Claude Messages take a base URL and model ID.
+The extended chat catalog uses the [pi-ai SDK](https://github.com/earendil-works/pi/tree/v1.8.0/packages/ai).
+With Node.js 22.19 or later installed, run the following once. A compatible
+managed pi installation can supply the same runtime. Set `OGGI_PI_AI_ROOT`
+to use an alternative prefix containing `node_modules`.
+
+```sh
+npm install --prefix "$HOME/.local/share/oggi/pi-ai" --ignore-scripts --save-exact @earendil-works/pi-ai@1.8.0
+```
+
+The catalog includes chat providers supporting API keys or platform credentials.
+Cloud providers use their usual project, region and credential settings.
+Each provider has a separate local profile under `~/.config/oggi` (or
+`XDG_CONFIG_HOME`). An existing `api.json` opens as Custom Chat Completions.
+Blank input keeps a saved key for the same endpoint. Ctrl+U in the key field
+clears it on save.
 
 For environment-based configuration without a saved profile, set `OPENAI_COMPATIBLE_BASE_URL` (including
 the provider's version prefix when required), `OPENAI_COMPATIBLE_MODEL`,

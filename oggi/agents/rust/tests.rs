@@ -223,8 +223,12 @@ fn home_is_labelled_and_secret_entry_is_masked() {
         assert!(!screen.contains("/api"));
         assert!(!screen.contains("oggi"));
         assert!(!screen.contains("PlanBox"));
-        let mut form = crate::api::ApiForm::new("https://example.test/v1".into(), "model".into());
+        let mut form = crate::api::ApiForm::new(
+            &json!({"order":["openai"],"provider":"openai","profiles":{"openai":{"base_url":"https://example.test/v1","model":"model"}}}),
+        );
+        form.picking = false;
         form.active = 2;
+        form.cursor = 0;
         form.insert("test-private-value");
         app.api = Some(form);
         terminal.draw(|f| draw_app(f, &app)).unwrap();

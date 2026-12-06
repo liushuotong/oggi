@@ -79,7 +79,7 @@ class Session:
 
     def turn(self, message):
         if message.split(maxsplit=1)[:1] == ["/api"]:
-            self.emit("api_open", {"base_url": self.api["base_url"], "model": self.model})
+            self.emit("api_open", settings.form(self.api.get("provider", "openai"), self.model))
             return
         self.say(message, "user")
         if message.strip().lower() in {"运行", "执行", "开始执行", "执行计划", "run it", "run the plan"}:
