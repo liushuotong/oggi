@@ -237,3 +237,38 @@ fn home_is_labelled_and_secret_entry_is_masked() {
         assert!(!screen.contains("test-private-value"));
     }
 }
+
+#[test]
+fn footer_displays_manifest_id_and_status_without_ending_the_turn() {
+    let backend = TestBackend::new(120, 20);
+    let mut terminal = Terminal::new(backend).unwrap();
+    let mut app = AppState::default();
+    apply_event(
+        &mut app,
+        TuiEvent {
+            event_type: "turn_started".into(),
+            payload: json!({}),
+        },
+    );
+    for status in ["running", "completed", "failed", "cancelled", "blocked"] {
+        apply_event(
+            &mut app,
+            TuiEvent {
+                event_type: "state_snapshot".into(),
+                payload: json!({"selected_run_id":"run-test", "run_status":status, "planbox":{"items":[{"label":"mafft", "ordinal":1, "status":status}]}}),
+            },
+        );
+        terminal.draw(|frame| draw_app(frame, &app)).unwrap();
+        let line: String = (0..120)
+            .map(|x| terminal.backend().buffer().get(x, 18).symbol())
+            .collect();
+        assert!(
+            line.contains(&format!("run: run-test [{}]", status)),
+            "{}",
+            line
+        );
+        assert!(app.running);
+        let grid = format!("{:?}", terminal.backend().buffer());
+        assert!(grid.contains(&format!("[{}] 1. mafft", status)));
+    }
+}

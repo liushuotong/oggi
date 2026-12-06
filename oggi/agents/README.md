@@ -22,6 +22,20 @@ same [step format](analysis_dag/plan.py). Tool help comes from native parsers an
 Use `/check` to inspect the draft offline. Confirm the displayed plan in the conversation to start it. The executor repeats the check, records any blockers, then launches each ready
 step in the workspace and records its outcome in the run manifest.
 
+### Input checks and output previews
+
+Both hand-written and model-generated steps bind common tool arguments to file dependencies.
+For example, MAFFT checks its input alignment, and BUSCO checks its manifest or input FASTA.
+Local lineage paths are checked; versioned BUSCO dataset names and opaque database prefixes are left to the tool.
+Complex external-tool forms can supply explicit inputs and outputs. A ready preflight does not validate
+file formats, nested backend installations, or database contents.
+
+Use `/results` for the latest run summary or `/results "relative/output file.fa"` to read the first
+8192 bytes of a completed output. Captured standard output and declared output files are both eligible.
+The natural-language planner receives a list of available result paths and uses the same preview function.
+Only recorded, existing regular files inside the current workspace can be previewed.
+Reading a result does not run any tools or change a plan.
+
 ## Model access
 
 | Start the terminal with | Account and billing | Setup |
@@ -68,3 +82,21 @@ the CLI's shell, apps and multi-agent features disabled. Both ChatGPT routes
 return actions to the same OGGI planner. Approve the current reviewed plan in context
 or use `/run`. Switching accounts or API profiles keeps the draft and clears its
 confirmation. Use `/plan` to review it again before approving in conversation.
+
+### Inspecting a run
+
+The status line shows the current session's run ID and the status written to its
+manifest. The final idle/running indicator describes the conversation turn.
+The plan panel shows what happened to each step. A blocked plan does not start
+any tools. Preflight checks declared paths and recognized file arguments. It
+does not validate biological content or guarantee an external program will finish.
+
+Use `/results` for the latest manifest summary. Use `/results "aligned.fa"`
+to read a registered output directly without a model request or another tool
+run. A file captured from stdout is also a registered output. Previews are
+limited to 8192 bytes and to files in the workspace from completed steps of the
+latest run. Restarting the terminal starts a new session.
+
+Ctrl-C during a compatible API call closes the local request and releases the
+turn. Whether the remote service stops inference or charges for work already
+performed depends on that service.

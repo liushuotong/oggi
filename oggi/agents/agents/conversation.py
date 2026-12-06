@@ -10,6 +10,7 @@ from ..analysis_dag.readiness import describe_readiness, inspect_plan
 from ..analysis_dag.recipes import recipe
 from ..llm import model_selection, settings
 from ..execution.executor import execute
+from ..execution.results import preview
 from ..tools import registry as tools
 from ..llm.provider import MODES, default_mode
 
@@ -21,7 +22,7 @@ COMMANDS = {
     "plan": "Show the draft and exact commands",
     "check": "Check declared inputs, step dependencies and direct tools",
     "run": "Execute the displayed draft",
-    "results": "Inspect the latest run",
+    "results": "Inspect the latest run or preview a completed output with /results PATH",
     "clear": "Discard the current draft",
     "model": "Select a configured provider and model",
     "api": "Configure the API endpoint, model and key",
@@ -68,6 +69,8 @@ class Session:
         self.models = {"api": self.api["model"],
                        "chatgpt": os.environ.get("OGGI_CHATGPT_MODEL", ""),
                        "codex": os.environ.get("OGGI_CODEX_MODEL", "")}
+        self.run_state = ("", "")
+        self.run_steps = []
         self.result = None
         self.cancel = threading.Event()
 
@@ -108,19 +111,28 @@ class Session:
         self.select("api")
 
     def planbox(self):
-        return {"items": [{"ordinal": i, "label": display(s), "status": "pending"}
-                          for i, s in enumerate(self.steps, 1)]}
+        same_draft = self.steps == [s for s, _ in self.run_steps]
+        return {"items": [{"ordinal": i + 1, "label": display(s),
+                           "status": self.run_steps[i][1] if same_draft else "pending"}
+                          for i, s in enumerate(self.steps)]}
+
+    def update_run(self, manifest, record):
+        self.run_state = (manifest.parent.name, record["status"])
+        self.run_steps = [(step, item["status"]) for step, item in zip(self.steps, record["steps"])]
+        self.snapshot()
 
     def snapshot(self):
         home = Path.home()
         label = "~" if self.workspace == home else (
             "~/" + str(self.workspace.relative_to(home)) if self.workspace.is_relative_to(home) else str(self.workspace))
+        run_id, status = self.run_state
         name = self.mode
         if self.mode == "api" and self.api.get("provider", "openai") != "openai":
             name += "/" + self.api["provider"]
         label_model = self.model or ("unconfigured" if self.mode == "api" else "default")
         self.emit("state_snapshot", {"session": {"name": label}, "commands": command_candidates(),
                   "active_model_profile_id": f"{name}/{label_model}", "planbox": self.planbox(),
+                  "selected_run_id": run_id, "run_status": status,
                   "no_final_catalog_statement": "oggi + bioinformatics tools"})
 
     def show_plan(self):
@@ -276,7 +288,12 @@ class Session:
         elif name == "run":
             self.run_plan()
         elif name == "results":
-            self.show_results()
+            if len(args) > 1:
+                raise ValueError('Use /results or /results "output filename".')
+            if args:
+                self.notice(preview(self.result, self.workspace, args[0]))
+            else:
+                self.show_results()
         elif name in ("exit", "quit"):
             self.emit("exit", {})
         else:
@@ -287,7 +304,13 @@ class Session:
         def progress(text):
             self.emit("progress_delta", {"message": text})
             self.say(text)
-        path, record = execute(self.steps, self.workspace, self.cancel, progress)
+        try:
+            path, record = execute(self.steps, self.workspace, self.cancel, progress, on_update=self.update_run)
+        except Exception:
+            if self.run_state[1] == "running":
+                self.run_state = (self.run_state[0], "failed")
+                self.snapshot()
+            raise
         self.result = {"status": record["status"], "manifest": str(path), "steps": [
             {key: item[key] for key in ("tool", "status", "outputs", "stdout", "log", "error", "selection_status") if key in item}
             for item in record["steps"]]}

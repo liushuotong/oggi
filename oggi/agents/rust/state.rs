@@ -34,6 +34,7 @@ pub(crate) struct AppState {
     pub(crate) session_name: String,
     pub(crate) session_id: String,
     pub(crate) selected_run_id: String,
+    pub(crate) run_status: String,
     pub(crate) active_agent_mode: String,
     pub(crate) model: String,
     pub(crate) ai_review: String,
@@ -292,6 +293,7 @@ fn apply_snapshot(app: &mut AppState, payload: &Value) {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    app.run_status = str_value(payload, "run_status", "");
     app.active_agent_mode = str_value(payload, "active_agent_mode", "analysis");
     app.model = str_value(payload, "active_model_profile_id", "");
     app.ai_review = str_value(payload, "ai_review_mode", "off");
@@ -299,7 +301,7 @@ fn apply_snapshot(app: &mut AppState, payload: &Value) {
     app.running = payload
         .get("running")
         .and_then(Value::as_bool)
-        .unwrap_or(false);
+        .unwrap_or(app.running);
     app.planbox = payload.get("planbox").cloned().unwrap_or(Value::Null);
     app.plan_detail = payload.get("plan_display").cloned().unwrap_or(Value::Null);
     app.results = payload

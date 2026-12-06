@@ -4,6 +4,7 @@ import json
 from ..analysis_dag.plan import validate
 from ..analysis_dag.readiness import inspect_plan
 from ..llm import provider
+from ..execution.results import available_outputs, preview
 from ..tools.registry import describe, names
 
 def converse(prompt, history, plan, workspace, model, last_result, cancel, api=None, review_id=None, *, mode="api"):
@@ -20,7 +21,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
         "{action:'check',steps:[...]} checks a proposed draft for declared input and tool availability without running it; "
         "{action:'help',tool:'blastp'} reads current usage; {action:'reply',text:'...'} answers or asks; "
         "{action:'plan',text:'...',steps:[{tool:'identify',args:['--manifest',...],inputs:[...],outputs:[...]}]} "
-        "replaces the draft with all steps. {action:'result',path:'...'} reads a bounded preview of a declared output from the latest run. Use actual tool names and native argv, with no shell features. "
+        "replaces the draft with all steps. {action:'result',path:'...'} reads a bounded preview of a completed output, including a captured stdout file. The current request includes available_outputs, the authoritative list of readable names. When asked to read, show or summarize such a file, call result with its listed path before answering. Do not infer its contents or availability from other fields. Use actual tool names and native argv, with no shell features. "
         "Use optional stdout filename for MAFFT or FastTree. Record only real file outputs. Distinguish "
         "a target-family gene tree from a species tree. Interpret the complete reply against the recent conversation, "
         "current draft and most recent question. Use action ask with text when clarification is needed. "
@@ -34,7 +35,8 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
     )
     messages = [{"role": "system", "content": instructions}, *history[-12:],
                 {"role": "user", "content": json.dumps(
-                    {"request": prompt, "current_steps": plan, "last_run": last_result, "review_id": review_id}, ensure_ascii=False)}]
+                    {"request": prompt, "current_steps": plan, "last_run": last_result, "review_id": review_id,
+                     "available_outputs": available_outputs(last_result, workspace)}, ensure_ascii=False)}]
     for _ in range(12):
         if cancel.is_set():
             raise InterruptedError("Cancelled")
@@ -65,18 +67,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
         elif action == "help":
             observation = describe(obj["tool"])
         elif action == "result":
-            outputs = {p for s in (last_result or {}).get("steps", []) if s["status"] == "completed"
-                       for p in [*s["outputs"], s.get("stdout")] if p}
-            name = obj.get("path")
-            if name not in outputs:
-                observation = "Choose an output recorded in the latest completed steps."
-            else:
-                path = (workspace / name).resolve()
-                if path.is_relative_to(workspace) and path.is_file():
-                    with path.open("rb") as source:
-                        observation = "Output preview (up to 8192 bytes):\n" + source.read(8192).decode("utf-8", errors="replace")
-                else:
-                    observation = "The recorded output is unavailable for preview in this workspace."
+            observation = preview(last_result, workspace, obj.get("path"))
         elif action == "list":
             path = (workspace / obj.get("path", ".")).resolve()
             if not path.is_relative_to(workspace) or not path.is_dir():
