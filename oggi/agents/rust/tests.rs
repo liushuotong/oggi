@@ -237,3 +237,33 @@ fn home_is_labelled_and_secret_entry_is_masked() {
         assert!(!screen.contains("test-private-value"));
     }
 }
+
+#[test]
+fn deepseek_setup_focuses_key_and_picker_replaces_retired_models() {
+    let mut data = json!({"provider":"pi:deepseek","order":["pi:deepseek"],
+        "profiles":{"pi:deepseek":{"label":"DeepSeek","model":"retired","models":["retired"]}}});
+    let mut form = crate::api::ApiForm::new(&data);
+    form.picking = false;
+    assert!(form.key_only());
+    assert_eq!(form.active, 2);
+    data["model_only"] = json!(true);
+    let mut picker = crate::api::ApiForm::new(&data);
+    picker.update_models(&json!({"provider":"pi:deepseek","models":["flash","pro"]}));
+    assert_eq!(picker.model_matches(), vec!["flash", "pro"]);
+}
+
+#[test]
+fn composer_uses_terminal_background_through_right_edge() {
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    let app = AppState {
+        input: "你好".into(),
+        ..Default::default()
+    };
+    terminal.draw(|frame| draw_app(frame, &app)).unwrap();
+    let buffer = terminal.backend().buffer();
+    for y in 25..28 {
+        for x in 0..120 {
+            assert_eq!(buffer.get(x, y).bg, ratatui::style::Color::Reset);
+        }
+    }
+}

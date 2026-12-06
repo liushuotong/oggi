@@ -13,6 +13,12 @@ def config_path():
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "oggi" / "api.json"
 
 
+# Keep the existing profile ID and filename for saved DeepSeek keys.
+DEEPSEEK = "pi:deepseek"
+DEEPSEEK_URL = "https://api.deepseek.com"
+DEEPSEEK_DEFAULT = "deepseek-flash"
+
+
 PROVIDERS = {"openai": "api.json", "anthropic": "api-anthropic.json"}
 
 
@@ -30,7 +36,8 @@ def validate(base, model, key, provider="openai"):
     if not model or any(c in model + key for c in "\r\n"):
         raise ValueError("Enter a model ID and a single-line key.")
     if provider.startswith("pi:"):
-        return {"provider": provider, "base_url": "", "model": model, "api_key": key}
+        return {"provider": provider, "base_url": DEEPSEEK_URL if provider == DEEPSEEK else "",
+                "model": model, "api_key": key}
     url = urlsplit(base)
     if (url.scheme not in {"http", "https"} or not url.hostname or url.username is not None
             or url.password is not None or url.query or url.fragment or any(c.isspace() for c in base)):
@@ -85,7 +92,8 @@ def form(active, model):
         notice = str(exc)
     options = {"openai": {"label": "Custom · Chat Completions", "models": []},
                "anthropic": {"label": "Claude · Anthropic Messages", "models": catalog.get("anthropic", {}).get("models", [])}}
-    options.update({"pi:" + name: info for name, info in catalog.items() if name != "anthropic"})
+    options.update({"pi:" + name: info for name, info in catalog.items() if name not in {"anthropic", "deepseek"}})
+    options[DEEPSEEK] = {"label": "DeepSeek", "models": []}
     for name, info in options.items():
         try:
             data = load(name)
@@ -97,8 +105,20 @@ def form(active, model):
 
 
 def save(base, model, key, provider="openai"):
+    if provider == DEEPSEEK:
+        from .model_selection import endpoint_models
+        saved = load(provider) if key is None else {}
+        key = saved.get("api_key") if key is None else key
+        if not key or not key.strip():
+            raise ValueError("Enter your DeepSeek API key.")
+        preferred = model.strip() or DEEPSEEK_DEFAULT
+        data = validate(base, preferred, key, provider)
+        models = endpoint_models(data)
+        if not models:
+            raise ValueError("DeepSeek returned an empty model list.")
+        model = next((m for m in (preferred, DEEPSEEK_DEFAULT) if m in models), models[0])
     data = validate(base, model, key or "", provider)
-    if provider.startswith("pi:") and model not in pi.catalog().get(provider[3:], {}).get("models", []):
+    if provider != DEEPSEEK and provider.startswith("pi:") and model not in pi.catalog().get(provider[3:], {}).get("models", []):
         raise ValueError("Choose one of this provider's catalog models.")
     if key is None:
         previous = load(provider)

@@ -51,6 +51,25 @@ class ProviderTests(unittest.TestCase):
                 model_selection.activate("pi:deepseek", "unknown")
             self.assertEqual(settings.load(), selected)
 
+    def test_deepseek_discovers_models_and_reuses_saved_key_without_pi(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_CONFIG_HOME": folder}), \
+                patch.object(model_selection, "endpoint_models", return_value=["other", "deepseek-flash"]) as fetch, \
+                patch.object(settings.pi, "catalog", side_effect=RuntimeError("no pi")):
+            self.assertIn(settings.DEEPSEEK, settings.form("openai", "")["order"])
+            saved = settings.save("", "", "private", settings.DEEPSEEK)
+            self.assertEqual(saved["model"], "deepseek-flash")
+            self.assertEqual(fetch.call_args.args[0]["api_key"], "private")
+            self.assertEqual(model_selection.list_models(settings.DEEPSEEK), ["other", "deepseek-flash"])
+            self.assertEqual(model_selection.activate(settings.DEEPSEEK, "other")["model"], "other")
+            fetch.return_value = ["other"]
+            saved = settings.save("", "retired", None, settings.DEEPSEEK)
+            self.assertEqual(saved["model"], "other")
+            self.assertEqual(settings.load()["api_key"], "private")
+            fetch.side_effect = ValueError("HTTP 401")
+            with self.assertRaisesRegex(ValueError, "401"):
+                settings.save("", "", "wrong", settings.DEEPSEEK)
+            self.assertEqual(settings.load(), saved)
+
     def test_anthropic_native_http(self):
         received = []
         class Endpoint(BaseHTTPRequestHandler):

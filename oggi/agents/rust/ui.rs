@@ -97,6 +97,8 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &AppState) {
             } else {
                 "  ↑↓ select   Enter use   Esc back"
             }
+        } else if form.key_only() && !form.picking {
+            "  Enter save key and detect model   Esc providers"
         } else if form.picking {
             "  ↑↓ select   Enter configure   Ctrl+S use saved   Esc close"
         } else {
@@ -210,7 +212,7 @@ fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
     .iter()
     .enumerate()
     {
-        if i == 0 && form.managed() {
+        if (i == 0 && form.managed()) || (i == 1 && form.key_only()) {
             continue;
         }
         let value = if form.fields[i].is_empty() {
@@ -353,10 +355,12 @@ fn editor_rows(text: &str, cursor: usize, width: usize) -> (Vec<String>, usize, 
 }
 
 fn draw_composer(frame: &mut Frame, area: Rect, rows: &[String], x: usize, y: usize) {
-    let band = Style::default()
-        .fg(Color::Rgb(235, 237, 242))
-        .bg(Color::Rgb(58, 63, 75));
-    frame.render_widget(Block::default().style(band), area);
+    frame.render_widget(
+        Block::default()
+            .borders(Borders::TOP)
+            .border_style(Style::default().add_modifier(Modifier::DIM)),
+        area,
+    );
     if area.height < 3 || area.width < 4 {
         return;
     }
@@ -375,7 +379,7 @@ fn draw_composer(frame: &mut Frame, area: Rect, rows: &[String], x: usize, y: us
         })
         .collect();
     frame.render_widget(
-        Paragraph::new(lines).style(band),
+        Paragraph::new(lines),
         Rect::new(area.x, area.y + 1, area.width, area.height - 2),
     );
     frame.set_cursor(area.x + 3 + x as u16, area.y + 1 + (y - first) as u16);

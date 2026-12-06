@@ -69,6 +69,10 @@ impl ApiForm {
         self.provider.starts_with("pi:")
     }
 
+    pub fn key_only(&self) -> bool {
+        !self.model_only && self.provider == "pi:deepseek"
+    }
+
     fn choose(&mut self, id: &str) {
         let data = &self.profiles[id];
         self.provider = id.to_string();
@@ -82,7 +86,11 @@ impl ApiForm {
             self.fields[1].clear();
             self.focus(1);
         } else {
-            self.focus(usize::from(self.managed()));
+            self.focus(if self.key_only() {
+                2
+            } else {
+                usize::from(self.managed())
+            });
         }
     }
 
@@ -135,7 +143,10 @@ impl ApiForm {
         if let Some(models) = payload["models"].as_array() {
             let profile = &mut self.profiles[&self.provider];
             let preferred = profile["model"].as_str().unwrap_or("").to_owned();
-            let mut ids = vec![json!(preferred)];
+            let mut ids = Vec::new();
+            if models.iter().any(|id| id.as_str() == Some(&preferred)) {
+                ids.push(json!(preferred));
+            }
             ids.extend(
                 models
                     .iter()
@@ -201,9 +212,10 @@ pub fn handle_key(app: &mut AppState, bridge: &mut BridgeProcess, key: KeyEvent)
                     form.picking = false;
                     if form.model_only {
                         form.error.clear();
-                        if id != "openai" {
-                            bridge.send("list_model_choices", json!({"provider":id}))?;
-                        }
+                        bridge.send(
+                            "list_model_choices",
+                            json!({"provider":id, "refresh":id == "openai"}),
+                        )?;
                     }
                 }
             }
@@ -218,7 +230,11 @@ pub fn handle_key(app: &mut AppState, bridge: &mut BridgeProcess, key: KeyEvent)
         }
         return Ok(());
     }
-    let first = usize::from(form.managed());
+    let first = if form.key_only() {
+        2
+    } else {
+        usize::from(form.managed())
+    };
     match key.code {
         KeyCode::Esc => {
             form.picking = true;

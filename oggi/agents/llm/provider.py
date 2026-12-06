@@ -4,6 +4,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from .settings import DEEPSEEK
+
 class _DirectEndpoint(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # An authenticated prompt belongs to the configured endpoint.
@@ -33,7 +35,7 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
 
 def complete(api, model, messages):
     base = api["base_url"].rstrip("/")
-    if api.get("provider", "").startswith("pi:"):
+    if api.get("provider") != DEEPSEEK and api.get("provider", "").startswith("pi:"):
         from .pi import request
         text = request({"action": "complete", "provider": api["provider"][3:], "model": model,
                         "key": api["api_key"], "messages": messages}, 90)

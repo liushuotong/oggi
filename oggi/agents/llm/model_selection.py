@@ -1,6 +1,6 @@
 """Select a configured connection without reading the full provider catalog."""
 import json
-from urllib import request
+from urllib import error, request
 
 from . import pi, settings
 from .provider import _DirectEndpoint
@@ -33,6 +33,8 @@ def menu(active, model):
 
 def list_models(provider, refresh=False):
     profile = configured(provider)
+    if provider == settings.DEEPSEEK:
+        return endpoint_models(profile)
     if provider == "openai":
         ids = endpoint_models(profile) if refresh else []
     else:
@@ -49,11 +51,13 @@ def endpoint_models(profile):
         headers["Authorization"] = "Bearer " + profile["api_key"]
     http = request.Request(base + "/models", headers=headers)
     try:
-        with request.build_opener(_DirectEndpoint).open(http, timeout=3) as response:
+        with request.build_opener(_DirectEndpoint).open(http, timeout=10) as response:
             raw = response.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
             raise ValueError("Model list exceeds 1 MiB.")
         return [item["id"] for item in json.loads(raw)["data"] if isinstance(item.get("id"), str)]
+    except error.HTTPError as exc:
+        raise ValueError(f"Model list request failed (HTTP {exc.code}). Check the endpoint and API key.") from exc
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
         raise ValueError("Could not list models at this endpoint. Enter a model ID to use it.") from exc
 
@@ -62,7 +66,7 @@ def activate(provider, model):
     profile = configured(provider)
     selected = settings.validate(profile["base_url"], model, profile["api_key"], provider)
     if provider.startswith("pi:") and selected["model"] != profile["model"]:
-        if selected["model"] not in pi.model_ids(provider[3:]):
+        if selected["model"] not in list_models(provider):
             raise ValueError("Choose a catalog model for this provider.")
     settings.write_private(settings.config_path().with_name("api-active.json"),
                            {"provider": provider, "model": selected["model"]})

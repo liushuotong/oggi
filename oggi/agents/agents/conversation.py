@@ -142,6 +142,9 @@ class Session:
             self.emit("api_open", settings.form(self.api.get("provider", "openai"), self.model))
             return
         self.say(message, "user")
+        if message.strip() in {"pwd", "/pwd"}:
+            self.say(str(self.workspace))
+            return
         if not message.startswith("/"):
             self.converse(message)
             return
