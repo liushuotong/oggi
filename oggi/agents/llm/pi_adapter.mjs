@@ -54,7 +54,7 @@ async function run(request) {
             const code = String(result.errorMessage ?? "").match(/\b[45]\d\d\b/)?.[0];
             throw new Error("Provider request failed" + (code ? " (HTTP " + code + ")" : "") + ". Check credentials, model access and provider settings.");
         }
-        return result.content.filter(b => b.type === "text").map(b => b.text).join("");
+        return {text: result.content.filter(b => b.type === "text").map(b => b.text).join(""), usage: result.usage ?? {}};
     }
 }
 

@@ -82,11 +82,16 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
         }
     } else {
         format!(
-            "  {}   ·   workspace: {}",
+            "  {}{}   ·   workspace: {}",
             if app.model.is_empty() {
                 "offline"
             } else {
                 &app.model
+            },
+            if app.effort.is_empty() {
+                String::new()
+            } else {
+                format!(" · effort {}", app.effort)
             },
             app.session_name
         )
@@ -117,7 +122,23 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
     } else {
         "  / commands   Ctrl+P menu"
     };
-    frame.render_widget(Paragraph::new(hint).style(dim), layout[5]);
+    let hit = app.cache["hit"].as_u64().unwrap_or(0);
+    let total = hit.saturating_add(app.cache["miss"].as_u64().unwrap_or(0));
+    let cache = if app.cache["requests"].as_u64().unwrap_or(0) == 0 {
+        "cache —".to_string()
+    } else if total == 0 {
+        "cache 0/0 tok".to_string()
+    } else {
+        format!(
+            "cache {hit}/{total} tok ({:.0}%)",
+            100.0 * hit as f64 / total as f64
+        )
+    };
+    let cache_width = cache.len() as u16 + 1;
+    let footer =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(cache_width)]).split(layout[5]);
+    frame.render_widget(Paragraph::new(hint).style(dim), footer[0]);
+    frame.render_widget(Paragraph::new(cache).right_aligned().style(dim), footer[1]);
     match app.overlay {
         Overlay::None | Overlay::CommandPalette => {}
         Overlay::Results => draw_results(frame, centered_rect(82, 78, size), app),

@@ -6,19 +6,23 @@ from dataclasses import dataclass
 @dataclass
 class ToolReply:
     call: dict
-    usage: dict
+    reasoning_content: str | None = None
 
     @property
     def arguments(self):
         return self.call["function"]["arguments"]
 
     def record(self, messages, result):
-        messages.extend([{"role": "assistant", "content": None, "tool_calls": [self.call]},
+        assistant = {"role": "assistant", "content": None, "tool_calls": [self.call]}
+        if self.reasoning_content is not None:
+            assistant["reasoning_content"] = self.reasoning_content
+        messages.extend([assistant,
                          {"role": "tool", "tool_call_id": self.call["id"], "content": result}])
 
 
 class ModelContext:
-    def __init__(self, progress=None):
+    def __init__(self, progress=None, usage_changed=None):
+        self.usage_changed = usage_changed
         self.progress = progress
         self.identity = None
         self.turns = []
@@ -50,16 +54,19 @@ class ModelContext:
         turn = messages[start:].copy()
         self.turns.append((sum(len(json.dumps(m, ensure_ascii=False)) for m in turn), turn))
 
-    def observe_usage(self, data):
-        hit = data.get("prompt_cache_hit_tokens")
-        miss = data.get("prompt_cache_miss_tokens")
-        if isinstance(hit, int) and isinstance(miss, int):
+    def usage(self):
+        return {"hit": self.hit, "miss": self.miss, "requests": self.measured}
+
+    def observe_usage(self, hit, miss):
+        if type(hit) is int and type(miss) is int and min(hit, miss) >= 0:
             self.hit += hit
             self.miss += miss
             self.measured += 1
+            if self.usage_changed:
+                self.usage_changed(self.usage())
 
     def usage_text(self):
         if not self.measured:
-            return "No DeepSeek cache usage reported in this session."
-        return (f"DeepSeek · {self.measured} requests · {self.hit} cache-hit input tokens · "
+            return "No input cache usage reported in this session."
+        return (f"Session · {self.measured} requests · {self.hit} cache-hit input tokens · "
                 f"{self.miss} cache-miss input tokens")

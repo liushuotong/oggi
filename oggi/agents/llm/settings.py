@@ -17,6 +17,17 @@ def config_path():
 DEEPSEEK = "pi:deepseek"
 DEEPSEEK_URL = "https://api.deepseek.com"
 DEEPSEEK_DEFAULT = "deepseek-flash"
+EFFORT_LEVELS = ("off", "low", "high", "max")
+
+
+def deepseek_effort():
+    try:
+        value = json.loads(config_path().with_name("deepseek-effort.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "off"
+    if value not in EFFORT_LEVELS:
+        raise ValueError("Invalid saved DeepSeek thinking effort.")
+    return value
 
 
 PROVIDERS = {"openai": "api.json", "anthropic": "api-anthropic.json"}

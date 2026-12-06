@@ -98,3 +98,26 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(body["system"], "rules")
         self.assertEqual(body["messages"], [{"role": "user", "content": "hello"}])
         self.assertEqual(json.loads(reply)["text"], "ok")
+
+    def test_effort_menu_and_restart_preserve_model_and_key(self):
+        from pathlib import Path
+        from oggi.agents.agents.conversation import Session
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}), \
+                patch.object(model_selection, "endpoint_models", return_value=["flash", "pro"]):
+            profile = settings.save("", "flash", "secret", settings.DEEPSEEK)
+            path = settings.config_path().with_name(settings.profile_file(profile["provider"]))
+            original = path.read_bytes()
+            events = []
+            session = Session(Path(directory), lambda kind, data: events.append((kind, data)))
+            session.turn("/effort")
+            menu = events[-1][1]["completion"]
+            self.assertEqual([item["usage"] for item in menu["items"]], [
+                "/effort off", "/effort low", "/effort high", "/effort max"])
+            session.turn("/effort high")
+            session.turn("/model pro")
+            with self.assertRaises(ValueError):
+                session.turn("/effort invalid")
+            restored = Session(Path(directory), lambda *_: None)
+            self.assertEqual((restored.model, restored.effort), ("pro", "high"))
+            self.assertEqual(original, path.read_bytes())

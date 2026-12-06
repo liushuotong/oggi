@@ -318,3 +318,21 @@ fn document_reader_starts_at_top_and_reaches_the_last_line() {
     terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
     assert!(format!("{:?}", terminal.backend().buffer()).contains("Last section"));
 }
+
+#[test]
+fn reports_measured_session_cache_at_bottom_right() {
+    for width in [40, 100] {
+        let mut screen = Terminal::new(TestBackend::new(width, 15)).unwrap();
+        let mut app = AppState::default();
+        app.cache = json!({"requests":2, "hit":64, "miss":32});
+        screen.draw(|frame| draw_app(frame, &mut app)).unwrap();
+        let buffer = screen.backend().buffer();
+        let bottom: String = (0..width).map(|x| buffer[(x, 14)].symbol()).collect();
+        assert!(bottom.ends_with("cache 64/96 tok (67%)"), "{bottom}");
+        app.cache = json!({"requests":0,"hit":0,"miss":0});
+        screen.draw(|frame| draw_app(frame, &mut app)).unwrap();
+        let buffer = screen.backend().buffer();
+        let bottom: String = (0..width).map(|x| buffer[(x, 14)].symbol()).collect();
+        assert!(bottom.ends_with("cache —"));
+    }
+}

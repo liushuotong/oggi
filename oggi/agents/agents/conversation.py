@@ -13,7 +13,8 @@ from ..execution.executor import execute
 from ..tools import registry as tools
 
 COMMANDS = {
-    "usage": "Show DeepSeek input cache usage for this session",
+    "usage": "Show reported input cache usage for this session",
+    "effort": "Choose DeepSeek thinking effort",
     "md": "Read a local Markdown file: /md PATH",
     "tools": "List oggi commands and standalone tools",
     "help": "Show available commands or /help TOOL",
@@ -52,7 +53,15 @@ class Session:
         self.emit = emit
         self.steps = []
         self.history = []
-        self.model_context = ModelContext(lambda text: self.emit("progress_delta", {"message": text}))
+        self.model_context = ModelContext(
+            lambda text: self.emit("progress_delta", {"message": text}),
+            lambda usage: self.emit("cache_usage", usage),
+        )
+        try:
+            self.effort = settings.deepseek_effort()
+        except (OSError, ValueError):
+            self.effort = "off"
+            self.say("Could not read saved DeepSeek effort. Use /effort to set it again.")
         self.review_number = 0
         self.review_id = None
         try:
@@ -83,6 +92,8 @@ class Session:
         label = "~" if self.workspace == home else (
             "~/" + str(self.workspace.relative_to(home)) if self.workspace.is_relative_to(home) else str(self.workspace))
         self.emit("state_snapshot", {"session": {"name": label}, "commands": command_candidates(),
+                  "thinking_effort": self.effort if self.api.get("provider") == settings.DEEPSEEK else "",
+                  "cache_usage": self.model_context.usage(),
                   "active_model_profile_id": self.model or "offline", "planbox": self.planbox(),
                   "no_final_catalog_statement": "oggi + bioinformatics tools"})
 
@@ -105,7 +116,7 @@ class Session:
         if self.model:
             from .planner import converse
             answer, decision = converse(message, self.history[:-1], self.steps, self.workspace,
-                                        self.model, self.result, self.cancel, self.api, review_id=self.review_id, context=self.model_context)
+                                        self.model, self.result, self.cancel, {**self.api, "effort": self.effort}, review_id=self.review_id, context=self.model_context)
         else:
             decision = replies.plain_reply(message)
             answer = ""
@@ -156,6 +167,24 @@ class Session:
             text = path.read_text(encoding="utf-8-sig")
             self.emit("markdown_document", {"title": str(path), "text": text})
             return
+        if message.split(maxsplit=1)[:1] == ["/effort"]:
+            if self.api.get("provider") != settings.DEEPSEEK:
+                raise ValueError("Select DeepSeek with /model to adjust thinking effort.")
+            parts = message.strip().split()
+            levels = settings.EFFORT_LEVELS
+            if len(parts) == 1:
+                choices = [{"usage": "/effort " + level, "description": "current" if level == self.effort else "",
+                            "insert_text": "/effort " + level, "action_on_enter": "execute"} for level in levels]
+                self.emit("command_palette_update", {"completion": {"items": choices,
+                                                                    "selected_index": levels.index(self.effort)}})
+            elif len(parts) == 2 and parts[1] in levels:
+                settings.write_private(settings.config_path().with_name("deepseek-effort.json"), parts[1])
+                self.effort = parts[1]
+                self.snapshot()
+                self.say("Thinking effort: " + self.effort)
+            else:
+                raise ValueError("Choose /effort off, low, high or max.")
+            return
         if message.strip() == "/usage":
             self.say(self.model_context.usage_text())
             return
@@ -197,8 +226,10 @@ class Session:
             self.steps.extend(validate([step(args[0], args[1:], stdout=stdout)]))
             self.show_plan()
         elif name == "model":
-            if args:
-                self.model = args[0]
+            if len(args) != 1:
+                raise ValueError("Use /model to select a model or /model MODEL_ID.")
+            self.api = model_selection.activate(self.api.get("provider", "openai"), args[0])
+            self.model = self.api["model"]
             self.snapshot()
             self.say(f"Model: {self.model or 'offline'}. Use /api for connection settings.")
         elif name == "plan":

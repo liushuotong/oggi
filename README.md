@@ -8,7 +8,7 @@ It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
 internal clustering quality; they are not orthology accuracy or allele calls.
 
-The 3.1.4 terminal workbench includes an in-session API configuration form. Start
+The 3.1.5 terminal workbench includes an in-session API configuration form. Start
 `oggi agents` to plan a workflow from local inputs, review the commands and
 run them in the same workspace. You can also use a single tool such as BLASTp.
 See [Terminal agent](#terminal-agent) for a worked example.
@@ -197,7 +197,14 @@ and use it. To switch back, highlight a configured provider and press Ctrl+S.
 In a DeepSeek session the planner keeps tool calls and their matching results
 across turns. It can search workspace filenames recursively, including compressed
 FASTA and GFF files. Ask follow-up questions in the same session. Use `/usage`
-for the provider-reported cache-hit and cache-miss input token totals.
+for the provider-reported cache-hit and cache-miss input token totals. The lower
+right corner shows cached / total measured input tokens and the session hit rate.
+A dash means the provider has not reported cache counts for this session.
+Open `/effort` to select DeepSeek thinking effort with the arrow keys and Enter,
+or enter a level directly, such as `/effort high`. Available levels are
+`off`, `low`, `high`, and `max`. The
+setting applies to the next request and is saved for future sessions. Existing
+profiles start with thinking off.
 For routine switching, open `/model`, select a configured provider, then
 select a model and press Enter. The next turn and the next launch use that
 selection. For a custom endpoint, enter a model ID or press F5 to fetch its
@@ -1346,7 +1353,7 @@ checks stage boundaries; the CLI worker additionally enforces process timeouts.
 
 ### Upgrading from v3.0.0
 
-Reinstall the 3.1.4 checkout and run `oggi --version` to verify the installed
+Reinstall the 3.1.5 checkout and run `oggi --version` to verify the installed
 version. To try the new terminal workbench, run `oggi agents --smoke` and
 then `oggi agents` in your analysis directory.
 
@@ -1375,7 +1382,7 @@ an existing source environment.
   `--backend auto`, uses a compatible prebuilt Rust library when available,
   and otherwise uses Python. See the build instructions above.
 - Reinstall the updated checkout in your environment and check that
-  `oggi --version` reports `oggi 3.1.4`.
+  `oggi --version` reports `oggi 3.1.5`.
 
 ### Common issues
 

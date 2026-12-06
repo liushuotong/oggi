@@ -36,6 +36,8 @@ pub(crate) struct AppState {
     pub(crate) selected_run_id: String,
     pub(crate) active_agent_mode: String,
     pub(crate) model: String,
+    pub(crate) effort: String,
+    pub(crate) cache: Value,
     pub(crate) ai_review: String,
     pub(crate) output_root: String,
     pub(crate) no_final_catalog: String,
@@ -78,6 +80,7 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
                 form.error = str_value(&event.payload, "message", "Could not save settings");
             }
         }
+        "cache_usage" => app.cache = event.payload,
         "state_snapshot" => apply_snapshot(app, &event.payload),
         "planbox_update" => app.planbox = event.payload,
         "plan_detail_update" => {
@@ -300,6 +303,8 @@ fn apply_snapshot(app: &mut AppState, payload: &Value) {
         .unwrap_or("")
         .to_string();
     app.active_agent_mode = str_value(payload, "active_agent_mode", "analysis");
+    app.effort = str_value(payload, "thinking_effort", "");
+    app.cache = payload["cache_usage"].clone();
     app.model = str_value(payload, "active_model_profile_id", "");
     app.ai_review = str_value(payload, "ai_review_mode", "off");
     app.output_root = str_value(payload, "output_root", "");

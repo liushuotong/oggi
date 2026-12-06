@@ -36,16 +36,19 @@ class PlannerToolTests(unittest.TestCase):
                 requests.append(json.loads(json.dumps(payload)))
                 call = {"id": f"call{len(requests)}", "type": "function", "function": {
                     "name": "next_action", "arguments": json.dumps(replies.pop(0))}}
-                return json.dumps({"choices": [{"message": {"tool_calls": [call]}}],
+                return json.dumps({"choices": [{"message": {"tool_calls": [call], "reasoning_content": "trace"}}],
                                    "usage": {"prompt_cache_hit_tokens": 16, "prompt_cache_miss_tokens": 8}})
             ctx = ModelContext()
-            api = {"provider": DEEPSEEK, "base_url": "https://api.deepseek.com", "api_key": "test"}
+            api = {"provider": DEEPSEEK, "base_url": "https://api.deepseek.com", "api_key": "test", "effort": "high"}
             with patch("oggi.agents.llm.provider._post_json", side_effect=endpoint):
                 for prompt in ["Find genomes", "What do you need?"]:
                     converse(prompt, [], [], root, "test", None, threading.Event(), api, context=ctx)
             for before, after in zip(requests, requests[1:]):
                 self.assertEqual(before["messages"], after["messages"][:len(before["messages"])])
                 self.assertEqual(before["tools"], after["tools"])
+            self.assertEqual(requests[1]["messages"][-2]["reasoning_content"], "trace")
+            self.assertEqual(requests[0]["thinking"], {"type": "enabled"})
+            self.assertEqual(requests[0]["reasoning_effort"], "high")
             observation = requests[1]["messages"][-1]
             self.assertEqual((observation["role"], observation["tool_call_id"]), ("tool", "call1"))
             self.assertIn("rice.fna.gz", observation["content"])

@@ -46,6 +46,8 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
     )
     supported = ['reply', 'ask', 'explain', 'approve', 'hold', 'decline', 'list', 'find', 'result', 'plan', 'check', 'help']
     api = {**api, "actions": supported}
+    if context is not None:
+        api["observe_usage"] = context.observe_usage
     repairs = 0
     messages = [{"role": "system", "content": instructions}, *history[-12:],
                 {"role": "user", "content": json.dumps(
@@ -64,8 +66,6 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
             raise InterruptedError("Cancelled")
         try:
             response = provider.complete(api, model, messages.copy())
-            if isinstance(response, ToolReply) and context is not None:
-                context.observe_usage(response.usage)
             content = response.arguments if isinstance(response, ToolReply) else response
             obj = actions.decode(provider.unwrap_json(content), supported)
             action = obj["action"]
