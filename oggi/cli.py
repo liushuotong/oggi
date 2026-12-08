@@ -4,6 +4,7 @@ import importlib
 import sys
 
 from . import __version__
+from .plugins import plant_reference
 from .family.command import add_identify_parser
 from .preprocessing import add_reduce_parser
 from .synteny.command import add_mcscanx_parser, add_subcoli_parser
@@ -27,6 +28,7 @@ def add_cluster_parser(sp):
 
 # Shared by the native CLI and the agent planner so they validate identical options.
 NATIVE_PARSERS = {
+    plant_reference.COMMAND: plant_reference.add_parser,
     "reduce": add_reduce_parser,
     "identify": add_identify_parser,
     "subcoli": add_subcoli_parser,

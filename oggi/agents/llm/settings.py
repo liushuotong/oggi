@@ -143,6 +143,25 @@ def save(base, model, key, provider="openai"):
     return data
 
 
+def effort_levels(provider, model):
+    if provider == DEEPSEEK:
+        return EFFORT_LEVELS
+    if provider.startswith("pi:"):
+        levels = pi.effort_levels(provider[3:], model)
+        return ("default", *levels) if levels != ["off"] else ("default",)
+    return ("default", "low", "medium", "high")
+
+
+def model_efforts():
+    try:
+        data = json.loads(config_path().with_name("model-efforts.json").read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+            raise ValueError("Invalid saved thinking effort.")
+        return data
+    except FileNotFoundError:
+        return {}
+
+
 def write_private(path, data):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temp_file = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8")

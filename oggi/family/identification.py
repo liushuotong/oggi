@@ -1,6 +1,7 @@
 import os
 from Bio import SeqIO
 import subprocess
+import shutil
 
 
 def identification_caculation(hmm_dict, ref_seq_dict, evalue_hmm,
@@ -21,7 +22,14 @@ def identification_caculation(hmm_dict, ref_seq_dict, evalue_hmm,
         name = hmm_dict[i][0]
         suffix = "" if len(hmm_dict) == 1 else "." + name
         tbl = os.path.join(output_dir, "%s%s.hmm" % (assembly, suffix))
-        subprocess.run(["hmmsearch", "--cpu", str(cpu), "--tblout", tbl,
+        if os.name == "nt" and shutil.which("hmmsearch") is None:
+            from pyhmmer import easel, hmmer, plan7
+            with plan7.HMMFile(hmm_dict[i][1]) as models, easel.SequenceFile(
+                    seq_file, digital=True, alphabet=easel.Alphabet.amino()) as targets, open(tbl, "wb") as out:
+                for result in hmmer.hmmsearch(models, targets, cpus=cpu, E=evalue_hmm):
+                    result.write(out, format="targets")
+        else:
+            subprocess.run(["hmmsearch", "--cpu", str(cpu), "--tblout", tbl,
                         "--noali", "-E", str(evalue_hmm),
                         hmm_dict[i][1], seq_file], check=True)
         s = hmm_results_process(tbl)

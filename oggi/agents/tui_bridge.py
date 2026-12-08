@@ -9,6 +9,8 @@ from .agents.conversation import Session, command_candidates
 from .llm import model_selection, settings
 
 def main():
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--startup-config", required=True)
     workspace = Path(json.loads(parser.parse_args().startup_config)["workspace"]).resolve(strict=True)

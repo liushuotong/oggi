@@ -1,8 +1,11 @@
 """Define, validate and display ordered workflow steps."""
 from pathlib import Path
+import os
+import subprocess
 import shlex
 
 import oggi
+from oggi.plugins import plant_reference
 from ..tools import registry as tools
 from ..tools.member_identification import blast
 
@@ -41,7 +44,9 @@ def validate(steps):
         outputs = list(raw.get("outputs", []))
         if tool not in tools.EXTERNAL:
             args = parse(oggi.command_parser(tool), raw["args"])
-            if tool == "reduce":
+            if tool == plant_reference.COMMAND:
+                outputs.extend(str(Path(args.output) / name) for name in plant_reference.OUTPUTS)
+            elif tool == "reduce":
                 inputs.extend([args.gff_dir, args.genome_dir])
                 outputs.append(str(Path(args.output) / "assembly_manifest.tsv"))
             elif tool == "identify":
@@ -64,5 +69,6 @@ def validate(steps):
 
 def display(s):
     prefix = [] if s["tool"] in tools.EXTERNAL else ["oggi"]
-    cmd = shlex.join([*prefix, s["tool"], *s["args"]])
-    return cmd + (" > " + shlex.quote(s["stdout"]) if s["stdout"] else "")
+    join = subprocess.list2cmdline if os.name == "nt" else shlex.join
+    cmd = join([*prefix, s["tool"], *s["args"]])
+    return cmd + (" > " + join([s["stdout"]]) if s["stdout"] else "")

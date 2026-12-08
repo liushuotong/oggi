@@ -31,3 +31,8 @@ def catalog():
 @lru_cache(maxsize=64)
 def model_ids(provider):
     return request({"action": "model_ids", "provider": provider}, 5)
+
+
+@lru_cache(maxsize=64)
+def effort_levels(provider, model):
+    return request({"action": "effort_levels", "provider": provider, "model": model}, 10)

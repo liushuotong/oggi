@@ -17,9 +17,10 @@ def binary():
         fingerprint.update(path.read_bytes())
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "oggi" / "agents"
     target = cache / fingerprint.hexdigest()[:16]
-    executable = target / "release" / "oggi-agents-tui"
+    suffix = ".exe" if os.name == "nt" else ""
+    executable = target / "release" / ("oggi-agents-tui" + suffix)
     if not executable.is_file():
-        cargo = shutil.which("cargo") or Path.home() / ".cargo" / "bin" / "cargo"
+        cargo = shutil.which("cargo") or Path.home() / ".cargo" / "bin" / ("cargo" + suffix)
         if not Path(cargo).is_file():
             raise ValueError("The first build needs Cargo. Install Rust or set OGGI_AGENT_TUI_BIN to a built oggi TUI.")
         print("Building the oggi terminal UI (first launch)…", file=sys.stderr)

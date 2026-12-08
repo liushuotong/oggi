@@ -37,6 +37,11 @@ def list_models(provider, refresh=False):
         return endpoint_models(profile)
     if provider == "openai":
         ids = endpoint_models(profile) if refresh else []
+    elif provider == "anthropic":
+        try:
+            ids = pi.model_ids("anthropic")
+        except (RuntimeError, OSError):
+            ids = []
     else:
         ids = pi.model_ids(provider.removeprefix("pi:"))
     return list(dict.fromkeys([profile["model"], *ids]))

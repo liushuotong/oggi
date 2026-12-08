@@ -8,7 +8,7 @@
 #           busco --version
 #
 # Notes:
-#   * Use Linux / WSL (AGAT and MCScanX are Linux-oriented, not Windows);
+#   * Use Linux, WSL2 (Linux), or native Apple Silicon macOS.
 #   * If the solver fails: conda config --set channel_priority flexible
 #     and retry;
 #   * agat and orthofinder pull in many dependencies, so the first solve
@@ -34,6 +34,7 @@ dependencies:
   - hdbscan>=0.8.40,<0.9   # auto density validity
 
   # ---- sequence search / clustering ----
+  - blast                   # standalone BLAST+ commands in oggi agents
   - diamond                 # oggi identify/subcoli/mcscanx/wgdi search engine
   - hmmer                   # oggi identify (hmmsearch)
   - cd-hit                  # oggi cluster -M cdhit / cdhit_process

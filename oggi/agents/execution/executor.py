@@ -14,7 +14,7 @@ from ..tools import registry as tools
 
 def write_record(path, record):
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
@@ -61,7 +61,7 @@ def execute(steps, workspace, cancel, progress):
                     output = stack.enter_context(tempfile.NamedTemporaryFile(dir=dest.parent, delete=False))
                     temp = Path(output.name)
                 proc = subprocess.Popen(argv, cwd=workspace, stdin=subprocess.DEVNULL, stdout=output,
-                                        stderr=log, start_new_session=True)
+                                        stderr=log, start_new_session=(os.name == "posix"))
                 while proc.poll() is None:
                     if cancel.wait(.1):
                         stop_process(proc)
@@ -70,7 +70,10 @@ def execute(steps, workspace, cancel, progress):
                 if proc.returncode:
                     raise ValueError(f"{item['tool']} exited {proc.returncode}. See {folder / item['log']}")
             if temp:
-                os.link(temp, dest)
+                if os.name == "nt":
+                    os.rename(temp, dest)  # Windows fails if the destination already exists.
+                else:
+                    os.link(temp, dest)
             for p in outputs:
                 if not p.is_file() or (p in before and p.stat() == before[p]):
                     raise ValueError(f"Expected new or updated output: {p}")
@@ -94,6 +97,14 @@ def execute(steps, workspace, cancel, progress):
 
 
 def stop_process(proc):
+    if os.name == "nt":
+        if proc.poll() is None:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if proc.poll() is None:
+                proc.kill()
+        proc.wait()
+        return
     try:
         os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(timeout=3)

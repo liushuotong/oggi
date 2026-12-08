@@ -58,19 +58,27 @@ family protein alignment + gene tree --------> cluster -M tree / hog-tree
 
 ## Installation
 
-Use **Linux or WSL** for the complete workflow and **Python 3.11 or newer**.
-Some Python components are portable, but the full external-tool environment is
-not supported on native Windows.
+Use **Linux**, **Windows with WSL2 (Linux)**, or **Apple Silicon macOS** for the
+CPU workflow. The conda environment uses Python 3.11. Native Windows and
+the full Intel Mac toolchain have not been validated. Bioconda currently
+provides the required ASTER 1.25 build for Apple Silicon. Its Intel Mac builds
+stop at 1.23. See the [ASTER package files](https://anaconda.org/bioconda/aster/files).
 
-To download oggi and the optional GPU tool sources together:
+On Apple Silicon, use an arm64 conda installation. Run `conda info` and check
+that the platform is `osx-arm64`. For the terminal agent or Rust backends,
+install the Xcode Command Line Tools (`xcode-select --install`) and a stable
+Rust toolchain with Cargo. See the [Miniforge installers](https://github.com/conda-forge/miniforge)
+and the [Rust installation guide](https://rust-lang.org/learn/get-started/).
+
+For a CPU installation, clone the repository:
 
 ```bash
-git clone --recurse-submodules https://github.com/liushuotong/oggi.git
+git clone https://github.com/liushuotong/oggi.git
 cd oggi
 ```
 
-In an existing clone, run `git submodule update --init --recursive` from the
-repository root. The source checkouts are pinned under `external/fasttree_gpu`
+To add the optional GPU tool sources, run `git submodule update --init --recursive`
+from the repository root. The source checkouts are pinned under `external/fasttree_gpu`
 and `external/muscle_gpu`. For the earlier 3.0.0 checkout, see the
 [3.0.0 source bundle with GPU tools](https://github.com/liushuotong/oggi/releases/download/v3.0.0/oggi-3.0.0-with-gpu-sources.tar.gz).
 If you downloaded oggi as a GitHub-generated source ZIP, use
@@ -90,6 +98,20 @@ oggi busco -h
 oggi species-tree -h
 oggi cluster -h
 ```
+
+With Cargo installed, run `oggi agents --smoke` to verify the terminal frontend,
+then `oggi agents` to open it.
+
+On Apple Silicon, use the Rust preprocessor for GFF and genome inputs:
+
+```bash
+oggi reduce --fast --gff-dir gff/ --genome-dir genomes/ -o processed/
+```
+
+Inside the TUI, pass `--fast` to `/workflow family` or `/workflow combined`
+when starting from GFF and genomes. The tested arm64 environment resolved AGAT
+0.9.2, whose Perl DB_File extension crashed during sequence extraction.
+An existing assembly manifest can be passed directly to the workflow.
 
 To update an existing source installation after pulling code:
 
@@ -194,17 +216,20 @@ official model list, keeps the configured model if available, and otherwise
 prefers `deepseek-flash`. Use `/model` to switch to another listed model.
 For other providers, choose a model, enter a key if required, and press Ctrl+S to save
 and use it. To switch back, highlight a configured provider and press Ctrl+S.
-In a DeepSeek session the planner keeps tool calls and their matching results
-across turns. It can search workspace filenames recursively, including compressed
-FASTA and GFF files. Ask follow-up questions in the same session. Use `/usage`
-for the provider-reported cache-hit and cache-miss input token totals. The lower
-right corner shows cached / total measured input tokens and the session hit rate.
-A dash means the provider has not reported cache counts for this session.
-Open `/effort` to select DeepSeek thinking effort with the arrow keys and Enter,
-or enter a level directly, such as `/effort high`. Available levels are
-`off`, `low`, `high`, and `max`. The
-setting applies to the next request and is saved for future sessions. Existing
-profiles start with thinking off.
+The planner keeps tool calls and their matching results across turns on Chat
+Completions, Claude Messages and pi transports, so follow-up questions can
+reuse earlier results. Models that reject native tools can use JSON actions.
+
+Use `/usage` for the latest request and the session's measured cache totals.
+The lower right corner shows cached / total measured input tokens and the session
+hit rate. A dash means no request has reported cache counts. Only requests with
+cache measurements contribute to the rate.
+
+Open `/effort` to select thinking effort for the active model. DeepSeek supports
+`off`, `low`, `high` and `max`. For pi catalog models, oggi reads the available
+levels from the SDK. For custom Chat Completions and Claude Messages endpoints,
+`default` leaves effort to the provider. Select `low`, `medium` or `high` if
+your model accepts the protocol's effort parameter. Choices persist locally.
 For routine switching, open `/model`, select a configured provider, then
 select a model and press Enter. The next turn and the next launch use that
 selection. For a custom endpoint, enter a model ID or press F5 to fetch its
@@ -406,6 +431,26 @@ primary GFF/PEP/BED outputs; the current reduce command does not write a separat
 CDS FASTA.
 `--reduce-rs` / `OGGI_REDUCE_RS` alone do not enable Rust. The old `--no-fast`
 and `--fast-mode` spellings are not accepted.
+
+### Download plant family inputs
+
+The bundled `fetch-plant` plugin prepares inputs for `identify`. In the agent,
+ask it to download public data for a named plant and identify a protein family.
+Review the proposed species, Pfam accession and commands before approving.
+
+```bash
+oggi fetch-plant --species arabidopsis_thaliana --pfam PF00101 -o rbcs_inputs
+oggi identify --manifest rbcs_inputs/assembly_manifest.tsv --hmm rbcs_inputs/family.hmm --ref rbcs_inputs/reference.faa -o rbcs_results
+```
+
+The plugin retrieves the complete annotated proteome and matching gene
+coordinates from a numbered Ensembl Plants release (default 62), the Pfam
+profile from InterPro and a reviewed same-species reference from UniProt.
+Use `--release` to select a release or `--reference` to request a particular
+reviewed UniProt accession with that Pfam annotation. Each gene contributes its
+longest annotated translation. The input directory retains the source URLs in
+`sources.json` and the downloaded files. Count distinct locus IDs in the
+result's `gene_to_assembly.tsv`.
 
 ### Identify
 

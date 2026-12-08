@@ -44,17 +44,46 @@ async function run(request) {
         if (!models.getProvider(provider)?.auth.apiKey) throw new Error("Unsupported chat provider.");
         const model = models.getModel(provider, id);
         if (!model) throw new Error("Choose a catalog model for this provider.");
-        const history = messages.slice(1).map(({role, content}) => role === "assistant"
-            ? {role, content: [{type:"text", text:content}], provider, api:model.api, model:id, timestamp:Date.now(), stopReason:"stop"}
-            : {role, content, timestamp:Date.now()});
-        const result = await models.completeSimple(model, {systemPrompt: messages[0].content, messages:history},
-            { ...(key ? {apiKey:key} : {}), maxTokens:Math.min(model.maxTokens || 4096,4096), signal:AbortSignal.timeout(85000) });
+        if (request.action === "effort_levels") {
+            const {getSupportedThinkingLevels} = await import(pathToFileURL(path.join(dir, "../models.js")).href);
+            return getSupportedThinkingLevels(model);
+        }
+        const history = messages.slice(1).map(msg => {
+            if (msg._replay) return msg._replay;
+            if (msg.role === "tool") return {role:"toolResult", toolCallId:msg.tool_call_id,
+                toolName:"next_action", content:[{type:"text", text:msg.content}], isError:false, timestamp:0};
+            if (msg.role === "assistant") return {role:"assistant", content:[{type:"text", text:msg.content}],
+                provider, api:model.api, model:id, timestamp:0, stopReason:"stop"};
+            return {role:msg.role, content:msg.content, timestamp:0};
+        });
+        const context = {systemPrompt: messages[0].content, messages:history};
+        if (request.tools?.length) context.tools = request.tools;
+        let cacheReported = false;
+        function observeEvent(event) {
+            const usage = event?.usage ?? event?.message?.usage ?? event?.response?.usage ?? event?.usageMetadata;
+            if (usage && [usage.cache_read_input_tokens, usage.prompt_cache_hit_tokens, usage.cached_tokens,
+                usage.input_tokens_details?.cached_tokens, usage.prompt_tokens_details?.cached_tokens,
+                usage.cachedContentTokenCount, usage.cacheReadInputTokens].some(Number.isFinite)) cacheReported = true;
+        }
+        const result = await models.completeSimple(model, context,
+            { ...(key ? {apiKey:key} : {}), onProviderStreamEvent:observeEvent,
+              ...(request.effort && request.effort !== "default" ? {reasoning:request.effort} : {}), maxTokens:Math.min(model.maxTokens || 4096,4096), signal:AbortSignal.timeout(85000) });
         if (["error","aborted"].includes(result.stopReason)) {
             // SDK errors may contain request URLs, headers or credential material.
+            const message = String(result.errorMessage ?? "");
+            if (request.tools?.length && /\b(400|404|422)\b/.test(message) && /\btools?\b|function.calling/i.test(message)
+                && /not support|unsupported|not allowed|unknown (field|parameter)|unrecognized/i.test(message)) {
+                return {toolsUnsupported:true};
+            }
             const code = String(result.errorMessage ?? "").match(/\b[45]\d\d\b/)?.[0];
             throw new Error("Provider request failed" + (code ? " (HTTP " + code + ")" : "") + ". Check credentials, model access and provider settings.");
         }
-        return {text: result.content.filter(b => b.type === "text").map(b => b.text).join(""), usage: result.usage ?? {}};
+        // The SDK also supplies zeroes for omitted metrics. Count an explicit zero or a measured hit/write.
+        const usage = cacheReported || result.usage?.cacheRead || result.usage?.cacheWrite ? result.usage : {};
+        if (result.content.some(b => b.type === "toolCall")) {
+            return {assistant:result, usage};
+        }
+        return {text: result.content.filter(b => b.type === "text").map(b => b.text).join(""), usage};
     }
 }
 

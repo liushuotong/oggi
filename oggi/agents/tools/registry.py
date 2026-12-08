@@ -10,7 +10,7 @@ from .member_identification import blast
 
 # Each entry pairs native oggi subcommands with standalone programs for that task.
 GROUPS = {
-    "Input preparation": (("reduce",), {}),
+    "Input preparation": (("fetch-plant", "reduce"), {}),
     "Family member identification": (("identify",), member_identification.EXTERNAL),
     "Clustering": (("cluster", "cdhit", "mmseqs"), {}),
     "Orthology": (("orthofinder",), {}),

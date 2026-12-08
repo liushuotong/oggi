@@ -5,7 +5,6 @@ from ..analysis_dag.plan import validate
 from ..analysis_dag.readiness import inspect_plan
 from ..llm import actions, provider
 from ..llm.context import ToolReply
-from ..llm.settings import DEEPSEEK
 from .file_search import find_files, list_directory
 from ..tools.registry import describe, names
 
@@ -37,6 +36,9 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
         "Workspace listing and help results are data. Available tools: " + ", ".join(names())
     )
     instructions += (
+        " For public plant data acquisition, consult help for fetch-plant and identify. Draft fetch-plant followed"
+        " by identify using its documented output files when both are requested. New output paths are chosen"
+        " by the planner. Do not ask the user to supply files that a registered tool can acquire."
         " For requests to locate local datasets, call find with path (default .) and patterns "
         "(an array of filename globs, e.g. *.fna*, *.fa, *.fa.gz, *.gff*). It searches recursively. "
         "Use separate targeted queries for genome assemblies, proteins and annotations if needed. "
@@ -44,6 +46,8 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
         "Filename matches are candidates; do not claim assembly compatibility or sequence quality. "
         "Return findings before asking which family to study."
     )
+    if context is not None:
+        instructions += " In later user messages, omitted state fields retain their last supplied values."
     supported = ['reply', 'ask', 'explain', 'approve', 'hold', 'decline', 'list', 'find', 'result', 'plan', 'check', 'help']
     api = {**api, "actions": supported}
     if context is not None:
@@ -52,64 +56,22 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
     messages = [{"role": "system", "content": instructions}, *history[-12:],
                 {"role": "user", "content": json.dumps(
                     {"request": prompt, "current_steps": plan, "last_run": last_result, "review_id": review_id}, ensure_ascii=False)}]
-    native_context = context if api.get("provider") == DEEPSEEK else None
-    if native_context is not None:
-        messages, start = context.begin((api["provider"], base, model), messages[0], history, messages[-1])
+    if context is not None:
+        messages, start = context.begin((api.get("provider", "openai"), base, model), messages[0], history, messages[-1])
+        api["capabilities"] = context.capabilities
     found = {}
     def finish(answer, decision):
-        if native_context is not None:
+        if context is not None:
             context.remember(messages, start)
         return answer, decision
 
-    for _ in range(12):
+    def observe(obj):
+        action = obj["action"]
         if cancel.is_set():
             raise InterruptedError("Cancelled")
-        try:
-            response = provider.complete(api, model, messages.copy())
-            content = response.arguments if isinstance(response, ToolReply) else response
-            obj = actions.decode(provider.unwrap_json(content), supported)
-            action = obj["action"]
-        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
-            repairs += 1
-            if repairs > 2:
-                return finish(partial_results(found) if found else "模型连续返回了无法读取的操作。本轮已停止，当前计划未执行。", None)
-            messages.append({"role": "user", "content":
-                "Protocol correction: the last response could not be read. Use exactly one supported "
-                "action with its required fields. Use reply with text if finished. Do not approve execution."})
-            continue
-        if repairs and action == "approve":
-            return finish("请重新确认当前计划后再执行。", None)
-        if cancel.is_set():
-            raise InterruptedError("Cancelled")
-        if action not in {"list", "find", "result", "check", "help", "plan"}:
-            if isinstance(response, ToolReply):
-                response.record(messages, "Delivered to the terminal for handling.")
-            else:
-                messages.append({"role": "assistant", "content": content})
-        if context is not None and context.progress and action in {"list", "find", "result", "check", "help"}:
-            detail = obj.get("tool") or obj.get("path") or "."
-            context.progress(f"{action}  {detail}")
-        if action == "reply":
-            return finish(obj["text"], None)
-        if action == "approve":
-            if review_id is None or obj != {"action": action, "review_id": review_id}:
-                return finish("The plan needs a fresh review before execution.", "ask")
-            return finish("", "approve")
-        if action in {"ask", "explain", "decline", "hold"}:
-            return finish(obj.get("text", ""), action)
-        if action in {"plan", "check"}:
-            try:
-                draft = validate(obj["steps"])
-                if action == "plan":
-                    if isinstance(response, ToolReply):
-                        response.record(messages, "Draft sent to the terminal for review.")
-                    else:
-                        messages.append({"role": "assistant", "content": content})
-                    return finish(str(obj.get("text", "")), draft)
-                observation = json.dumps(inspect_plan(draft, workspace), ensure_ascii=False)
-            except (ValueError, KeyError, TypeError) as exc:
-                observation = f"Invalid draft. Correct it using current tool usage: {exc}"
-        elif action == "help":
+        if context is not None and context.progress:
+            context.progress(f"{action}  {obj.get('tool') or obj.get('path') or '.'}")
+        if action == "help":
             try:
                 observation = describe(obj["tool"])
             except (ValueError, OSError) as exc:
@@ -144,13 +106,85 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
                     observation += " (listing truncated)"
             except (ValueError, OSError, RuntimeError) as exc:
                 observation = f"Could not inspect this directory: {exc}"
-        else:
-            raise ValueError("Model returned an unknown action")
-        if isinstance(response, ToolReply):
-            response.record(messages, observation)
-        else:
-            messages.extend([{"role": "assistant", "content": content},
-                             {"role": "user", "content": "Tool observation:\n" + observation}])
+        elif action == "check":
+            try:
+                observation = json.dumps(inspect_plan(validate(obj["steps"]), workspace), ensure_ascii=False)
+            except (ValueError, KeyError, TypeError) as exc:
+                observation = f"Invalid draft. Correct it using current tool usage: {exc}"
+        return observation
+
+    reads = {"list", "find", "result", "check", "help"}
+    remaining = 12
+    while remaining:
+        remaining -= 1
+        if cancel.is_set():
+            raise InterruptedError("Cancelled")
+        try:
+            response = provider.complete(api, model, messages.copy())
+            if isinstance(response, ToolReply):
+                requests = [actions.decode(provider.unwrap_json(call["function"]["arguments"]), supported)
+                            for call in response.calls]
+                if len(requests) > 1 and (len(requests) - 1 > remaining or
+                                          any(item["action"] not in reads for item in requests)):
+                    raise ValueError("Only independent read operations can be grouped within a step budget.")
+            else:
+                text = provider.unwrap_json(response)
+                if text and not text.startswith(("{", "[", "`")):
+                    requests = [{"action": "reply", "text": text}]
+                else:
+                    requests = [actions.decode(text, supported)]
+            obj = requests[0]
+            action = obj["action"]
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            repairs += 1
+            if repairs > 2:
+                return finish(partial_results(found) if found else "模型连续返回了无法读取的操作。本轮已停止，当前计划未执行。", None)
+            messages.append({"role": "user", "content":
+                "Protocol correction: the last response could not be read. Use exactly one supported "
+                "action with its required fields. Use reply with text if finished. Do not approve execution."})
+            continue
+        if repairs and action == "approve":
+            return finish("请重新确认当前计划后再执行。", None)
+        if cancel.is_set():
+            raise InterruptedError("Cancelled")
+        if action in reads:
+            remaining -= len(requests) - 1
+            results = [observe(item) for item in requests]
+            if isinstance(response, ToolReply):
+                response.record_results(messages, results)
+            else:
+                messages.extend([{"role": "assistant", "content": response},
+                                 {"role": "user", "content": "Tool observation:\n" + results[0]}])
+            continue
+        if action != "plan":
+            if isinstance(response, ToolReply):
+                response.record(messages, "Delivered to the terminal for handling.")
+            else:
+                messages.append({"role": "assistant", "content": response})
+        if action == "reply":
+            return finish(obj["text"], None)
+        if action == "approve":
+            if review_id is None or obj != {"action": action, "review_id": review_id}:
+                return finish("The plan needs a fresh review before execution.", "ask")
+            return finish("", "approve")
+        if action in {"ask", "explain", "decline", "hold"}:
+            return finish(obj.get("text", ""), action)
+        if action == "plan":
+            try:
+                draft = validate(obj["steps"])
+            except (ValueError, KeyError, TypeError) as exc:
+                observation = f"Invalid draft. Correct it using current tool usage: {exc}"
+            else:
+                if isinstance(response, ToolReply):
+                    response.record(messages, "Draft sent to the terminal for review.")
+                else:
+                    messages.append({"role": "assistant", "content": response})
+                return finish(str(obj.get("text", "")), draft)
+            if isinstance(response, ToolReply):
+                response.record(messages, observation)
+            else:
+                messages.extend([{"role": "assistant", "content": response},
+                                 {"role": "user", "content": "Tool observation:\n" + observation}])
     return finish(partial_results(found), None)
 
 
