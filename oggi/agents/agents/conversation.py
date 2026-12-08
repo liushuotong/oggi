@@ -12,7 +12,9 @@ from ..analysis_dag.recipes import recipe
 from ..llm import model_selection, settings
 from ..llm.context import ModelContext
 from ..execution.executor import execute
+from ..execution.results import preview
 from ..tools import registry as tools
+from ..llm.provider import MODES, default_mode
 
 COMMANDS = {
     "usage": "Show reported input cache usage for this session",
@@ -25,10 +27,14 @@ COMMANDS = {
     "plan": "Show the draft and exact commands",
     "check": "Check declared inputs, step dependencies and direct tools",
     "run": "Execute the displayed draft",
-    "results": "Inspect the latest run",
+    "results": "Inspect the latest run or preview a completed output with /results PATH",
     "clear": "Discard the current draft",
     "model": "Select a configured provider and model",
     "api": "Configure the API endpoint, model and key",
+    "provider": "Choose api, chatgpt (OGGI sign-in), or codex (local ChatGPT login)",
+    "login": "Continue with ChatGPT for OGGI; /login again, /login new, or /login codex",
+    "account": "Show OGGI accounts or select one with /account NUMBER",
+    "logout": "Disconnect the selected OGGI ChatGPT account",
     "quit": "Exit the terminal UI",
 }
 
@@ -42,7 +48,7 @@ def command_candidates(prefix=""):
     for name, description in COMMANDS.items():
         if not name.startswith(prefix):
             continue
-        takes_args = name in {"md", "workflow", "add"}
+        takes_args = name in {"md", "workflow", "add", "provider"}
         candidates.append({"name": name, "description": description, "usage": "/" + name,
                            "insert_text": "/" + name + (" " if takes_args else ""),
                            "action_on_enter": "insert" if takes_args else "execute"})
@@ -50,7 +56,7 @@ def command_candidates(prefix=""):
 
 
 class Session:
-    def __init__(self, workspace, emit):
+    def __init__(self, workspace, emit, mode=None):
         self.workspace = workspace
         self.emit = emit
         self.steps = []
@@ -73,7 +79,14 @@ class Session:
         except (OSError, ValueError):
             self.api = {"base_url": "", "model": "", "api_key": ""}
             self.say("Could not read API settings. Open /api to configure the connection.")
-        self.model = self.api["model"]
+        self.mode = mode or default_mode()
+        if self.mode not in MODES:
+            raise ValueError("Unknown provider. Choose " + ", ".join(MODES))
+        self.models = {"api": self.api["model"],
+                       "chatgpt": os.environ.get("OGGI_CHATGPT_MODEL", ""),
+                       "codex": os.environ.get("OGGI_CODEX_MODEL", "")}
+        self.run_state = ("", "")
+        self.run_steps = []
         self.result = None
         self.cancel = threading.Event()
 
@@ -101,18 +114,63 @@ class Session:
             item["item_type"] = "markdown"
         self.emit("transcript_delta", {"item": item})
 
+    def notice(self, text, role="agent"):
+        """Show local account and session notices without sending them to a model."""
+        self.emit("transcript_delta", {"item": {"role": role, "text": text}})
+
+    @property
+    def model(self):
+        return self.models[self.mode]
+
+    @model.setter
+    def model(self, value):
+        self.models[self.mode] = value
+
+    def reset_context(self):
+        self.history.clear()
+        self.model_context = ModelContext(self.model_context.progress, self.model_context.usage_changed)
+        self.review_id = None
+
+    def select(self, mode):
+        if mode not in MODES:
+            raise ValueError("Choose " + ", ".join(MODES) + " with /provider.")
+        if mode != self.mode:
+            self.reset_context()
+        self.mode = mode
+        self.snapshot()
+
+    def use_api(self, profile):
+        if self.api != profile:
+            self.reset_context()
+        self.api = profile
+        self.models["api"] = profile["model"]
+        self.select("api")
+
     def planbox(self):
-        return {"items": [{"ordinal": i, "label": display(s), "status": "pending"}
-                          for i, s in enumerate(self.steps, 1)]}
+        same_draft = self.steps == [s for s, _ in self.run_steps]
+        return {"items": [{"ordinal": i + 1, "label": display(s),
+                           "status": self.run_steps[i][1] if same_draft else "pending"}
+                          for i, s in enumerate(self.steps)]}
+
+    def update_run(self, manifest, record):
+        self.run_state = (manifest.parent.name, record["status"])
+        self.run_steps = [(step, item["status"]) for step, item in zip(self.steps, record["steps"])]
+        self.snapshot()
 
     def snapshot(self):
         home = Path.home()
         label = "~" if self.workspace == home else (
             "~/" + str(self.workspace.relative_to(home)) if self.workspace.is_relative_to(home) else str(self.workspace))
+        run_id, status = self.run_state
+        name = self.mode
+        if self.mode == "api" and self.api.get("provider", "openai") != "openai":
+            name += "/" + self.api["provider"]
+        label_model = self.model or ("unconfigured" if self.mode == "api" else "default")
         self.emit("state_snapshot", {"session": {"name": label}, "commands": command_candidates(),
-                  "thinking_effort": self.effort if self.model else "",
+                  "thinking_effort": self.effort if self.mode == "api" and self.model else "",
                   "cache_usage": self.model_context.usage(),
-                  "active_model_profile_id": self.model or "offline", "planbox": self.planbox(),
+                  "active_model_profile_id": f"{name}/{label_model}", "planbox": self.planbox(),
+                  "selected_run_id": run_id, "run_status": status,
                   "no_final_catalog_statement": "oggi + bioinformatics tools"})
 
     def show_plan(self):
@@ -131,10 +189,13 @@ class Session:
         self.say(text + "\nProceed with this plan?", context_text="Proceed with the displayed current plan?")
 
     def converse(self, message):
-        if self.model:
+        online = self.mode != "api" or bool(self.model)
+        if online:
             from .planner import converse
             answer, decision = converse(message, self.history[:-1], self.steps, self.workspace,
-                                        self.model, self.result, self.cancel, {**self.api, "effort": self.effort}, review_id=self.review_id, context=self.model_context)
+                                        self.model, self.result, self.cancel,
+                                        {**self.api, "effort": self.effort} if self.mode == "api" else None,
+                                        review_id=self.review_id, mode=self.mode, context=self.model_context)
         else:
             decision = replies.plain_reply(message)
             answer = ""
@@ -156,7 +217,7 @@ class Session:
             self.say(answer, markdown=True)
             self.say("Proceed with the current plan?")
             return
-        if decision == "hold" and not self.model:
+        if decision == "hold" and not online:
             self.say("Plan on hold.")
             return
         self.review_id = None
@@ -186,7 +247,7 @@ class Session:
             self.emit("markdown_document", {"title": str(path), "text": text})
             return
         if message.split(maxsplit=1)[:1] == ["/effort"]:
-            if not self.model:
+            if self.mode != "api" or not self.model:
                 raise ValueError("Select a model with /api first.")
             provider = self.api.get("provider", "openai")
             parts = message.strip().split()
@@ -211,11 +272,11 @@ class Session:
         if message.strip() == "/usage":
             self.say(self.model_context.usage_text())
             return
-        if message.strip() == "/model":
+        if message.strip() == "/model" and self.mode == "api":
             self.emit("api_open", model_selection.menu(self.api.get("provider", "openai"), self.model))
             return
         if message.split(maxsplit=1)[:1] == ["/api"]:
-            self.emit("api_open", settings.form(self.api.get("provider", "openai"), self.model))
+            self.emit("api_open", settings.form(self.api.get("provider", "openai"), self.models["api"]))
             return
         self.say(message, "user")
         if message.strip() in {"pwd", "/pwd"}:
@@ -252,13 +313,60 @@ class Session:
                 args = args[:-2]
             self.steps.extend(validate([step(args[0], args[1:], stdout=stdout)]))
             self.show_plan()
+        elif name == "login":
+            if args == ["codex"]:
+                from ..llm.codex_cli import status
+                self.select("codex")
+                self.notice(status())
+                return
+            from ..llm import chatgpt_auth
+            if args not in ([], ["new"], ["again"]):
+                raise ValueError("Use /login, /login again, /login new, or /login codex.")
+            self.select("chatgpt")
+            notice = chatgpt_auth.login(args[0] if args else "", self.notice, self.cancel)
+            self.reset_context()
+            self.notice(notice)
+        elif name == "account":
+            if self.mode == "codex" and not args:
+                from ..llm.codex_cli import status
+                self.notice(status())
+                return
+            from ..llm import chatgpt_auth
+            if len(args) > 1:
+                raise ValueError("Use /account [NUMBER].")
+            notice = chatgpt_auth.account(args[0] if args else None)
+            if args:
+                self.select("chatgpt")
+                self.reset_context()
+            self.notice(notice)
+        elif name == "logout":
+            from ..llm import chatgpt_auth
+            if args or self.mode != "chatgpt":
+                raise ValueError("/logout disconnects only OGGI's own ChatGPT account; choose /provider chatgpt first.")
+            self.notice(chatgpt_auth.logout())
+            self.reset_context()
+        elif name == "provider":
+            if len(args) > 1:
+                raise ValueError("Use /provider [api|chatgpt|codex].")
+            if args:
+                self.select(args[0])
+            active = self.api.get("provider", "openai") if self.mode == "api" else self.mode
+            self.notice(f"Provider: {self.mode} ({active}). /api configures an API connection; "
+                     "/provider chatgpt uses the OGGI login; /provider codex uses the local CLI login.")
         elif name == "model":
-            if len(args) != 1:
-                raise ValueError("Use /model to select a model or /model MODEL_ID.")
-            self.api = model_selection.activate(self.api.get("provider", "openai"), args[0])
-            self.model = self.api["model"]
+            if self.mode == "api":
+                if len(args) != 1:
+                    raise ValueError("Use /model to select a model or /model MODEL_ID.")
+                self.api = model_selection.activate(self.api.get("provider", "openai"), args[0])
+                self.model = self.api["model"]
+            elif self.mode == "chatgpt" and args == ["list"]:
+                from ..llm.chatgpt import models
+                self.say("\n".join(models()))
+                return
+            elif args:
+                self.model = args[0]
             self.snapshot()
-            self.say(f"Model: {self.model or 'offline'}. Use /api for connection settings.")
+            self.notice(f"Provider: {self.mode}. Model: {self.model or 'default'}.")
         elif name == "plan":
             self.show_plan()
         elif name == "check":
@@ -269,7 +377,12 @@ class Session:
         elif name == "run":
             self.run_plan()
         elif name == "results":
-            self.show_results()
+            if len(args) > 1:
+                raise ValueError('Use /results or /results "output filename".')
+            if args:
+                self.notice(preview(self.result, self.workspace, args[0]))
+            else:
+                self.show_results()
         elif name in ("exit", "quit"):
             self.emit("exit", {})
         else:
@@ -280,7 +393,13 @@ class Session:
         def progress(text):
             self.emit("progress_delta", {"message": text})
             self.say(text, context_text="")
-        path, record = execute(self.steps, self.workspace, self.cancel, progress)
+        try:
+            path, record = execute(self.steps, self.workspace, self.cancel, progress, on_update=self.update_run)
+        except Exception:
+            if self.run_state[1] == "running":
+                self.run_state = (self.run_state[0], "failed")
+                self.snapshot()
+            raise
         self.result = {"status": record["status"], "manifest": str(path), "steps": [
             {key: item[key] for key in ("tool", "status", "outputs", "stdout", "log", "error", "selection_status") if key in item}
             for item in record["steps"]]}

@@ -9,7 +9,7 @@ palette, the planner and the executor.
 | [entrypoints](entrypoints/tui.py) | Parse launch options and start the terminal in the chosen workspace. |
 | [rust](rust/) | Main event loop, bridge protocol, application state, keyboard input, rendering and frontend tests. |
 | [agents](agents/) | Maintain the conversation and draft plans from user requests and tool observations. |
-| [llm](llm/provider.py) | Send requests to the configured model endpoint. |
+| [llm](llm/provider.py) | Choose the existing Chat Completions API, OGGI's ChatGPT plan connection, or an explicitly selected local Codex CLI login. |
 | [analysis_dag](analysis_dag/) | Compose the family, phylogeny and combined workflows and validate the ordered steps against native command arguments. |
 | [execution](execution/executor.py) | Run the reviewed steps, check outputs and write logs and run records. |
 | [tools](tools/registry.py) | List all native and standalone tools by biological task. BLAST and HMMER belong to member identification, MAFFT and IQ-TREE to phylogeny, MCScanX to synteny, and MEME to motif analysis. |
@@ -21,3 +21,88 @@ To trace a request, start at [tui_bridge.py](tui_bridge.py), then follow
 same [step format](analysis_dag/plan.py). Tool help comes from native parsers and installed programs. The session runs without loading skills.
 Use `/check` to inspect the draft offline. Confirm the displayed plan in the conversation to start it. The executor repeats the check, records any blockers, then launches each ready
 step in the workspace and records its outcome in the run manifest.
+
+### Input checks and output previews
+
+Both hand-written and model-generated steps bind common tool arguments to file dependencies.
+For example, MAFFT checks its input alignment, and BUSCO checks its manifest or input FASTA.
+Local lineage paths are checked; versioned BUSCO dataset names and opaque database prefixes are left to the tool.
+Complex external-tool forms can supply explicit inputs and outputs. A ready preflight does not validate
+file formats, nested backend installations, or database contents.
+
+Use `/results` for the latest run summary or `/results "relative/output file.fa"` to read the first
+8192 bytes of a completed output. Captured standard output and declared output files are both eligible.
+The natural-language planner receives a list of available result paths and uses the same preview function.
+Only recorded, existing regular files inside the current workspace can be previewed.
+Reading a result does not run any tools or change a plan.
+
+## Model access
+
+| Start the terminal with | Account and billing | Setup |
+| --- | --- | --- |
+| `--provider chatgpt` | Your ChatGPT account grants plan access to OGGI on this computer. | Enter `/login`, complete the browser flow and enable plan sharing. Use `/account` to see the selected account. |
+| `--provider api` | Custom Chat Completions, native Anthropic Messages, or a provider in the optional pi-ai catalog. | Configure with `/api` and select a saved connection with `/model`. Existing `OPENAI_COMPATIBLE_*` variables still configure the custom endpoint. |
+| `--provider codex` | The ChatGPT account already signed in to the local official Codex CLI. | Run `codex login` once, then enter `/login codex` in OGGI. Tested with Codex CLI 0.144.6. It must support `exec --ignore-user-config`, `--ephemeral` and `--output-schema`. |
+
+Use `/provider` to inspect the active mode and `/provider MODE` to change it for
+this session. At startup, the command-line flag takes precedence, followed by
+`OGGI_AGENT_PROVIDER`, then an existing API configuration, then a saved OGGI
+ChatGPT login. Without any configuration the offline commands still work.
+Saving a connection with `/api` selects API mode, including when opened from ChatGPT or Codex. Cancelling the form leaves the current route unchanged. Switching providers clears the short conversational history. The current draft
+and the most recent run summary remain part of the analysis session and can be
+sent to the newly chosen provider when you ask a question. No provider is
+retried through another billing route.
+
+### OGGI ChatGPT accounts
+
+- `/login new` opens a fresh browser account selector. `/login again`
+  reauthorizes the selected registration. A denied or cancelled login never
+  stores a new usable credential.
+- `/account NUMBER` selects an existing registration. A star in `/account`
+  marks the selected account. If it was disconnected, use `/login` to reconnect.
+- `/model list` shows the account's model catalog. `/model NAME` selects a
+  model for this session. Without an explicit selection OGGI uses the first
+  visible model from the catalog. `OGGI_CHATGPT_MODEL` and `OGGI_CODEX_MODEL`
+  set separate defaults for the two ChatGPT routes.
+- `/logout` in `chatgpt` mode attempts to revoke and clears this OGGI
+  registration's credentials. Other saved OGGI accounts and the Codex CLI's
+  login are unaffected. Review plan usage and limits in [ChatGPT settings](https://chatgpt.com/settings/usage).
+
+The built-in login uses the [public Sign in with ChatGPT protocol](https://developers.openai.com/siwc/token-sharing-open-source).
+OGGI verifies the identity token, checks the user's plan grant and sends approved
+model requests to the [streaming Responses API](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference).
+OGGI saves its own credentials on POSIX systems under
+`${XDG_CONFIG_HOME:-~/.config}/oggi/agents/chatgpt.json` with owner-only
+permissions (0600 in a 0700 directory). Keep this file private. Browser
+sign-in uses an IPv4 loopback callback on the computer running OGGI.
+
+The optional `codex` route lets the CLI manage its own credentials. Each
+planner request runs from a temporary directory in read-only mode, with
+the CLI's shell, apps and multi-agent features disabled. Both ChatGPT routes
+return actions to the same OGGI planner. Approve the current reviewed plan in context
+or use `/run`. Switching accounts or API profiles keeps the draft and clears its
+confirmation. Use `/plan` to review it again before approving in conversation.
+
+For a real terminal check on artificial data, install `pexpect` and `pyte` in
+the development environment, put MAFFT on PATH and run
+`python tests/manual/agents_terminal.py --provider chatgpt --workspace /tmp/oggi-test-new`
+from the source root. The directory must be new. This opt-in check opens the
+actual Rust terminal and makes a real planning request using the chosen provider.
+
+### Inspecting a run
+
+The status line shows the current session's run ID and the status written to its
+manifest. The final idle/running indicator describes the conversation turn.
+The plan panel shows what happened to each step. A blocked plan does not start
+any tools. Preflight checks declared paths and recognized file arguments. It
+does not validate biological content or guarantee an external program will finish.
+
+Use `/results` for the latest manifest summary. Use `/results "aligned.fa"`
+to read a registered output directly without a model request or another tool
+run. A file captured from stdout is also a registered output. Previews are
+limited to 8192 bytes and to files in the workspace from completed steps of the
+latest run. Restarting the terminal starts a new session.
+
+Ctrl-C during a compatible API call closes the local request and releases the
+turn. Whether the remote service stops inference or charges for work already
+performed depends on that service.

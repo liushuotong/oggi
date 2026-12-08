@@ -18,7 +18,7 @@ def write_record(path, record):
     tmp.replace(path)
 
 
-def execute(steps, workspace, cancel, progress):
+def execute(steps, workspace, cancel, progress, *, on_update=None):
     steps = validate(steps)
     run_root = workspace / ".oggi" / "agent-runs"
     run_root.mkdir(parents=True, exist_ok=True)
@@ -26,6 +26,11 @@ def execute(steps, workspace, cancel, progress):
     record = {"workspace": str(workspace), "oggi_version": oggi.__version__, "status": "running",
               "steps": [dict(step, status="pending") for step in steps]}
     manifest = folder / "run.json"
+    def persist():
+        write_record(manifest, record)
+        if on_update is not None:
+            on_update(manifest, record)
+
     report = inspect_plan(steps, workspace)
     record["preflight"] = report
     if report["issues"]:
@@ -34,9 +39,9 @@ def execute(steps, workspace, cancel, progress):
             item = record["steps"][issue["step"] - 1]
             item["status"] = "blocked"
             item["error"] = "\n".join(filter(None, (item.get("error"), issue["message"])))
-        write_record(manifest, record)
+        persist()
         return manifest, record
-    write_record(manifest, record)
+    persist()
     for i, item in enumerate(record["steps"], 1):
         temp = None
         try:
@@ -49,7 +54,7 @@ def execute(steps, workspace, cancel, progress):
             before = {p: p.stat() for p in outputs if p.exists()}
             argv = tools.command(item["tool"], item["args"])
             item.update(argv=argv, status="running", log=f"{i:02d}-{item['tool']}.log")
-            write_record(manifest, record)
+            persist()
             progress(f"{i}/{len(steps)}  {display(item)}")
             with contextlib.ExitStack() as stack:
                 log = stack.enter_context((folder / item["log"]).open("wb"))
@@ -89,10 +94,10 @@ def execute(steps, workspace, cancel, progress):
         finally:
             if temp is not None:
                 temp.unlink(missing_ok=True)
-            write_record(manifest, record)
+            persist()
     else:
         record["status"] = "completed"
-        write_record(manifest, record)
+        persist()
     return manifest, record
 
 

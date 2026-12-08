@@ -122,7 +122,7 @@ class ProviderDialogueTests(unittest.TestCase):
                         {"text": "There is a GFF file.", "usage": {"input": 8, "cacheRead": 90}},
                         {"text": '{"action":"ask","text":"Which family?"}'}])
 
-        def sdk(request, timeout):
+        def sdk(request, timeout, cancel=None):
             requests.append(request)
             return next(results)
 

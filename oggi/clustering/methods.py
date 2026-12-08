@@ -162,7 +162,7 @@ def hogs(context):
 
 
 def _hogs(context):
-    from oggi.orthology.orthofinder import parse_hogs, write_fasttree_config
+    from oggi.orthology.orthofinder import parse_hogs, write_fasttree_config, hog_source_files
     from .hog_import import resolve_results, node_scope, import_targets
     args, runner = context['args'], context['runner']
     cached = context.get('cached_hog_source')
@@ -215,7 +215,7 @@ def _hogs(context):
         'complete_proteomes': 'explicit user declaration; completeness not inferred',
         'reused': bool(args.orthofinder_results or cached), 'import_status': 'failed',
         'hashes': {str(p): digest(p) for p in [results/'Log.txt',
-                    results/'Phylogenetic_Hierarchical_Orthogroups'/(args.hog_level+'.tsv'),
+                    *hog_source_files(results, args.hog_level),
                     results/'Species_Tree'/'SpeciesTree_rooted_node_labels.txt'] if p.is_file()}}
     context['manifest']['orthofinder_source'] = source
     try:

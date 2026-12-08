@@ -6,15 +6,23 @@ from ..analysis_dag.readiness import inspect_plan
 from ..llm import actions, provider
 from ..llm.context import ToolReply
 from .file_search import find_files, list_directory
+from ..execution.results import available_outputs, preview
 from ..tools.registry import describe, names
 
-def converse(prompt, history, plan, workspace, model, last_result, cancel, api, review_id=None, context=None):
+def converse(prompt, history, plan, workspace, model, last_result, cancel, api=None, review_id=None, context=None, *, mode="api"):
     """Ask for a reply or plan, permitting on-demand inspection of actual tool usage."""
 
     workspace = workspace.resolve()
-    base = api["base_url"].rstrip("/")
-    if not model or (not base and not api.get("provider", "").startswith("pi:")):
-        raise ValueError("Open /api to set your endpoint and model. /workflow and /add work offline.")
+    if mode == "chatgpt" and not model:
+        from ..llm.chatgpt import models
+        model = models()[0]
+    if mode == "api" and api is None:
+        from ..llm.settings import load
+        api = load()
+    api = dict(api or {})
+    base = api.get("base_url", "").rstrip("/")
+    if mode == "api" and (not model or (not base and not api.get("provider", "").startswith("pi:"))):
+        raise ValueError("Open /api to set your endpoint and model, or /login for ChatGPT.")
     instructions = (
         "You are oggi agents, the terminal assistant for oggi. Reply in the user's language. Plan gene-family analyses with "
         "registered oggi commands, or use a standalone biological tool when the task calls for it. "
@@ -23,7 +31,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
         "{action:'check',steps:[...]} checks a proposed draft for declared input and tool availability without running it; "
         "{action:'help',tool:'blastp'} reads current usage; {action:'reply',text:'...'} answers or asks; "
         "{action:'plan',text:'...',steps:[{tool:'identify',args:['--manifest',...],inputs:[...],outputs:[...]}]} "
-        "replaces the draft with all steps. {action:'result',path:'...'} reads a bounded preview of a declared output from the latest run. Use actual tool names and native argv, with no shell features. "
+        "replaces the draft with all steps. {action:'result',path:'...'} reads a bounded preview of a completed output, including captured stdout. Use a path from available_outputs and inspect it before reporting its contents. Use actual tool names and native argv, with no shell features. "
         "Use optional stdout filename for MAFFT or FastTree. Record only real file outputs. Distinguish "
         "a target-family gene tree from a species tree. Interpret the complete reply against the recent conversation, "
         "current draft and most recent question. Use action ask with text when clarification is needed. "
@@ -55,9 +63,10 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
     repairs = 0
     messages = [{"role": "system", "content": instructions}, *history[-12:],
                 {"role": "user", "content": json.dumps(
-                    {"request": prompt, "current_steps": plan, "last_run": last_result, "review_id": review_id}, ensure_ascii=False)}]
+                    {"request": prompt, "current_steps": plan, "last_run": last_result, "review_id": review_id,
+                     "available_outputs": available_outputs(last_result, workspace)}, ensure_ascii=False)}]
     if context is not None:
-        messages, start = context.begin((api.get("provider", "openai"), base, model), messages[0], history, messages[-1])
+        messages, start = context.begin((mode, api.get("provider", "openai"), base, model), messages[0], history, messages[-1])
         api["capabilities"] = context.capabilities
     found = {}
     def finish(answer, decision):
@@ -77,18 +86,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
             except (ValueError, OSError) as exc:
                 observation = str(exc)
         elif action == "result":
-            outputs = {p for s in (last_result or {}).get("steps", []) if s["status"] == "completed"
-                       for p in [*s["outputs"], s.get("stdout")] if p}
-            name = obj.get("path")
-            if name not in outputs:
-                observation = "Choose an output recorded in the latest completed steps."
-            else:
-                path = (workspace / name).resolve()
-                if path.is_relative_to(workspace) and path.is_file():
-                    with path.open("rb") as source:
-                        observation = "Output preview (up to 8192 bytes):\n" + source.read(8192).decode("utf-8", errors="replace")
-                else:
-                    observation = "The recorded output is unavailable for preview in this workspace."
+            observation = preview(last_result, workspace, obj.get("path"))
         elif action == "find":
             try:
                 matches = find_files(workspace, obj.get("path", "."), obj["patterns"], cancel)
@@ -119,8 +117,11 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api, 
         remaining -= 1
         if cancel.is_set():
             raise InterruptedError("Cancelled")
+        if mode != "api":
+            response = provider.completion(mode, messages.copy(), model, cancel)
         try:
-            response = provider.complete(api, model, messages.copy())
+            if mode == "api":
+                response = provider.completion(mode, messages.copy(), model, cancel, api=api)
             if isinstance(response, ToolReply):
                 requests = [actions.decode(provider.unwrap_json(call["function"]["arguments"]), supported)
                             for call in response.calls]

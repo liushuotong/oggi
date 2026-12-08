@@ -29,6 +29,8 @@ dependencies:
   - pandas
   - matplotlib
   - biopython
+  - pyjwt>=2.10.1,<3
+  - cryptography
   - scikit-learn>=1.4,<2    # auto DB / CH and DBCV dependencies
   - networkx>=3,<4         # auto modularity
   - hdbscan>=0.8.40,<0.9   # auto density validity

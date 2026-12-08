@@ -7,6 +7,7 @@ import shlex
 import oggi
 from oggi.plugins import plant_reference
 from ..tools import registry as tools
+from ..tools import file_arguments
 from ..tools.member_identification import blast
 
 def step(tool, args, inputs=(), outputs=(), stdout=None):
@@ -44,6 +45,7 @@ def validate(steps):
         outputs = list(raw.get("outputs", []))
         if tool not in tools.EXTERNAL:
             args = parse(oggi.command_parser(tool), raw["args"])
+            file_arguments.native(tool, args, inputs, outputs)
             if tool == plant_reference.COMMAND:
                 outputs.extend(str(Path(args.output) / name) for name in plant_reference.OUTPUTS)
             elif tool == "reduce":
@@ -61,6 +63,8 @@ def validate(steps):
                 inputs.extend([args.input, args.gene_map])
                 inputs.extend(path for path in (args.tree, args.collinear_pairs) if path)
                 outputs.append(str(Path(args.output) / "selection.json"))
+        else:
+            file_arguments.external(tool, raw["args"], inputs, outputs)
         if tool in blast.SEARCH_COMMANDS:
             blast.bind_files(tool, raw["args"], inputs, outputs)
         result.append(step(tool, raw["args"], list(dict.fromkeys(inputs)), list(dict.fromkeys(outputs)), dest))

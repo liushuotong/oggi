@@ -81,8 +81,14 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
             )
         }
     } else {
+        let run = if app.selected_run_id.is_empty() {
+            String::new()
+        } else {
+            format!("run: {} [{}]   ·   ", app.selected_run_id, app.run_status)
+        };
         format!(
-            "  {}{}   ·   workspace: {}",
+            "  {}{}{}   ·   workspace: {}",
+            run,
             if app.model.is_empty() {
                 "offline"
             } else {
@@ -350,6 +356,10 @@ fn draw_planbox(frame: &mut Frame, area: Rect, app: &AppState) {
         let status = match item.2.as_str() {
             "running" => "[running]",
             "done" => "[done]",
+            "completed" => "[completed]",
+            "failed" => "[failed]",
+            "blocked" => "[blocked]",
+            "cancelled" => "[cancelled]",
             _ => "[ ]",
         };
         let detail = if item.3.is_empty() {
@@ -623,7 +633,9 @@ fn status_style(status: &str) -> Style {
         "running" => Style::default()
             .fg(Color::Yellow)
             .add_modifier(Modifier::BOLD),
-        "done" => Style::default().fg(Color::Green),
+        "done" | "completed" => Style::default().fg(Color::Green),
+        "blocked" | "failed" => Style::default().fg(Color::Red),
+        "cancelled" => Style::default().fg(Color::Yellow),
         _ => Style::default().fg(Color::Gray),
     }
 }

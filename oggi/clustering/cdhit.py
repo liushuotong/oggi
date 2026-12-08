@@ -23,23 +23,31 @@ def cdhit(
     A=0.0,                  # -A   min alignment coverage for both seqs
     uL=1.0,                 # -uL  max unmatched fraction, longer seq
     uS=1.0,                 # -uS  max unmatched fraction, shorter seq
-    u=1.0,                  # -u   max unmatched fraction, both seqs
+    u=None,                 # legacy wrapper shorthand for a fraction on both sequences
     g=0,                    # -g   1 = accurate mode (most similar cluster)
     sc=0,                   # -sc  1 = sort clusters by size in .clstr
     sf=0,                   # -sf  1 = sort output fasta by cluster size
     bak=0,                  # -bak 1 = write backup cluster file
     binary="cd-hit",
     verbose=True,
+    U=None,                 # -U   absolute unmatched length in residues
 ):
 
     cmd = [binary, "-i", str(i), "-o", str(o)]
+
+    # CD-HIT 4.8.1 has separate fractional limits and a capital -U for residues.
+    if u is not None:
+        if not 0 <= u <= 1:
+            raise ValueError("-u must be a fraction between 0 and 1")
+        uL = min(u, uL) if uL is not None else u
+        uS = min(u, uS) if uS is not None else u
 
     flags = [
         ("-c", c), ("-G", G), ("-b", b), ("-M", M), ("-T", T), ("-n", n),
         ("-l", l), ("-t", t), ("-d", d),
         ("-s", s), ("-S", S),
         ("-aL", aL), ("-AL", AL), ("-aS", aS), ("-AS", AS), ("-A", A),
-        ("-uL", uL), ("-uS", uS), ("-u", u),
+        ("-uL", uL), ("-uS", uS), ("-U", U),
         ("-g", g), ("-sc", sc), ("-sf", sf), ("-bak", bak),
     ]
     for flag, value in flags:
@@ -107,7 +115,8 @@ def build_parser():
     p.add_argument("-A", dest="A", type=float, default=0.0)
     p.add_argument("-uL", dest="uL", type=float, default=1.0)
     p.add_argument("-uS", dest="uS", type=float, default=1.0)
-    p.add_argument("-u", dest="u", type=float, default=1.0)
+    p.add_argument("-u", type=float, help="legacy maximum unmatched fraction for both sequences (0..1)")
+    p.add_argument("-U", type=int, help="maximum unmatched length in residues (CD-HIT default if omitted)")
     p.add_argument("-g", dest="g", type=int, default=0)
     p.add_argument("-sc", dest="sc", type=int, default=0)
     p.add_argument("-sf", dest="sf", type=int, default=0)
@@ -132,7 +141,7 @@ def run_cdhit():
         i=args.i, o=args.o, c=args.c, G=args.G, b=args.b, M=args.M,
         T=args.T, n=args.n, l=args.l, t=args.t, d=args.d,
         s=args.s, S=args.S, aL=args.aL, AL=args.AL, aS=args.aS,
-        AS=args.AS, A=args.A, uL=args.uL, uS=args.uS, u=args.u,
+        AS=args.AS, A=args.A, uL=args.uL, uS=args.uS, u=args.u, U=args.U,
         g=args.g, sc=args.sc, sf=args.sf, bak=args.bak,
         binary=args.binary, verbose=args.verbose,
     )
