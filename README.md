@@ -210,31 +210,11 @@ analysis workspace or absolute. Use the arrow keys or Page Up / Page Down to
 scroll, and Esc to return to the conversation. Opening a document uses no model
 tokens. Building this frontend requires Rust 1.88 or later.
 
-Open `/api` and type a provider name to filter the list. Enter opens its
-settings. For DeepSeek, enter the API key and press Enter. oggi queries the
-official model list, keeps the configured model if available, and otherwise
-prefers `deepseek-flash`. Use `/model` to switch to another listed model.
-For other providers, choose a model, enter a key if required, and press Ctrl+S to save
-and use it. To switch back, highlight a configured provider and press Ctrl+S.
-The planner keeps tool calls and their matching results across turns on Chat
-Completions, Claude Messages and pi transports, so follow-up questions can
-reuse earlier results. Models that reject native tools can use JSON actions.
+Agents now retain tool results across providers, report cache hits, and fetch plant data with `fetch-plant`.
 
-Use `/usage` for the latest request and the session's measured cache totals.
-The lower right corner shows cached / total measured input tokens and the session
-hit rate. A dash means no request has reported cache counts. Only requests with
-cache measurements contribute to the rate.
-
-Open `/effort` to select thinking effort for the active model. DeepSeek supports
-`off`, `low`, `high` and `max`. For pi catalog models, oggi reads the available
-levels from the SDK. For custom Chat Completions and Claude Messages endpoints,
-`default` leaves effort to the provider. Select `low`, `medium` or `high` if
-your model accepts the protocol's effort parameter. Choices persist locally.
-For routine switching, open `/model`, select a configured provider, then
-select a model and press Enter. The next turn and the next launch use that
-selection. For a custom endpoint, enter a model ID or press F5 to fetch its
-model list. In the `/api` model field, type to filter IDs, use Up and Down to select a match,
-and press Right to fill it. Esc returns to the provider list.
+Configure a provider with `/api` (DeepSeek needs only a key), switch models with
+`/model`, and adjust supported thinking levels with `/effort`. The footer shows
+reported cache usage. Use `/usage` for details.
 
 Custom Chat Completions and Claude Messages take a base URL and model ID.
 The extended chat catalog uses the [pi-ai SDK](https://github.com/earendil-works/pi/tree/v1.8.0/packages/ai).
