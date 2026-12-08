@@ -18,3 +18,10 @@ See [orthofinder_hog/README.md](orthofinder_hog/README.md) and
 `orthofinder_hog/PROVENANCE.json` for source paths, hashes, copied definitions,
 author attribution, and the changes made to isolate dependencies and collect
 HOG output in memory.
+
+The Windows portable bundle includes MCL 14-137 by Stijn van Dongen and its
+Cygwin 1.7.30 runtime. The build retrieves the pair from
+[BioLayout](https://github.com/BioLayout/BioLayout/tree/1dfc6c5b3976b57b16b8bb76138f3775b77a6231/src/main/resources/Resources/MCL/Win64).
+See the [MCL source distribution](https://micans.org/mcl/src/mcl-14-137.tar.gz)
+and [Cygwin sources](https://github.com/cygwin/cygwin/tree/cygwin-1_7_30-release).
+The portable bundle includes the GPL text in `bin/mcl/COPYING`.

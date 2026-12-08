@@ -1,6 +1,14 @@
 # oggi for Windows x64
 
-Extract the entire ZIP into a folder. Double-click **oggi.exe** to open the
+With the local channel available, run
+
+```powershell
+conda create -n oggi-3.1.6 -c ./dist/conda --override-channels oggi=3.1.6
+conda activate oggi-3.1.6
+oggi agents
+```
+
+For the portable installation, extract the entire ZIP into a folder. Double-click **oggi.exe** to open the
 terminal agent. To work in your data folder, launch the executable from
 PowerShell, for example:
 
@@ -22,11 +30,16 @@ local synteny library and DIAMOND, plus embedded CPython and the Python
 dependencies. Use double quotes around Windows paths containing spaces.
 Family identification uses an installed hmmsearch or the included PyHMMER.
 Native CLI commands also work directly, e.g. `oggi.exe reduce --fast`.
-The portable installation can import existing OrthoFinder results with
-`oggi.exe orthofinder --results-dir DIR`. Running a new whole-proteome
-OrthoFinder inference requires a supported upstream platform. Optional tools
-such as NCBI BLAST+ and MMseqs2 can be installed on Windows and added to PATH.
-Automatic clustering considers the methods and evidence available in the run.
+With two or more proteomes, `oggi.exe orthofinder -i proteomes -o groups`
+uses DIAMOND reciprocal best hits if OrthoFinder is absent. See
+`groups/Orthogroups/OG.long.tsv` for candidate protein groups (singletons included)
+and `groups/windows_rbh.json` for the method and counts. HOGs require an existing
+OrthoFinder run (`--results-dir DIR`) or upstream inference.
+
+For family clustering, `oggi.exe cluster -i family.fa --gene-map genes.tsv -M similarity-mcl -o clusters`
+uses DIAMOND when MMseqs2 is absent and the bundled MCL 14-137 executable when
+MCL is absent from PATH. Its Cygwin DLL is included. Installed command-line tools take precedence. Check the
+run manifest for the commands used.
 For natural-language use, configure the model endpoint as described in the
 [project README](https://github.com/liushuotong/oggi#terminal-agent).
 

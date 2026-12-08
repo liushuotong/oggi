@@ -5,7 +5,6 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import time
 import uuid
@@ -13,7 +12,7 @@ import numpy as np
 from pathlib import Path
 from .data import digest, json_write, tsv, read_tsv, fasta, mapping, distance_matrix, cluster_rows, partition
 from .evidence import read_constraints
-from .methods import METHODS, Runner, applicable, execute
+from .methods import METHODS, Runner, applicable, execute, similarity_search_tool, tool_path
 from .scoring import WEIGHTS, CATEGORIES, evaluate, ari
 from .report import reports
 from .tree import tree_distances
@@ -178,8 +177,11 @@ def tool_versions():
             result[package] = {'version': version(package)}
         except PackageNotFoundError:
             result[package] = {'version': None}
-    for tool, flags in [('orthofinder', ['-v']), ('mmseqs', ['version']), ('cd-hit', ['-h']), ('mcl', ['--version'])]:
-        binary = shutil.which(tool)
+    probes = [('orthofinder', ['-v']), ('mmseqs', ['version']), ('cd-hit', ['-h']), ('mcl', ['--version'])]
+    if similarity_search_tool() == "diamond":
+        probes.append(("diamond", ["version"]))
+    for tool, flags in probes:
+        binary = tool_path(tool)
         if not binary:
             result[tool] = {'path': None, 'version': None}
             continue

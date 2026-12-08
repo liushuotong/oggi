@@ -101,6 +101,21 @@ class Runner:
             entry['seconds'] = time.monotonic()-started
 
 
+def similarity_search_tool():
+    if sys.platform == "win32" and not shutil.which("mmseqs") and shutil.which("diamond"):
+        return "diamond"
+    return "mmseqs"
+
+
+def tool_path(name):
+    binary = shutil.which(name)
+    if binary is None and name == "mcl" and sys.platform == "win32":
+        bundled = Path(sys.executable).resolve().parents[1] / "bin" / "mcl" / "mcl.exe"
+        if bundled.is_file():
+            return str(bundled)
+    return binary
+
+
 def applicable(method, context):
     args = context['args']
     dependencies = []
@@ -132,18 +147,18 @@ def applicable(method, context):
     if method.endswith('mcl'):
         dependencies.append('mcl')
         if not args.similarity:
-            dependencies.append('mmseqs')
+            dependencies.append(similarity_search_tool())
     if method == 'weighted-louvain':
         try:
             from networkx.algorithms.community import louvain_communities
         except ImportError:
             return 'missing dependency: networkx; run python -m pip install . from the oggi source directory'
         if not args.similarity:
-            dependencies.append('mmseqs')
+            dependencies.append(similarity_search_tool())
     if method == 'weighted-mcl' and not (args.tree or args.collinear_pairs or
                     any(r['role'] == 'construction' for r in context['constraints'])):
         return 'no weighting evidence: would duplicate similarity-mcl'
-    missing = [d for d in dependencies if not shutil.which(d)]
+    missing = [d for d in dependencies if not tool_path(d)]
     return ('missing dependencies: ' + ', '.join(missing)) if missing else None
 
 
@@ -313,11 +328,11 @@ def similarity_edges(context):
             raise
         context['manifest']['similarity_recovery'] = {
             'rejected_input': str(context['args'].similarity), 'reason': str(exc),
-            'action': 'fresh target-only MMseqs search; rejected edges discarded'}
+            'action': f'fresh target-only {similarity_search_tool()} search; rejected edges discarded'}
         print('External similarity rejected: %s; rebuilding target-only search' % exc, flush=True)
         try:
-            if not shutil.which('mmseqs'):
-                raise ValueError('cannot rebuild similarity: mmseqs dependency missing')
+            if not shutil.which(similarity_search_tool()):
+                raise ValueError('cannot rebuild similarity: search executable missing')
             return _similarity_edges(context, None)
         except Exception as recovery:
             context['similarity_error'] = 'similarity recovery failed: ' + str(recovery)
@@ -334,9 +349,19 @@ def _similarity_edges(context, file):
         file = str(work / 'similarity.tsv')
         target = str(work / 'target.fa')
         write_fasta(target, context['seqs'])
-        context['runner'].run(['mmseqs', 'easy-search', target, target, file, str(work / 'tmp'),
-            '--alignment-mode', '3', '--threads', str(args.threads), '--format-output',
-            'query,target,pident,alnlen,mismatch,gapopen,qstart,qend,tstart,tend,evalue,bits'], work)
+        tool = similarity_search_tool()
+        if tool == "diamond":
+            database = str(work / "target.dmnd")
+            context["runner"].run(["diamond", "makedb", "--in", target, "-d", database,
+                                   "--threads", str(args.threads)], work)
+            context["runner"].run(["diamond", "blastp", "-q", target, "-d", database, "-o", file,
+                                   "--outfmt", "6", "--max-target-seqs", "0", "--sensitive",
+                                   "--threads", str(args.threads)], work)
+        else:
+            context['runner'].run(['mmseqs', 'easy-search', target, target, file, str(work / 'tmp'),
+                '--alignment-mode', '3', '--threads', str(args.threads), '--format-output',
+                'query,target,pident,alnlen,mismatch,gapopen,qstart,qend,tstart,tend,evalue,bits'], work)
+        context["manifest"]["similarity_search_tool"] = tool
     edges = {}
     ignored = 0
     with open(file) as f:
@@ -427,7 +452,7 @@ def graph_groups(method, params, context, work):
         for (a, b), weight in sorted(edges.items()):
             f.write('%s\t%s\t%.12g\n' % (a, b, weight))
     out = work / 'mcl.txt'
-    context['runner'].run(['mcl', str(abc), '--abc', '-I', str(params['inflation']),
+    context['runner'].run([tool_path('mcl') or 'mcl', str(abc), '--abc', '-I', str(params['inflation']),
                            '-te', str(context['args'].threads), '-o', str(out)], work)
     groups = [line.split() for line in out.read_text().splitlines() if line.strip()]
     partition(groups, genes)

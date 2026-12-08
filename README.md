@@ -8,7 +8,7 @@ It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
 internal clustering quality; they are not orthology accuracy or allele calls.
 
-The 3.1.5 terminal workbench includes an in-session API configuration form. Start
+The 3.1.6 terminal workbench includes an in-session API configuration form. Start
 `oggi agents` to plan a workflow from local inputs, review the commands and
 run them in the same workspace. You can also use a single tool such as BLASTp.
 See [Terminal agent](#terminal-agent) for a worked example.
@@ -58,14 +58,22 @@ family protein alignment + gene tree --------> cluster -M tree / hog-tree
 
 ## Installation
 
-Use **Linux**, **Windows with WSL2 (Linux)**, or **Apple Silicon macOS** for the
-CPU workflow. The conda environment uses Python 3.11. Native Windows and
-the full Intel Mac toolchain have not been validated. Bioconda currently
-provides the required ASTER 1.25 build for Apple Silicon. Its Intel Mac builds
-stop at 1.23. See the [ASTER package files](https://anaconda.org/bioconda/aster/files).
+For 3.1.6, unpack the local channel archive or [build the channel from this checkout](#build-the-local-conda-channel).
+Run the following command from the directory containing `dist/conda`. Conda selects the package for your platform.
+
+```sh
+conda create -n oggi-3.1.6 -c ./dist/conda -c conda-forge -c bioconda --override-channels oggi=3.1.6
+conda activate oggi-3.1.6
+oggi --version
+```
+
+Windows x64 includes a private Python runtime, DIAMOND, PyHMMER and MCL.
+Mac and Linux include the compiled terminal and fast GFF tools. They use native Conda dependencies, including OrthoFinder and
+MMseqs2. On Intel Mac the ASTRAL-IV step requires a separately supplied
+`astral4` executable. See the [Windows guide](packaging/windows/README.md).
 
 On Apple Silicon, use an arm64 conda installation. Run `conda info` and check
-that the platform is `osx-arm64`. For the terminal agent or Rust backends,
+that the platform is `osx-arm64`. For source builds of the terminal agent and Rust backends,
 install the Xcode Command Line Tools (`xcode-select --install`) and a stable
 Rust toolchain with Cargo. See the [Miniforge installers](https://github.com/conda-forge/miniforge)
 and the [Rust installation guide](https://rust-lang.org/learn/get-started/).
@@ -85,7 +93,7 @@ If you downloaded oggi as a GitHub-generated source ZIP, use
 the matching [FastTree GPU archive](https://github.com/liushuotong/fasttree_gpu/archive/26292feec5600004b90a311c4f2101f0d395259d.tar.gz)
 and [MUSCLE GPU archive](https://github.com/liushuotong/muscle_gpu/archive/0512711a9ebd60ebfc4392c3e593f30928ed2ccc.tar.gz).
 
-From the repository root:
+For a macOS or Linux source installation, run from the repository root:
 
 ```bash
 conda env create -f environment.yml
@@ -144,24 +152,26 @@ Python environment, run `python -m pip install -e .` from the repository root.
 Auto checks metric dependencies before starting expensive candidate runs.
 
 <details>
-<summary>Build a local conda package</summary>
+<summary id="build-the-local-conda-channel">Build the local Conda channel</summary>
 
-```bash
-conda create -n oggi-build -c conda-forge conda-build
-conda activate oggi-build
-conda build -c conda-forge -c bioconda conda-recipe
-conda create -n oggi-installed --use-local -c conda-forge -c bioconda oggi
-conda activate oggi-installed
-oggi --version
+Build the Python wheel from the repository root. Build the shared Unix Python
+package once on Mac or Linux, then build the platform package with
+[rattler-build](https://rattler-build.prefix.dev/).
+For Linux x86-64, install the Rust target with `rustup target add x86_64-unknown-linux-musl`
+and pass `linux-64` to the helper below. For Linux ARM64 use
+`aarch64-unknown-linux-musl` and `linux-aarch64`.
+
+```sh
+python -m pip wheel --no-deps . -w dist
+python conda-recipe/build_unix_tools.py osx-arm64  # select your Unix platform
+rattler-build build -r conda-recipe/core/recipe.yaml -c conda-forge --output-dir dist/conda
+rattler-build build -r conda-recipe/recipe.yaml -c conda-forge -c bioconda --output-dir dist/conda
 ```
 
-The recipe is `noarch: python`. It includes the `reduce_rs` source workspace,
-but no platform-specific Rust executables or subcoli shared library. After
-publishing a built package to your channel, substitute its name in:
-
-```bash
-conda install -c YOUR_CHANNEL -c conda-forge -c bioconda oggi
-```
+For Windows, first run `python packaging/windows/build.py --output dist/oggi-3.1.6-windows-x64.zip`
+on Windows. The platform recipe packages that archive. For a cross-build, pass
+`--target-platform win-64` to the last command. With the local channel available,
+the installation command above works on each supported platform.
 
 </details>
 
@@ -507,8 +517,8 @@ An invalid explicit override fails even in auto mode. Builds are specific to
 the OS and architecture, and the C ABI is versioned.
 
 Subcoli never downloads or compiles a library during a run. Its Rust DP is
-single-threaded; `--threads` controls DIAMOND. The current noarch conda recipe
-does not build/ship the library, and `subcoli_rs` is not included as a workspace
+single-threaded; `--threads` controls DIAMOND. The Windows package ships the native library. The Unix Python package
+provides the Python backend, and `subcoli_rs` is not included as a workspace
 in the Python package configuration. This acceleration is available from a
 source checkout or an explicitly supplied compatible library.
 
@@ -530,10 +540,6 @@ python -m unittest discover -s tests -p 'test_pipeline_regressions.py' -v
 Native differential tests skip without a built library. They cover ties,
 unsorted anchors, overlapping/duplicate coordinates, fractional penalties,
 gap limits, both orientations, and varied cutoffs.
-
-A future conda binary release would need platform-specific builds, either in
-a non-noarch package or a separate native dependency, plus an installed-package
-test that explicitly selects Rust. That release packaging is not implemented.
 
 </details>
 
@@ -1390,7 +1396,7 @@ checks stage boundaries; the CLI worker additionally enforces process timeouts.
 
 ### Upgrading from v3.0.0
 
-Reinstall the 3.1.5 checkout and run `oggi --version` to verify the installed
+Reinstall the 3.1.6 checkout and run `oggi --version` to verify the installed
 version. To try the new terminal workbench, run `oggi agents --smoke` and
 then `oggi agents` in your analysis directory.
 
@@ -1419,7 +1425,7 @@ an existing source environment.
   `--backend auto`, uses a compatible prebuilt Rust library when available,
   and otherwise uses Python. See the build instructions above.
 - Reinstall the updated checkout in your environment and check that
-  `oggi --version` reports `oggi 3.1.5`.
+  `oggi --version` reports `oggi 3.1.6`.
 
 ### Common issues
 
@@ -1478,7 +1484,7 @@ real BUSCO/MAFFT/IQ-TREE or whole-proteome validation.
 | `orthofinder_hog/` | Bundled OrthoFinder/ETE algorithms, licenses and provenance |
 | `reduce_rs/` / `subcoli_rs/` | Rust preprocessing tools and local synteny kernel |
 | `legacy_imports/` | Former Python import names that forward to the current implementations |
-| `pyproject.toml` / `conda-recipe/meta.yaml` / `environment.yml` | Package, conda recipe, runtime environment |
+| `pyproject.toml` / `conda-recipe/recipe.yaml` / `environment.yml` | Package, conda recipe, runtime environment |
 | `tests/` / `.github/workflows/` | Regression suite and CI |
 
 The installed `oggi` command, `python -m oggi` and the checkout launcher

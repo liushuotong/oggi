@@ -10,6 +10,9 @@ def binary():
     override = os.environ.get("OGGI_AGENT_TUI_BIN")
     if override:
         return Path(override).expanduser().resolve(strict=True)
+    installed = Path(sys.prefix) / "libexec" / "oggi" / "oggi-agents-tui"
+    if installed.is_file():
+        return installed
     source = Path(__file__).resolve().parent
     fingerprint = hashlib.sha256()
     for path in [source / "Cargo.toml", source / "Cargo.lock", *sorted((source / "rust").rglob("*.rs"))]:

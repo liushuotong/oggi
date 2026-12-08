@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import numpy as np
 import pandas as pd
+from oggi.clustering.methods import tool_path
 from oggi.matrices import assembly as am
 from oggi.matrices import blastp as bp
 from oggi.matrices import collinearity as cm
@@ -90,7 +91,7 @@ def run_mcl(mcl_matrix, inflation=1.5, min_weight=1e-6):
 
     out_path = abc_path + "_clusters"
     try:
-        subprocess.run(["mcl", abc_path, "--abc", "-I", str(inflation),
+        subprocess.run([tool_path("mcl") or "mcl", abc_path, "--abc", "-I", str(inflation),
                         "-o", out_path], check=True)
         clusters = []
         with open(out_path) as fh:

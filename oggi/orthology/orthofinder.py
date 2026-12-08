@@ -3,6 +3,7 @@ import glob
 import os
 import shutil
 import subprocess
+import sys
 import re
 import shlex
 import uuid
@@ -62,6 +63,10 @@ def find_results_dir(fasta_dir, output_dir=None):
     raise FileNotFoundError("no OrthoFinder results found under %s" % root)
 
 
+def _windows_fallback():
+    return sys.platform == "win32" and shutil.which("orthofinder") is None
+
+
 def run_orthofinder(fasta_dir, threads_blast=16, threads_analysis=16,
                     inflation=1.2, output_dir=None, results_name=None,
                     step="all", method="msa", search_program="diamond",
@@ -92,6 +97,17 @@ def run_orthofinder(fasta_dir, threads_blast=16, threads_analysis=16,
     if os.path.exists(output_dir):
         raise FileExistsError("output must be a NEW directory: %s; "
                               "use --results-dir to parse an existing run" % output_dir)
+    if _windows_fallback():
+        if (species_tree or split_hogs or results_name or method != "msa" or search_program != "diamond"
+                or msa_program != "famsa" or tree_program != "fasttree" or fasttree or fasttree_backend != "auto"
+                or gpu_device != 0 or inflation != 1.2):
+            raise ValueError("These OrthoFinder options require the upstream executable. "
+                             "The Windows fallback produces DIAMOND reciprocal-best-hit groups.")
+        if not shutil.which("diamond"):
+            raise FileNotFoundError("Install the Windows portable oggi bundle or add diamond.exe to PATH.")
+        from .windows_rbh import run
+        print("Windows backend: DIAMOND reciprocal-best-hit candidate groups (OG level).", flush=True)
+        return run([Path(fasta_dir) / name for name in proteomes], output_dir, threads_blast)
     if shutil.which("orthofinder") is None:
         raise FileNotFoundError("orthofinder not in PATH")
 
@@ -298,7 +314,7 @@ def parse_orthogroups(results_dir):
     p = os.path.join(results_dir, "Orthogroups", "Orthogroups.tsv")
     if not os.path.isfile(p):
         raise FileNotFoundError("Orthogroups.tsv not found under %s" % results_dir)
-    df = pd.read_csv(p, sep="\t")
+    df = pd.read_csv(p, sep="\t", dtype=str, keep_default_na=False)
     og_col = df.columns[0]
     rows = []
     for _, r in df.iterrows():
@@ -364,8 +380,8 @@ def build_parser():
     p.add_argument("--gpu-device", type=int, default=0)
     p.add_argument("-s", "--species-tree", default=None, help="rooted species tree (optional)")
     p.add_argument("-y", "--split-hogs", action="store_true")
-    p.add_argument("--level", default="N0",
-                   help="HOG node (N0, N1, ...), all for separate available HOG tables, or OG")
+    p.add_argument("--level", default=None,
+                   help="HOG node (N0, N1, ...), all for separate available HOG tables, or OG (default N0 for OrthoFinder, OG for Windows RBH)")
     p.add_argument("--list-levels", action="store_true", help="list available HOG files without parsing")
     p.add_argument("--parsed-output", help="directory for converted tables (separate from inference -o)")
     return p
@@ -374,7 +390,9 @@ def build_parser():
 def run_orthofinder_cli():
     p = build_parser()
     args = p.parse_args()
-    if args.level != "all":
+    if args.input and _windows_fallback() and args.level not in (None, "OG"):
+        p.error("Windows RBH produces OG-level groups. Use --results-dir with completed OrthoFinder results for HOGs.")
+    if args.level and args.level != "all":
         _validate_level(args.level)
     if args.list_levels and not args.results_dir:
         p.error("--list-levels requires --results-dir")
@@ -392,9 +410,13 @@ def run_orthofinder_cli():
                               species_tree=args.species_tree, split_hogs=args.split_hogs,
                               fasttree=args.fasttree, fasttree_backend=args.fasttree_backend, gpu_device=args.gpu_device)
     print("results dir : %s" % results)
+    rbh = (Path(results) / "windows_rbh.json").is_file()
+    args.level = args.level or ("OG" if rbh else "N0")
+    if rbh and args.level != "OG":
+        p.error("Windows RBH results contain OG-level candidate groups only.")
     levels = available_hog_levels(results)
     print("available HOG levels: " + (", ".join(levels) or "none"))
-    if "N0" not in levels:
+    if not rbh and "N0" not in levels:
         print("WARNING: N0.tsv is absent; other nodes do not replace the root HOGs.")
     if args.list_levels:
         return

@@ -1,0 +1,53 @@
+context:
+  version: "3.1.6"
+
+package:
+  name: oggi
+  version: ${{ version }}
+
+build:
+  number: ${{ 0 if win else 1 }}
+  dynamic_linking:
+    binary_relocation: ${{ not linux }}
+  script:
+    - if: win
+      then: python -c "import os, runpy; runpy.run_path(os.path.join(os.environ['RECIPE_DIR'], 'install_windows.py'))"
+      else:
+        - mkdir -p "$PREFIX/libexec/oggi" "$PREFIX/bin"
+        - install -m 755 "$RECIPE_DIR/../dist/native/${{ target_platform }}/oggi-agents-tui" "$PREFIX/libexec/oggi/"
+        - install -m 755 "$RECIPE_DIR/../dist/native/${{ target_platform }}"/agat_* "$PREFIX/bin/"
+
+requirements:
+  build:
+    - if: win
+      then: python
+  run:
+    - if: win
+      then: __win
+      else:
+        - oggi-core ==${{ version }}
+        - blast
+        - diamond
+        - hmmer
+        - cd-hit
+        - mmseqs2
+        - mcl
+        - busco
+        - mafft
+        - trimal
+        - iqtree >=2
+        - if: target_platform != "osx-64"
+          then: aster >=1.25
+        - orthofinder
+        - brotli-python
+        - mcscanx
+        - wgdi
+        - agat
+
+tests:
+  - script: oggi --version
+
+about:
+  homepage: https://github.com/liushuotong/oggi
+  license: BSD-2-Clause AND GPL-3.0-only AND GPL-3.0-or-later
+  summary: orthologous-gene-group integrative analysis toolkit

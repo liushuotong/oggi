@@ -10,10 +10,12 @@ import oggi
 class PackageLayoutTests(unittest.TestCase):
     def test_conda_recipe_tracks_the_python_version(self):
         root = Path(__file__).resolve().parents[1]
-        recipe = (root / "conda-recipe/meta.yaml").read_text()
-        match = re.search(r'{% set version = "([^"]+)" %}', recipe)
-        self.assertIsNotNone(match)
-        self.assertEqual(match.group(1), oggi.__version__)
+        for recipe in ("recipe.yaml", "core/recipe.yaml"):
+            with self.subTest(recipe=recipe):
+                text = (root / "conda-recipe" / recipe).read_text()
+                version = re.search(r'^  version: "([^"]+)"$', text, re.MULTILINE)
+                self.assertIsNotNone(version)
+                self.assertEqual(version.group(1), oggi.__version__)
 
     def test_legacy_imports_share_the_canonical_module(self):
         legacy_imports = Path(__file__).resolve().parents[1] / "legacy_imports"

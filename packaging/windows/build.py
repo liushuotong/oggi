@@ -12,6 +12,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = "3.13.17"
 DIAMOND = "v2.2.9"
+MCL_BASE = ("https://raw.githubusercontent.com/BioLayout/BioLayout/1dfc6c5b3976b57b16b8bb76138f3775b77a6231/"
+            "src/main/resources/Resources/MCL/Win64")
+MCL_FILES = {
+    "mcl.exe": "280f03fa806bb4e9bbdb24611d376c8d6471fbaed400b6cd4f9871a429ee0b0e",
+    "cygwin1.dll": "45452af8a1a9f80354a1660130fdace8396453c538e4a22c3f5b7a36ec28b165",
+}
 NATIVE = ("oggi-agents-tui.exe", "agat_sp_keep_longest_isoform.exe",
           "agat_sp_extract_sequences.exe", "agat_convert_sp_gff2bed.exe", "oggi_subcoli.dll")
 
@@ -59,6 +65,11 @@ def main():
             archive.extract("diamond.exe", tools)
         urllib.request.urlretrieve(f"https://raw.githubusercontent.com/bbuchfink/diamond/{DIAMOND}/LICENSE",
                                    tools / "DIAMOND-LICENSE.txt")
+        mcl = tools / "mcl"
+        mcl.mkdir()
+        for name, checksum in MCL_FILES.items():
+            fetch(f"{MCL_BASE}/{name}", mcl / name, checksum)
+        shutil.copy2(ROOT / "orthofinder_hog/LICENSE", mcl / "COPYING")
         pip = [sys.executable, "-m", "pip"]
         subprocess.run([*pip, "wheel", "--no-deps", "-w", work, ROOT], check=True)
         wheels = [str(next(work.glob("oggi-*.whl"))), "pyhmmer>=0.12.3,<0.13", "tzdata"]
