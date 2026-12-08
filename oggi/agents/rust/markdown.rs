@@ -32,6 +32,31 @@ pub(crate) fn render(source: &str, width: u16) -> Text<'_> {
     from_str_with_options(source, &Options::new(TerminalStyle).table_width(width))
 }
 
+/// Source ranges let the composer style Markdown without changing the editable text.
+pub(crate) fn source_styles(
+    source: &str,
+) -> impl Iterator<Item = (std::ops::Range<usize>, Style)> + '_ {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            let style = match event {
+                Event::Start(Tag::Heading { .. }) => TerminalStyle.heading(1),
+                Event::Start(Tag::Strong) => Style::default().add_modifier(Modifier::BOLD),
+                Event::Start(Tag::Emphasis) => Style::default().add_modifier(Modifier::ITALIC),
+                Event::Start(Tag::Strikethrough) => {
+                    Style::default().add_modifier(Modifier::CROSSED_OUT)
+                }
+                Event::Start(Tag::Link { .. }) => Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::UNDERLINED),
+                Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => TerminalStyle.code(),
+                _ => return None,
+            };
+            Some((range, style))
+        })
+}
+
 #[derive(Default)]
 pub(crate) struct Document {
     pub title: String,

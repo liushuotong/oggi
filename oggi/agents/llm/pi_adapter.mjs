@@ -16,7 +16,7 @@ function providerDirectory() {
         const dir = path.join(root, "node_modules/@earendil-works/pi-ai/dist/providers");
         if (existsSync(path.join(dir, "all.js"))) return dir;
     }
-    throw new Error("Install @earendil-works/pi-ai@1.8.0 in the documented runtime directory.");
+    throw new Error("Optional provider catalog unavailable. See the README for setup.");
 }
 
 async function run(request) {
@@ -80,10 +80,12 @@ async function run(request) {
         }
         // The SDK also supplies zeroes for omitted metrics. Count an explicit zero or a measured hit/write.
         const usage = cacheReported || result.usage?.cacheRead || result.usage?.cacheWrite ? result.usage : {};
+        const activity = result.content.filter(b => b.type === "thinking" && !b.redacted && b.thinking)
+            .map(b => b.thinking);
         if (result.content.some(b => b.type === "toolCall")) {
-            return {assistant:result, usage};
+            return {assistant:result, usage, activity};
         }
-        return {text: result.content.filter(b => b.type === "text").map(b => b.text).join(""), usage};
+        return {text: result.content.filter(b => b.type === "text").map(b => b.text).join(""), usage, activity};
     }
 }
 

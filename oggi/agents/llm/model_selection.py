@@ -14,19 +14,18 @@ def configured(provider):
 
 
 def menu(active, model):
-    labels = {"openai": "Custom · Chat Completions", "anthropic": "Claude · Anthropic Messages"}
     folder = settings.config_path().parent
+    providers = list(settings.PROVIDERS)
     for path in sorted(folder.glob("api-pi-*.json")):
-        name = path.stem.removeprefix("api-pi-")
-        labels["pi:" + name] = name
+        providers.append("pi:" + path.stem.removeprefix("api-pi-"))
     profiles = {}
-    for name, label in labels.items():
+    for name in providers:
         try:
             profile = configured(name)
         except (OSError, ValueError):
             continue
         current = model if name == active and model else profile["model"]
-        profiles[name] = {"label": label, "model": current, "models": [current]}
+        profiles[name] = {"label": settings.provider_label(name), "model": current, "models": [current]}
     return {"provider": active, "profiles": profiles, "order": list(profiles), "model_only": True,
             "notice": "" if profiles else "No configured providers. Open /api to add one."}
 

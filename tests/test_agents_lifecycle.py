@@ -11,6 +11,15 @@ from oggi.agents.llm.provider import completion
 
 
 class RunLifecycleTests(unittest.TestCase):
+    def test_workspace_label_uses_native_paths(self):
+        home = Path.home()
+        for workspace, display in [(home, "~"), (home / "test data" / "oggi", str(Path("~", "test data", "oggi"))),
+                                   (home.parent, str(home.parent))]:
+            seen = []
+            session = Session(workspace, lambda name, data: seen.append(data))
+            session.snapshot()
+            self.assertEqual(seen[-1]["session"]["name"], display)
+
     def test_snapshot_tracks_manifest_during_and_after_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp)

@@ -60,7 +60,8 @@ impl ApiForm {
         self.order
             .iter()
             .filter(|id| {
-                id.to_lowercase().contains(&query) || self.label(id).to_lowercase().contains(&query)
+                id.trim_start_matches("pi:").to_lowercase().contains(&query)
+                    || self.label(id).to_lowercase().contains(&query)
             })
             .collect()
     }

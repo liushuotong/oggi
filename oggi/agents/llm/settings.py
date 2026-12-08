@@ -17,6 +17,7 @@ def config_path():
 DEEPSEEK = "pi:deepseek"
 DEEPSEEK_URL = "https://api.deepseek.com"
 DEEPSEEK_DEFAULT = "deepseek-flash"
+DEEPSEEK_DEFAULT_EFFORT = "high"
 EFFORT_LEVELS = ("off", "low", "high", "max")
 
 
@@ -24,13 +25,18 @@ def deepseek_effort():
     try:
         value = json.loads(config_path().with_name("deepseek-effort.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return "off"
+        return DEEPSEEK_DEFAULT_EFFORT
     if value not in EFFORT_LEVELS:
         raise ValueError("Invalid saved DeepSeek thinking effort.")
     return value
 
 
 PROVIDERS = {"openai": "api.json", "anthropic": "api-anthropic.json"}
+
+
+def provider_label(provider):
+    return {DEEPSEEK: "DeepSeek", "openai": "Custom · Chat Completions",
+            "anthropic": "Claude · Anthropic Messages"}.get(provider, provider.removeprefix("pi:"))
 
 
 def profile_file(provider):
@@ -103,10 +109,10 @@ def form(active, model):
     except (RuntimeError, OSError) as exc:
         catalog = {}
         notice = str(exc)
-    options = {"openai": {"label": "Custom · Chat Completions", "models": []},
-               "anthropic": {"label": "Claude · Anthropic Messages", "models": catalog.get("anthropic", {}).get("models", [])}}
+    options = {"openai": {"label": provider_label("openai"), "models": []},
+               "anthropic": {"label": provider_label("anthropic"), "models": catalog.get("anthropic", {}).get("models", [])},
+               DEEPSEEK: {"label": provider_label(DEEPSEEK), "models": []}}
     options.update({"pi:" + name: info for name, info in catalog.items() if name not in {"anthropic", "deepseek"}})
-    options[DEEPSEEK] = {"label": "DeepSeek", "models": []}
     for name, info in options.items():
         try:
             data = load(name)

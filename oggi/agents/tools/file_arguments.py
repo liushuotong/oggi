@@ -3,6 +3,7 @@ from pathlib import Path
 
 def native(tool, args, inputs, outputs):
     fields = {
+        'family-counts': ('members', 'clusters', 'assessed_manifest'), 'figure': ('input',), 'tbtools-heatmap': ('matrix',),
         'busco': ('input', 'manifest'), 'species-tree': ('manifest', 'busco_dir'),
         'cdhit': ('i', 'assembly_map'), 'mmseqs': ('input', 'assembly_map'),
         'orthofinder': ('input', 'results_dir', 'species_tree'),
@@ -12,7 +13,21 @@ def native(tool, args, inputs, outputs):
                     'proteomes', 'orthofinder_results', 'seq'),
     }
     inputs.extend(getattr(args, name) for name in fields.get(tool, ()) if getattr(args, name))
-    if tool == 'busco':
+    if tool in ('figure', 'tbtools-heatmap'):
+        from oggi.plugins.figures import output_path
+        source, kind = (args.input, args.kind) if tool == 'figure' else (args.matrix, tool)
+        outputs.append(str(output_path(source, kind, args.output)))
+    elif tool == 'paper-tables':
+        # The DOI identifies a remote article. This command has no local input files.
+        inputs.clear()
+        outputs.extend(str(Path(args.output) / name) for name in ('catalog.json', 'tables.json', 'article.html'))
+    elif tool == 'compare-loci':
+        inputs.append(args.tables)
+        inputs.extend(str(Path(args.identify) / name) for name in ('gene_to_assembly.tsv', 'locus_evidence.tsv'))
+        outputs.append(args.output)
+    elif tool == 'family-counts':
+        outputs.append(args.output)
+    elif tool == 'busco':
         # An ODB dataset identifier can be downloaded, whereas a path denotes a local dataset.
         if '/' in args.lineage or args.lineage in ('.', '..'):
             inputs.append(args.lineage)

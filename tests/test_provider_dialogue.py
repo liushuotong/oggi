@@ -92,6 +92,37 @@ class ProviderDialogueTests(unittest.TestCase):
         self.assertIn("Tool observation:", str(bodies[-1]["messages"]))
         self.assertEqual(ctx.measured, 0)
 
+    def test_literature_tool_and_followup_share_events_across_protocols(self):
+        calls = [("sources", {"source": "literature", "query": "plant phylogeny"}),
+                 ("reply", {"text": "Paper A"}), ("sources", {"source": "abstract", "query": "10.1234/a"}),
+                 ("reply", {"text": "Observed conclusion"})]
+        for protocol in ("openai", "anthropic"):
+            with self.subTest(protocol=protocol):
+                responses = []
+                for index, (action, fields) in enumerate(calls):
+                    ident = str(index)
+                    if protocol == "anthropic":
+                        responses.append((200, {"content": [claude_call(ident, action, **fields)]}))
+                    else:
+                        tool = {"id": ident, "type": "function", "function": {"name": "next_action",
+                                "arguments": json.dumps({"action": action, **fields})}}
+                        responses.append((200, {"choices": [{"message": {"role": "assistant", "content": None,
+                                                                         "tool_calls": [tool]}}]}))
+                stages = []
+                ctx = ModelContext(stage_changed=lambda text, phase: stages.append(phase))
+                records = [{"papers": [{"doi": "10.1234/a", "title": "Paper A"}]},
+                           {"abstract_available": True, "abstract": "Observed conclusion"}]
+                with tempfile.TemporaryDirectory() as folder, endpoint(responses) as (base, bodies), \
+                     patch("oggi.agents.agents.planner.lookup", side_effect=records) as lookup:
+                    api = {"provider": protocol, "base_url": base, "api_key": ""}
+                    for prompt, answer in (("Find a paper", "Paper A"), ("Read its abstract", "Observed conclusion")):
+                        self.assertEqual(converse(prompt, [], [], Path(folder), "test", None, threading.Event(),
+                                                  api, context=ctx), (answer, None))
+                    self.assertEqual(lookup.call_count, 2)
+                    self.assertIn("10.1234/a", str(bodies[2]))
+                    self.assertIn("Observed conclusion", str(bodies[3]))
+                self.assertEqual(stages, ["waiting", "tool", "tool_ok", "waiting"] * 2)
+
     def test_auth_failure_does_not_retry(self):
         with endpoint([(401, {"error": "tools not supported"})]) as (base, bodies):
             with self.assertRaisesRegex(RuntimeError, "401"):

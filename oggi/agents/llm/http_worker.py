@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -10,6 +11,55 @@ class _DirectEndpoint(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # An authenticated prompt belongs to the configured endpoint.
         return None
+
+
+def read_chat_stream(response, progress):
+    """Assemble a Chat Completions SSE reply, keeping indexed tool calls separate."""
+    message = {"role": "assistant", "content": ""}
+    calls = {}
+    usage = {}
+    pending = ""
+    last_update = 0
+    finished = False
+    for line in response:
+        if not line.startswith(b"data:"):
+            continue
+        data = line[5:].strip()
+        if data == b"[DONE]":
+            break
+        if not data:
+            continue
+        chunk = json.loads(data)
+        if chunk.get("error"):
+            raise ValueError("Stream returned an error")
+        usage = chunk.get("usage") or usage
+        for choice in chunk.get("choices", []):
+            if choice.get("index", 0) != 0:
+                continue
+            finished |= bool(choice.get("finish_reason"))
+            delta = choice.get("delta") or {}
+            for key in ("content", "reasoning_content"):
+                if value := delta.get(key):
+                    message[key] = message.get(key, "") + value
+            if note := delta.get("reasoning_content"):
+                pending += note
+                if time.monotonic() - last_update >= 1 and pending.strip():
+                    progress(pending)
+                    pending = ""
+                    last_update = time.monotonic()
+            for part in delta.get("tool_calls") or []:
+                call = calls.setdefault(part["index"], {"id": "", "type": "function",
+                                                        "function": {"name": "", "arguments": ""}})
+                call["id"] += part.get("id") or ""
+                for key in ("name", "arguments"):
+                    call["function"][key] += (part.get("function") or {}).get(key) or ""
+    if not finished:
+        raise ValueError("Incomplete model stream")
+    if pending.strip():
+        progress(pending)
+    if calls:
+        message["tool_calls"] = [calls[i] for i in sorted(calls)]
+    return {"choices": [{"message": message}], "usage": usage}
 
 
 def request(body):
@@ -24,6 +74,10 @@ def request(body):
                                  data=json.dumps(body["payload"], ensure_ascii=False).encode())
     try:
         with urllib.request.build_opener(_DirectEndpoint).open(req, timeout=body["timeout"]) as response:
+            if body["payload"].get("stream") and response.headers.get_content_type() == "text/event-stream":
+                def progress(note):
+                    print(json.dumps({"activity": note}), flush=True)
+                return {"response": json.dumps(read_chat_stream(response, progress))}
             return {"response": response.read().decode("utf-8")}
     except urllib.error.HTTPError as exc:
         with exc:

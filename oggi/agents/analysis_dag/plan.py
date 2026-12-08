@@ -46,19 +46,25 @@ def validate(steps):
         if tool not in tools.EXTERNAL:
             args = parse(oggi.command_parser(tool), raw["args"])
             file_arguments.native(tool, args, inputs, outputs)
+            if tool == "mcp" and args.operation == "serve":
+                raise ValueError("Start the MCP server from its host client, outside an analysis workflow.")
             if tool == plant_reference.COMMAND:
-                outputs.extend(str(Path(args.output) / name) for name in plant_reference.OUTPUTS)
+                plant_reference.validate_options(args)
+                if args.species:
+                    outputs.extend(str(Path(args.output) / name) for name in plant_reference.OUTPUTS)
+                    if args.reference:
+                        outputs.append(str(Path(args.output) / "reference.faa"))
             elif tool == "reduce":
                 inputs.extend([args.gff_dir, args.genome_dir])
                 outputs.append(str(Path(args.output) / "assembly_manifest.tsv"))
             elif tool == "identify":
-                inputs.extend([args.manifest, *args.hmm.split(","), *args.ref.split(",")])
-                outputs.extend(str(Path(args.output) / name) for name in ("gene_to_assembly.tsv", "gene_family.fa"))
+                inputs.extend([args.manifest, *args.hmm.split(","), *(args.ref.split(",") if args.ref else [])])
+                outputs.extend(str(Path(args.output) / name) for name in ("gene_to_assembly.tsv", "gene_family.fa", "locus_evidence.tsv", "reference_support.json"))
             elif tool == "subcoli":
                 inputs.extend([args.manifest, args.id_table])
                 if args.blast:
                     inputs.append(args.blast)
-                outputs.append(args.output + ".collinear_pairs.tsv")
+                outputs.extend(args.output + suffix for suffix in (".collinear_pairs.tsv", ".known_pairs.collinearity.tsv"))
             elif tool == "cluster":
                 inputs.extend([args.input, args.gene_map])
                 inputs.extend(path for path in (args.tree, args.collinear_pairs) if path)
@@ -67,7 +73,8 @@ def validate(steps):
             file_arguments.external(tool, raw["args"], inputs, outputs)
         if tool in blast.SEARCH_COMMANDS:
             blast.bind_files(tool, raw["args"], inputs, outputs)
-        result.append(step(tool, raw["args"], list(dict.fromkeys(inputs)), list(dict.fromkeys(outputs)), dest))
+        result.append(step(tool, raw["args"], list(dict.fromkeys(p.replace(os.sep, "/") for p in inputs)),
+                           list(dict.fromkeys(p.replace(os.sep, "/") for p in outputs)), dest))
     return result
 
 

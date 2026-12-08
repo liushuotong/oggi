@@ -26,7 +26,9 @@ class ToolReply:
 
 
 class ModelContext:
-    def __init__(self, progress=None, usage_changed=None):
+    def __init__(self, progress=None, usage_changed=None, thinking_changed=None, stage_changed=None):
+        self.stage_changed = stage_changed
+        self.thinking_changed = thinking_changed
         self.usage_changed = usage_changed
         self.progress = progress
         self.identity = None
@@ -98,6 +100,18 @@ class ModelContext:
                     # Fenced JSON may have been repaired for display, but keep the original wire history.
                     return False
         return False
+
+    def model_activity(self, note):
+        # Provider-supplied display text stays out of saved terminal messages.
+        if self.thinking_changed and isinstance(note, str):
+            text = "".join(c for c in note if c.isprintable() or c in "\n\t")
+            if text:
+                self.thinking_changed(text)
+        elif self.progress and isinstance(note, str):
+            for line in note.splitlines():
+                clean = " ".join("".join(c for c in line if c.isprintable() or c.isspace()).split())
+                if clean:
+                    self.progress("Model · " + clean)
 
     def usage(self):
         return {"hit": self.hit, "miss": self.miss, "requests": self.measured}

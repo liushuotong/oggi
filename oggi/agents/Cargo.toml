@@ -7,6 +7,7 @@ edition = "2021"
 crossterm = "0.29"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache", "unstable-rendered-line-info"] }
 unicode-width = "0.2"
+pulldown-cmark = { version = "0.13", default-features = false }
 tui-markdown = { version = "0.3.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -9,6 +9,67 @@ use ratatui::Terminal;
 use serde_json::json;
 
 #[test]
+fn undo_and_redo_restore_paste_and_cursor_as_one_edit() {
+    let mut app = AppState::default();
+    crate::input::paste(&mut app, "草稿");
+    app.input_cursor = 1;
+    crate::input::paste(&mut app, "ABC\r\n🙂");
+    assert_eq!(app.input, "草ABC\n🙂稿");
+    assert!(app.restore_edit(false));
+    assert_eq!((app.input.as_str(), app.input_cursor), ("草稿", 1));
+    assert!(app.restore_edit(true));
+    assert_eq!((app.input.as_str(), app.input_cursor), ("草ABC\n🙂稿", 6));
+    assert!(app.restore_edit(false));
+    crate::input::paste(&mut app, "新");
+    assert!(!app.restore_edit(true));
+}
+
+#[test]
+fn input_history_restores_unicode_draft_and_cursor() {
+    let mut history = crate::state::InputHistory::default();
+    for entry in ["/plan", "查一下基因组"] {
+        history.record(entry.to_owned());
+    }
+    let (mut text, mut cursor) = ("未写完".to_owned(), 1);
+    for (older, expected) in [
+        (true, "查一下基因组"),
+        (true, "/plan"),
+        (true, "/plan"),
+        (false, "查一下基因组"),
+    ] {
+        history.recall(older, &mut text, &mut cursor);
+        assert_eq!(text, expected);
+        assert_eq!(cursor, expected.chars().count());
+    }
+    text.push('!');
+    history.recall(false, &mut text, &mut cursor);
+    assert_eq!((text.as_str(), cursor), ("未写完", 1));
+}
+
+#[test]
+fn next_command_requires_a_repeated_majority_and_an_idle_composer() {
+    let mut app = AppState::default();
+    for entry in ["/plan", "/check", "/plan"] {
+        app.history.record(entry.into());
+    }
+    assert_eq!(app.suggested_command(), None);
+    for entry in ["/check", "/plan"] {
+        app.history.record(entry.into());
+    }
+    assert_eq!(app.suggested_command(), Some("/check"));
+    app.overlay = Overlay::CommandPalette;
+    assert_eq!(app.suggested_command(), None);
+    app.overlay = Overlay::None;
+    app.input = "草稿".into();
+    assert_eq!(app.suggested_command(), None);
+    app.input.clear();
+    for entry in ["/results", "/plan", "/results", "/plan"] {
+        app.history.record(entry.into());
+    }
+    assert_eq!(app.suggested_command(), None);
+}
+
+#[test]
 fn serializes_tui_command() {
     let command = TuiCommand {
         command_type: "refresh_state",
@@ -35,6 +96,33 @@ fn renders_main_screen_with_running_planbox() {
     assert!(buffer.contains("[done]"));
     assert!(buffer.contains("/commands"));
     assert!(!buffer.contains("F1"));
+}
+
+#[test]
+fn footer_shows_provider_name_instead_of_internal_route() {
+    let mut app = AppState::default();
+    apply_event(
+        &mut app,
+        TuiEvent {
+            event_type: "state_snapshot".into(),
+            payload: json!({"active_model_profile_id": "api/pi:deepseek/deepseek-flash",
+                        "model_label": "DeepSeek · deepseek-flash", "thinking_effort": "high"}),
+        },
+    );
+    let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let footer: String = (0..100).map(|x| buffer[(x, 18)].symbol()).collect();
+    assert!(footer.contains("DeepSeek · deepseek-flash · effort high"));
+    assert!(!footer.contains("pi:"));
+    apply_event(
+        &mut app,
+        TuiEvent {
+            event_type: "state_snapshot".into(),
+            payload: json!({"active_model_profile_id":"api/pi:deepseek/deepseek-flash"}),
+        },
+    );
+    assert_eq!(app.model, "deepseek/deepseek-flash");
 }
 
 #[test]
@@ -93,6 +181,9 @@ fn renders_model_list_in_settings_message() {
     assert!(message.contains("Available models"));
     assert!(message.contains("deterministic_local"));
     assert!(message.contains("policy_rules"));
+    let catalog = json!({"payload":{"models":[{"profile_id":"api/pi:google/example","provider":"pi:google","model":"example"}]}});
+    assert!(!setting_message(&catalog).contains("pi:"));
+    assert!(!setting_message(&json!({"internal":"pi:example"})).contains("pi:"));
 }
 
 #[test]
@@ -126,6 +217,7 @@ fn transcript_scroll_keeps_unseen_message_count_until_follow_bottom() {
     append_transcript(
         &mut app,
         ChatMessage {
+            turn_id: 0,
             role: "agent".to_string(),
             text: "new output".to_string(),
             item_type: "message".to_string(),
@@ -204,9 +296,7 @@ fn run_state_event_replaces_compact_status_cell() {
     assert_eq!(app.transcript.len(), 1);
     assert_eq!(app.transcript[0].replace_key, "run_state");
     assert!(app.transcript[0].text.contains("Stage: execution"));
-    assert!(app.transcript[0]
-        .text
-        .contains("ActionUnits: sequence_input_qc"));
+    assert!(app.transcript[0].text.contains("Steps: sequence_input_qc"));
 }
 
 #[test]
@@ -370,4 +460,174 @@ fn footer_displays_manifest_id_and_status_without_ending_the_turn() {
         let grid = format!("{:?}", terminal.backend().buffer());
         assert!(grid.contains(&format!("[{}] 1. mafft", status)));
     }
+}
+
+#[test]
+fn expanded_details_follow_their_own_prompt_and_reply_when_inputs_queue() {
+    let mut app = AppState {
+        stick_to_bottom: true,
+        ..Default::default()
+    };
+    let mut send = |kind: &str, id, mut payload: serde_json::Value| {
+        payload["turn_id"] = json!(id);
+        apply_event(
+            &mut app,
+            TuiEvent {
+                event_type: kind.into(),
+                payload,
+            },
+        );
+    };
+    let msg = |role, text| json!({"item":{"role":role, "text":text}});
+    send("transcript_delta", 1, msg("user", "first question"));
+    send("turn_started", 1, json!({}));
+    send("thinking_delta", 1, json!({"text":"first "}));
+    send("transcript_delta", 2, msg("user", "second question"));
+    send("thinking_delta", 1, json!({"text":"thought"}));
+    send("progress_delta", 1, json!({"message":"inspect files"}));
+    send("transcript_delta", 1, msg("agent", "first answer"));
+    send("turn_started", 2, json!({}));
+    send("thinking_delta", 2, json!({"text":"second thought"}));
+    send("transcript_delta", 2, msg("agent", "second answer"));
+    send("turn_completed", 2, json!({}));
+
+    for width in [44, 100] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 35)).unwrap();
+        for expanded in [false, true, false] {
+            app.activity_open = expanded;
+            terminal.draw(|f| draw_app(f, &mut app)).unwrap();
+            let buf = terminal.backend().buffer();
+            let rendered = (0..35)
+                .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let expected = if expanded {
+                vec![
+                    "first question",
+                    "first thought",
+                    "inspect files",
+                    "first answer",
+                    "second question",
+                    "second thought",
+                    "second answer",
+                ]
+            } else {
+                assert!(!rendered.contains("thought") && !rendered.contains("inspect files"));
+                vec![
+                    "first question",
+                    "Thinking",
+                    "Activity",
+                    "first answer",
+                    "second question",
+                    "Thinking",
+                    "second answer",
+                ]
+            };
+            let mut rest = rendered.as_str();
+            for text in expected {
+                rest = rest
+                    .split_once(text)
+                    .unwrap_or_else(|| panic!("missing {text}: {rendered}"))
+                    .1;
+            }
+        }
+    }
+}
+
+#[test]
+fn tool_states_use_text_and_distinct_terminal_foregrounds() {
+    use ratatui::style::Color;
+    let mut app = AppState::default();
+    let mut send = |kind: &str, payload| {
+        apply_event(
+            &mut app,
+            TuiEvent {
+                event_type: kind.into(),
+                payload,
+            },
+        )
+    };
+    send("turn_started", json!({"turn_id":1}));
+    for (phase, tool) in [
+        ("tool_ok", "papers"),
+        ("tool_warn", "abstract"),
+        ("tool_error", "archive"),
+    ] {
+        send(
+            "progress_delta",
+            json!({"turn_id":1,"phase":"tool","message":tool}),
+        );
+        send(
+            "progress_delta",
+            json!({"turn_id":1,"phase":phase,"message":tool}),
+        );
+    }
+    send(
+        "progress_delta",
+        json!({"turn_id":1,"phase":"waiting","message":"Waiting for model"}),
+    );
+    let mut terminal = Terminal::new(TestBackend::new(100, 25)).unwrap();
+    terminal.draw(|f| draw_app(f, &mut app)).unwrap();
+    let buf = terminal.backend().buffer();
+    for (label, color) in [
+        ("Tool completed", Color::Green),
+        ("Partial result", Color::Yellow),
+        ("Tool failed", Color::Red),
+        ("Waiting for model", Color::Yellow),
+    ] {
+        let matched = (0..25).any(|y| {
+            let colored: String = (0..100)
+                .filter(|&x| buf[(x, y)].fg == color)
+                .map(|x| buf[(x, y)].symbol())
+                .collect();
+            colored.contains(label)
+        });
+        assert!(matched, "missing status {label}");
+    }
+}
+
+#[test]
+fn markdown_draft_keeps_its_syntax_and_caret_and_sent_question_renders_it() {
+    use ratatui::style::{Color, Modifier};
+    let input = "# 标题\n**bold** and `foo`";
+    let mut app = AppState {
+        input: input.into(),
+        input_cursor: input.chars().count(),
+        ..AppState::default()
+    };
+    let mut terminal = Terminal::new(TestBackend::new(52, 20)).unwrap();
+    terminal.draw(|f| draw_app(f, &mut app)).unwrap();
+    let buf = terminal.backend().buffer();
+    let screen = format!("{buf:?}");
+    assert!(screen.contains("**bold** and `foo`"));
+    assert!(buf
+        .content
+        .iter()
+        .any(|c| c.symbol() == "b" && c.modifier.contains(Modifier::BOLD)));
+    assert!(buf
+        .content
+        .iter()
+        .any(|c| c.symbol() == "f" && c.fg == Color::LightYellow));
+    let divider = (0..20).find(|&y| buf[(1, y)].symbol() == "─").unwrap();
+    assert_eq!(buf[(0, divider)].symbol(), " ");
+    assert_eq!(buf[(50, divider)].symbol(), "─");
+    assert_eq!(buf[(51, divider)].symbol(), " ");
+    use ratatui::backend::Backend;
+    let cursor = terminal.backend_mut().get_cursor_position().unwrap();
+    assert_eq!(cursor.x, 3 + "**bold** and `foo`".len() as u16);
+    assert_eq!(cursor.y, divider + 2);
+    app.input.clear();
+    app.input_cursor = 0;
+    apply_event(
+        &mut app,
+        TuiEvent {
+            event_type: "transcript_delta".into(),
+            payload: json!({"item":{"role":"user","text":input}}),
+        },
+    );
+    terminal.draw(|f| draw_app(f, &mut app)).unwrap();
+    let buf = terminal.backend().buffer();
+    let screen = format!("{buf:?}");
+    assert!(screen.contains("› 标题") && screen.contains("bold and foo"));
+    assert!(!screen.contains("**bold**") && !screen.contains("# 标题"));
 }

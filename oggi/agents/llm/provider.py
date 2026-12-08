@@ -1,16 +1,18 @@
 """Model transports and native tool-call replay for oggi agents."""
 import json
 import os
+import queue
 from pathlib import Path
 import subprocess
 import sys
 import time
+import threading
 from typing import Any
 from urllib.parse import urlsplit
 
 from . import actions
 from .context import ToolReply
-from .settings import DEEPSEEK
+from .settings import DEEPSEEK, DEEPSEEK_DEFAULT_EFFORT
 
 
 class ToolsUnsupported(RuntimeError):
@@ -57,7 +59,7 @@ def completion(mode, messages, model, cancel, *, api=None):
 
 
 
-def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_seconds: int = 120, cancel=None, anthropic=False) -> str:
+def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_seconds: int = 120, cancel=None, anthropic=False, activity=None) -> str:
     # urllib can block in DNS, TLS, response headers or a body read. Owning the
     # request in a short-lived child lets us abort any of those stages while
     # preserving urllib's existing proxy and certificate behavior.
@@ -69,6 +71,21 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
     deadline = time.monotonic() + timeout_seconds
     with subprocess.Popen([sys.executable, "-I", "-S", str(worker)], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        incoming = queue.Queue()
+
+        def exchange():
+            try:
+                with proc.stdin:
+                    proc.stdin.write(body)
+                for line in proc.stdout:
+                    incoming.put(json.loads(line))
+            except (OSError, ValueError):
+                pass
+            finally:
+                incoming.put(None)
+
+        reader = threading.Thread(target=exchange, daemon=True)
+        reader.start()
         try:
             while True:
                 if cancel is not None and cancel.is_set():
@@ -77,19 +94,20 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
                 if remaining <= 0:
                     raise TimeoutError("Timed out waiting for the model endpoint.")
                 try:
-                    raw, _ = proc.communicate(body, timeout=min(.05, remaining))
+                    envelope = incoming.get(timeout=min(.05, remaining))
+                except queue.Empty:
+                    continue
+                if envelope is None:
+                    raise RuntimeError("Model HTTP request worker exited unexpectedly.")
+                if "activity" not in envelope:
                     break
-                except subprocess.TimeoutExpired:
-                    body = None
+                if activity:
+                    activity(envelope["activity"])
         finally:
             if proc.poll() is None:
                 proc.kill()
-                proc.communicate()
-        if cancel is not None and cancel.is_set():
-            raise InterruptedError("Cancelled")
-        if proc.returncode:
-            raise RuntimeError("Model HTTP request worker exited unexpectedly.")
-        envelope = json.loads(raw)
+            proc.wait()
+            reader.join()
         if envelope.get("tools_unsupported"):
             raise ToolsUnsupported("This model does not accept native tools.")
         if "error" in envelope:
@@ -158,6 +176,10 @@ def _anthropic(api, model, messages, fn, report):
     if report:
         report(hit, fresh + (usage.get("cache_creation_input_tokens") or 0) if isinstance(fresh, int) else None)
     blocks = response["content"]
+    if activity := api.get("model_activity"):
+        for block in blocks:
+            if block.get("type") == "thinking" and block.get("thinking"):
+                activity(block["thinking"])
     calls = [_call(b["id"], b["name"], b["input"]) for b in blocks if b["type"] == "tool_use"]
     if calls:
         return _tool_reply(calls, replay=blocks)
@@ -170,6 +192,9 @@ def _pi(api, model, messages, fn, report):
                       "key": api["api_key"], "effort": api.get("effort"), "messages": messages, "tools": [fn] if fn else []}, 90, cancel=api.get("cancel"))
     if result.get("toolsUnsupported"):
         raise ToolsUnsupported("This model does not accept native tools.")
+    if activity := api.get("model_activity"):
+        for note in result.get("activity", []):
+            activity(note)
     usage = result.get("usage") or {}
     if report:
         fresh = usage.get("input")
@@ -185,17 +210,30 @@ def _pi(api, model, messages, fn, report):
 
 def _chat(api, model, messages, fn, report):
     payload = {"model": model, "messages": [m.get("_replay", m) for m in messages], "stream": False}
-    if api.get("provider") != DEEPSEEK and api.get("effort") not in (None, "default", "off"):
-        payload["reasoning_effort"] = api["effort"]
+    effort = api.get("effort")
+    if api.get("provider") == DEEPSEEK:
+        if effort in (None, "default"):
+            effort = DEEPSEEK_DEFAULT_EFFORT
+        payload["thinking"] = {"type": "disabled" if effort == "off" else "enabled"}
+    if effort not in (None, "default", "off"):
+        payload["reasoning_effort"] = effort
     if fn:
         payload["tools"] = [{"type": "function", "function": fn}]
         if api.get("provider") == DEEPSEEK:
-            effort = api.get("effort", "off")
-            if effort != "off":
-                payload["reasoning_effort"] = effort
-            payload.update(thinking={"type": "disabled" if effort == "off" else "enabled"},
-                           tool_choice={"type": "function", "function": {"name": fn["name"]}})
-    raw = _post_json(api["base_url"].rstrip("/") + "/chat/completions", payload, api_key=api["api_key"], timeout_seconds=90, cancel=api.get("cancel"))
+            payload["tool_choice"] = {"type": "function", "function": {"name": fn["name"]}}
+    activity = api.get("model_activity")
+    options = {}
+    received_activity = False
+
+    def on_activity(note):
+        nonlocal received_activity
+        received_activity = True
+        activity(note)
+
+    if activity and api.get("provider") == DEEPSEEK:
+        payload.update(stream=True, stream_options={"include_usage": True})
+        options["activity"] = on_activity
+    raw = _post_json(api["base_url"].rstrip("/") + "/chat/completions", payload, api_key=api["api_key"], timeout_seconds=90, cancel=api.get("cancel"), **options)
     response = json.loads(raw)
     usage = response.get("usage") or {}
     if report:
@@ -207,6 +245,8 @@ def _chat(api, model, messages, fn, report):
             miss = total - hit if isinstance(total, int) and isinstance(hit, int) else None
         report(hit, miss)
     message = response["choices"][0]["message"]
+    if activity and not received_activity and message.get("reasoning_content"):
+        activity(message["reasoning_content"])
     if message.get("tool_calls"):
         replay = None
         if "reasoning_details" in message:

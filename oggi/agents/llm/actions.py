@@ -5,12 +5,14 @@ TEXT = {"type": "string"}
 STRINGS = {"type": "array", "items": TEXT}
 STEP = {"type": "object", "properties": {"tool": TEXT, "args": STRINGS, "inputs": STRINGS,
         "outputs": STRINGS, "stdout": TEXT}, "required": ["tool", "args"]}
-FIELDS = {"text": TEXT, "tool": TEXT, "path": TEXT, "patterns": STRINGS, "review_id": TEXT,
+MAX_SUBAGENTS = 3
+FIELDS = {"focus": TEXT, "query": TEXT, "text": TEXT, "tool": TEXT, "path": TEXT, "patterns": STRINGS, "args": STRINGS, "review_id": TEXT,
+          "tasks": STRINGS,
           "steps": {"type": "array", "items": STEP}, "source": TEXT, "target": TEXT}
-REQUIRED = {"reply": ("text",), "ask": ("text",), "explain": ("text",), "approve": ("review_id",),
+REQUIRED = {"sources": ("source", "query"), "reply": ("text",), "ask": ("text",), "explain": ("text",), "approve": ("review_id",),
             "hold": (), "decline": (), "list": (), "find": ("patterns",), "result": ("path",),
-            "plan": ("steps",), "check": ("steps",), "help": ("tool",),
-            "select": ("source",), "target": ("target",), "recheck": ()}
+            "plan": ("steps",), "check": ("steps",), "help": ("tool",), "mcp": ("args",),
+            "delegate": ("tasks",), "select": ("source",), "target": ("target",), "recheck": ()}
 
 
 def function(names):
@@ -34,4 +36,15 @@ def decode(content, names):
             raise ValueError(f"Invalid {key} value.")
     if obj["action"] in {"reply", "ask", "explain"} and not obj["text"].strip():
         raise ValueError("The response needs visible text.")
+    if obj["action"] == "mcp" and not all(isinstance(word, str) for word in obj["args"]):
+        raise ValueError("MCP inspection arguments must be strings.")
+    if obj["action"] == "delegate":
+        tasks = obj["tasks"]
+        if not 1 <= len(tasks) <= MAX_SUBAGENTS or not all(
+            isinstance(task, str) and 0 < len(task.strip()) <= 2000 for task in tasks
+        ):
+            raise ValueError(f"Give between one and {MAX_SUBAGENTS} short subagent assignments.")
+        obj["tasks"] = [task.strip() for task in tasks]
+        if len(set(obj["tasks"])) != len(tasks):
+            raise ValueError("Each subagent needs a distinct assignment.")
     return obj

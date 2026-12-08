@@ -22,11 +22,78 @@ impl Default for Overlay {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ChatMessage {
+    pub(crate) turn_id: u64,
     pub(crate) role: String,
     pub(crate) text: String,
     pub(crate) item_type: String,
     pub(crate) status: String,
     pub(crate) replace_key: String,
+}
+
+#[derive(Default)]
+pub(crate) struct InputHistory {
+    entries: Vec<String>,
+    position: Option<usize>,
+    draft: (String, usize),
+}
+
+impl InputHistory {
+    pub fn record(&mut self, message: String) {
+        if self.entries.len() == 100 {
+            self.entries.remove(0);
+        }
+        self.entries.push(message);
+        self.reset_navigation();
+    }
+
+    pub fn reset_navigation(&mut self) {
+        self.position = None;
+        self.draft = Default::default();
+    }
+
+    pub fn recall(&mut self, older: bool, input: &mut String, cursor: &mut usize) -> bool {
+        if self.entries.is_empty() {
+            return false;
+        }
+        let index = match (self.position, older) {
+            (None, false) => return false,
+            (None, true) => {
+                self.draft = (std::mem::take(input), *cursor);
+                self.entries.len() - 1
+            }
+            (Some(i), true) => i.saturating_sub(1),
+            (Some(i), false) if i + 1 == self.entries.len() => {
+                (*input, *cursor) = std::mem::take(&mut self.draft);
+                self.position = None;
+                return true;
+            }
+            (Some(i), false) => i + 1,
+        };
+        self.position = Some(index);
+        input.clone_from(&self.entries[index]);
+        *cursor = input.chars().count();
+        true
+    }
+
+    pub fn next_command(&self) -> Option<&str> {
+        let last = self.entries.last()?;
+        if !last.starts_with('/') || self.position.is_some() {
+            return None;
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        let mut observations = 0;
+        for pair in self.entries.windows(2).filter(|pair| &pair[0] == last) {
+            observations += 1;
+            let next = pair[1].as_str();
+            if next.starts_with('/') && !next.contains('\n') {
+                *counts.entry(next).or_insert(0) += 1;
+            }
+        }
+        counts
+            .into_iter()
+            .find(|(_, n)| *n >= 2 && *n * 2 > observations)
+            .map(|(command, _)| command)
+    }
 }
 
 #[derive(Default)]
@@ -43,10 +110,13 @@ pub(crate) struct AppState {
     pub(crate) output_root: String,
     pub(crate) no_final_catalog: String,
     pub(crate) running: bool,
+    pub(crate) started: Option<std::time::Instant>,
     pub(crate) queued_count: usize,
     pub(crate) document: Option<crate::markdown::Document>,
     pub(crate) transcript: Vec<ChatMessage>,
-    pub(crate) transient_progress: String,
+    pub(crate) active_turn: u64,
+    pub(crate) reanchor_details: bool,
+    pub(crate) activity_open: bool,
     pub(crate) planbox: Value,
     pub(crate) plan_detail: Value,
     pub(crate) results: Value,
@@ -58,6 +128,9 @@ pub(crate) struct AppState {
     pub(crate) api: Option<crate::api::ApiForm>,
     pub(crate) input: String,
     pub(crate) input_cursor: usize,
+    pub(crate) history: InputHistory,
+    pub(crate) undo: std::collections::VecDeque<(String, usize)>,
+    pub(crate) redo: Vec<(String, usize)>,
     pub(crate) overlay: Overlay,
     pub(crate) selected: usize,
     pub(crate) scroll_offset: u16,
@@ -66,7 +139,93 @@ pub(crate) struct AppState {
     pub(crate) should_quit: bool,
 }
 
+impl AppState {
+    fn add_detail(&mut self, turn_id: u64, kind: &str, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        let last = self
+            .transcript
+            .iter_mut()
+            .rev()
+            .find(|m| m.turn_id == turn_id);
+        let tool_result = matches!(kind, "tool_ok" | "tool_warn" | "tool_error");
+        if let Some(block) =
+            last.filter(|m| m.item_type == kind || (tool_result && m.item_type == "tool"))
+        {
+            block.item_type = kind.into();
+            if kind != "thinking" {
+                block.text.push('\n');
+            }
+            block.text.push_str(&text);
+            // Keep the tail of long provider streams without splitting a UTF-8 character.
+            if block.text.len() > 65536 {
+                let mut start = block.text.len() - 49152;
+                while !block.text.is_char_boundary(start) {
+                    start += 1;
+                }
+                block.text.replace_range(..start, "…\n");
+            }
+        } else {
+            append_transcript(
+                self,
+                ChatMessage {
+                    turn_id,
+                    role: "agent".into(),
+                    text,
+                    item_type: kind.into(),
+                    status: String::new(),
+                    replace_key: String::new(),
+                },
+            );
+        }
+    }
+    pub fn save_edit(&mut self) {
+        if self.undo.len() == 64 {
+            self.undo.pop_front();
+        }
+        self.undo.push_back((self.input.clone(), self.input_cursor));
+        self.redo.clear();
+    }
+
+    pub fn restore_edit(&mut self, redo: bool) -> bool {
+        let saved = if redo {
+            self.redo.pop()
+        } else {
+            self.undo.pop_back()
+        };
+        let Some((text, cursor)) = saved else {
+            return false;
+        };
+        let previous = (
+            std::mem::replace(&mut self.input, text),
+            std::mem::replace(&mut self.input_cursor, cursor),
+        );
+        if redo {
+            self.undo.push_back(previous);
+        } else {
+            self.redo.push(previous);
+        }
+        true
+    }
+
+    pub fn suggested_command(&self) -> Option<&str> {
+        if self.input.is_empty()
+            && !self.running
+            && self.scroll_offset == 0
+            && self.overlay == Overlay::None
+            && self.api.is_none()
+            && self.document.is_none()
+        {
+            self.history.next_command()
+        } else {
+            None
+        }
+    }
+}
+
 pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
+    let turn_id = event.payload["turn_id"].as_u64().unwrap_or(0);
     match event.event_type.as_str() {
         "api_open" => app.api = Some(crate::api::ApiForm::new(&event.payload)),
         "model_choices" => {
@@ -94,11 +253,18 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
                 str_value(&event.payload, "text", ""),
             ));
         }
+        "transcript_reset" => {
+            // A follow-up typed while restoring still belongs to the next turn.
+            app.transcript.retain(|message| message.turn_id >= turn_id);
+            app.scroll_offset = 0;
+            app.stick_to_bottom = true;
+        }
         "transcript_delta" => {
             let item = &event.payload["item"];
             append_transcript(
                 app,
                 ChatMessage {
+                    turn_id,
                     role: str_value(item, "role", "agent"),
                     text: str_value(item, "text", ""),
                     item_type: str_value(item, "item_type", "message"),
@@ -106,16 +272,17 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
                     replace_key: str_value(item, "replace_key", ""),
                 },
             );
-            app.transient_progress.clear();
+        }
+        "thinking_delta" => {
+            app.add_detail(turn_id, "thinking", str_value(&event.payload, "text", ""))
         }
         "progress_delta" => {
-            app.transient_progress = str_value(&event.payload, "message", "");
-            if app.transient_progress.is_empty() {
-                app.transient_progress = str_value(&event.payload, "stage", "");
-            }
-            if !app.stick_to_bottom {
-                app.unseen_message_count = app.unseen_message_count.saturating_add(1);
-            }
+            let text = event.payload["message"]
+                .as_str()
+                .or_else(|| event.payload["stage"].as_str())
+                .unwrap_or("");
+            let phase = event.payload["phase"].as_str().unwrap_or("activity");
+            app.add_detail(turn_id, phase, text.to_string());
         }
         "command_palette_update" => {
             let completion_items = event
@@ -148,12 +315,12 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
         }
         "result_summary" => {
             app.results = event.payload;
-            let message = result_message(&app.results);
+            let message = result_message(&app.results, turn_id);
             append_transcript(app, message);
             app.overlay = Overlay::Results;
         }
         "run_state_update" => {
-            append_transcript(app, run_state_message(&event.payload));
+            append_transcript(app, run_state_message(&event.payload, turn_id));
         }
         "settings_result" => {
             app.settings_message = setting_message(&event.payload);
@@ -161,6 +328,7 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
             append_transcript(
                 app,
                 ChatMessage {
+                    turn_id,
                     role: "system".to_string(),
                     text: app.settings_message.clone(),
                     item_type: "notice".to_string(),
@@ -170,22 +338,24 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
             );
         }
         "queued_input_update" => {
-            app.queued_count = event
-                .payload
-                .get("queued_inputs")
-                .and_then(Value::as_array)
-                .map(|items| items.len())
-                .unwrap_or(0);
+            app.queued_count = event.payload["count"].as_u64().unwrap_or(0) as usize;
         }
-        "turn_started" => app.running = true,
+        "turn_started" => {
+            app.running = true;
+            app.started = Some(std::time::Instant::now());
+            app.active_turn = turn_id;
+        }
         "turn_completed" => {
             app.running = false;
-            app.transient_progress.clear();
+            app.started = None;
+            app.active_turn = 0;
         }
         "soft_interrupt_ack" => {
-            app.transient_progress =
-                str_value(&event.payload, "message", "Soft interrupt acknowledged.");
-            app.queued_count = 0;
+            app.add_detail(
+                app.active_turn,
+                "activity",
+                str_value(&event.payload, "message", "Cancelling…"),
+            );
         }
         "exit" => app.should_quit = true,
         "error" => {
@@ -196,6 +366,7 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
             append_transcript(
                 app,
                 ChatMessage {
+                    turn_id,
                     role: "system".to_string(),
                     text: app.settings_message.clone(),
                     item_type: "error".to_string(),
@@ -213,13 +384,21 @@ pub(crate) fn append_transcript(app: &mut AppState, message: ChatMessage) {
         if let Some(existing) = app
             .transcript
             .iter_mut()
-            .find(|item| item.replace_key == message.replace_key)
+            .find(|item| item.turn_id == message.turn_id && item.replace_key == message.replace_key)
         {
             *existing = message;
             return;
         }
     }
-    app.transcript.push(message);
+    let position = if message.turn_id == 0 {
+        app.transcript.len()
+    } else {
+        app.transcript
+            .iter()
+            .rposition(|m| m.turn_id == message.turn_id)
+            .map_or(app.transcript.len(), |i| i + 1)
+    };
+    app.transcript.insert(position, message);
     if app.stick_to_bottom {
         app.scroll_offset = 0;
         app.unseen_message_count = 0;
@@ -228,12 +407,13 @@ pub(crate) fn append_transcript(app: &mut AppState, message: ChatMessage) {
     }
 }
 
-fn result_message(results: &Value) -> ChatMessage {
+fn result_message(results: &Value, turn_id: u64) -> ChatMessage {
     let mut lines = Vec::new();
     for row in result_rows(results).into_iter().take(6) {
         lines.push(format!("{} | {} | {}", row[0], row[1], row[3]));
     }
     ChatMessage {
+        turn_id,
         role: "system".to_string(),
         text: lines.join("\n"),
         item_type: "result".to_string(),
@@ -242,7 +422,7 @@ fn result_message(results: &Value) -> ChatMessage {
     }
 }
 
-fn run_state_message(payload: &Value) -> ChatMessage {
+fn run_state_message(payload: &Value, turn_id: u64) -> ChatMessage {
     let action_units = payload
         .get("action_units")
         .and_then(Value::as_array)
@@ -262,7 +442,7 @@ fn run_state_message(payload: &Value) -> ChatMessage {
             str_value(payload, "plan_status", "unknown"),
             str_value(payload, "audit_status", "unknown")
         ),
-        format!("ActionUnits: {action_units}"),
+        format!("Steps: {action_units}"),
         format!(
             "Outputs: {}",
             str_value(payload, "planned_outputs", "planning only")
@@ -280,6 +460,7 @@ fn run_state_message(payload: &Value) -> ChatMessage {
         }
     }
     ChatMessage {
+        turn_id,
         role: "run state".to_string(),
         text: lines.join("\n"),
         item_type: "notice".to_string(),
@@ -307,7 +488,11 @@ fn apply_snapshot(app: &mut AppState, payload: &Value) {
     app.active_agent_mode = str_value(payload, "active_agent_mode", "analysis");
     app.effort = str_value(payload, "thinking_effort", "");
     app.cache = payload["cache_usage"].clone();
-    app.model = str_value(payload, "active_model_profile_id", "");
+    app.model = str_value(
+        payload,
+        "model_label",
+        profile_display(&payload["active_model_profile_id"]),
+    );
     app.ai_review = str_value(payload, "ai_review_mode", "off");
     app.output_root = str_value(payload, "output_root", "");
     app.running = payload
@@ -321,11 +506,9 @@ fn apply_snapshot(app: &mut AppState, payload: &Value) {
         .cloned()
         .unwrap_or(Value::Null);
     app.tools = payload.get("tool_status").cloned().unwrap_or(Value::Null);
-    app.queued_count = payload
-        .get("queued_inputs")
-        .and_then(Value::as_array)
-        .map(|items| items.len())
-        .unwrap_or(0);
+    if let Some(items) = payload.get("queued_inputs").and_then(Value::as_array) {
+        app.queued_count = items.len();
+    }
     app.no_final_catalog = str_value(payload, "no_final_catalog_statement", "oggi agents");
 }
 
@@ -382,10 +565,17 @@ pub(crate) fn setting_message(value: &Value) -> String {
         text.push_str(&detail);
     }
     if text.is_empty() {
-        value.to_string()
+        "No settings details available.".to_string()
     } else {
         text
     }
+}
+
+fn profile_display(value: &Value) -> &str {
+    let id = value.as_str().unwrap_or("");
+    id.strip_prefix("api/pi:")
+        .or_else(|| id.strip_prefix("pi:"))
+        .unwrap_or(id)
 }
 
 pub(crate) fn settings_detail_lines(value: &Value) -> String {
@@ -398,8 +588,8 @@ pub(crate) fn settings_detail_lines(value: &Value) -> String {
         for model in models {
             lines.push(format!(
                 "- {} | {} | {} | status={} | selectable={} | {}",
-                str_value(model, "profile_id", ""),
-                str_value(model, "provider", ""),
+                profile_display(&model["profile_id"]),
+                profile_display(&model["provider"]),
                 str_value(model, "model", ""),
                 str_value(model, "status", "not_validated"),
                 model
@@ -417,7 +607,7 @@ pub(crate) fn settings_detail_lines(value: &Value) -> String {
     {
         return format!(
             "\nValidation: {} | status={} | connectivity={} | {}\n",
-            str_value(validation, "profile_id", ""),
+            profile_display(&validation["profile_id"]),
             str_value(validation, "status", ""),
             str_value(validation, "connectivity_status", ""),
             str_value(validation, "detail", "")

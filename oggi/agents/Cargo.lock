@@ -398,6 +398,7 @@ name = "oggi-agents"
 version = "0.1.0"
 dependencies = [
  "crossterm",
+ "pulldown-cmark",
  "ratatui",
  "serde",
  "serde_json",

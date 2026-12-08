@@ -12,6 +12,41 @@ from oggi.agents.llm.settings import DEEPSEEK
 
 
 class PlannerToolTests(unittest.TestCase):
+    def test_last_read_can_inform_a_plan_at_the_inspection_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "observed.nwk").write_text("(A,B);")
+            read = json.dumps({"action": "list", "path": "."})
+            draft = {"tool": "figure", "args": ["gene-tree", "--input", "observed.nwk", "-o", "tree.pdf"]}
+            def answer(api, model, messages):
+                if "list" in api["actions"]:
+                    return read
+                self.assertNotIn("approve", api["actions"])
+                self.assertIn("observed.nwk", messages[-2]["content"])
+                return json.dumps({"action": "plan", "text": "Plot the tree.", "steps": [draft]})
+            with patch("oggi.agents.llm.provider.complete", side_effect=answer) as complete:
+                text, plan = converse("Plot the tree", [], [], root, "test", None, threading.Event(),
+                                      {"base_url": "http://localhost", "api_key": ""})
+            self.assertEqual((text, plan[0]["tool"], complete.call_count), ("Plot the tree.", "figure", 13))
+            self.assertFalse((root / "tree.pdf").exists())
+
+    def test_mcp_inspection_uses_workspace_and_preserves_execution_review(self):
+        from oggi.plugins import mcp_tools
+        api = {"base_url": "http://localhost", "api_key": ""}
+        args = ["read", "botany", "demo://markers"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            cancel = threading.Event()
+            with patch.object(mcp_tools, "invoke", return_value={"contents": [{"text": "three markers"}]}) as invoke, \
+                    patch("oggi.agents.llm.provider.complete", side_effect=[
+                        json.dumps({"action":"mcp", "args":args}),
+                        json.dumps({"action":"mcp", "args":["call","botany","write"]}),
+                        json.dumps({"action":"reply","text":"Three markers."})]) as complete:
+                answer, draft = converse("Read the marker catalog", [], [], root, "test", None, cancel, api)
+            self.assertEqual((answer, draft), ("Three markers.", None))
+            invoke.assert_called_once_with("botany", "demo://markers", operation="read", cancel=cancel, workspace=root)
+            self.assertIn("three markers", str(complete.call_args.args[-1]))
+            self.assertIn("inspection failed", str(complete.call_args.args[-1]))
     def test_search_nested_files_with_bounds_and_compression(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -21,7 +56,7 @@ class PlannerToolTests(unittest.TestCase):
             (data / ".private.gff3").touch()
             (data / "parent").symlink_to(root.parent, target_is_directory=True)
             cancel = threading.Event()
-            self.assertEqual(find_files(root, ".", ["*.gff3"], cancel)["files"], ["species/genes.gff3.bgz"])
+            self.assertEqual(find_files(root, ".", ["*.gff3"], cancel)["files"], [str(Path("species", "genes.gff3.bgz"))])
             with self.assertRaises(ValueError):
                 find_files(root, "..", ["*"], cancel)
 

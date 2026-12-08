@@ -38,6 +38,10 @@ dependencies = [
   "hdbscan>=0.8.40,<0.9",
 ]
 
+[project.optional-dependencies]
+figures = ["matplotlib>=3.7,<4"]
+mcp = ["mcp>=1.12,<2", "json5>=0.9,<1"]
+
 [project.urls]
 Homepage = "https://github.com/liushuotong/oggi"
 Repository = "https://github.com/liushuotong/oggi.git"
@@ -83,6 +87,7 @@ include = ["oggi", "oggi.*", "oggi_agents*", "cluster_engine*", "orthofinder_hog
 exclude = ["reduce_rs.target*"]
 
 [tool.setuptools.package-data]
+"oggi.plugins" = ["skills/*/SKILL.md"]
 "oggi.agents.llm" = ["*.mjs"]
 "oggi.agents" = ["Cargo.toml", "Cargo.lock", "rust/*.rs"]
 orthofinder_hog = ["LICENSE", "README.md", "PROVENANCE.json"]

@@ -41,15 +41,15 @@ def recipe(words):
         steps.append(step("reduce", args + (["--fast"] if a.fast else []),
                           [a.gff_dir, a.genome_dir], [manifest]))
     if a.kind in ("family", "combined"):
-        if not a.hmm or not a.ref:
-            raise ValueError("Family identification needs --hmm and --ref.")
+        if not a.hmm:
+            raise ValueError("Family identification needs --hmm.")
         mapping, fasta = family / "gene_to_assembly.tsv", family / "gene_family.fa"
         pairs = str(synteny) + ".collinear_pairs.tsv"
         steps.extend([
-            step("identify", ["--manifest", manifest, "--hmm", a.hmm, "--ref", a.ref, "-o", family, *threads],
-                 [manifest, *a.hmm.split(","), *a.ref.split(",")], [mapping, fasta]),
+            step("identify", ["--manifest", manifest, "--hmm", a.hmm, *(["--ref", a.ref] if a.ref else []), "-o", family, *threads],
+                 [manifest, *a.hmm.split(","), *(a.ref.split(",") if a.ref else [])], [mapping, fasta]),
             step("subcoli", ["--manifest", manifest, "--id-table", mapping, "-o", synteny, *threads],
-                 [manifest, mapping], [pairs]),
+                 [manifest, mapping], [pairs, str(synteny) + ".known_pairs.collinearity.tsv"]),
         ])
     if a.kind in ("phylogeny", "combined"):
         if not a.lineage:

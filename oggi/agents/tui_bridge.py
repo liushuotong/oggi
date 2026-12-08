@@ -1,5 +1,6 @@
 """Exchange JSONL commands and events with the Rust terminal."""
 import argparse
+from collections import deque
 import json
 from pathlib import Path
 import sys
@@ -17,12 +18,23 @@ def main():
     config = json.loads(parser.parse_args().startup_config)
     workspace = Path(config["workspace"]).resolve(strict=True)
     lock = threading.Lock()
+    owner = threading.local()
+    next_turn = 0
 
     def emit(event, payload):
+        if getattr(owner, "turn_id", None) is not None:
+            payload = {"turn_id": owner.turn_id, **payload}
         with lock:
             print(json.dumps({"event_type": event, "payload": payload}, ensure_ascii=False), flush=True)
 
-    session = Session(workspace, emit, mode=config.get("provider"))
+    def session_event(event, payload):
+        if event == "transcript_delta" and payload["item"]["role"] == "user" and not payload.get("restored"):
+            return  # Input is displayed immediately on receipt, including queued turns.
+        emit(event, payload)
+
+    session = Session(workspace, session_event, mode=config.get("provider"))
+    pending = deque()
+    turns = threading.Lock()
     worker = None
     discovery = None
 
@@ -33,14 +45,25 @@ def main():
         except (ValueError, RuntimeError, OSError) as exc:
             emit("model_choices", {"provider": provider, "error": str(exc)})
 
-    def handle(message):
-        emit("turn_started", {})
-        try:
-            session.turn(message)
-        except Exception as exc:
-            emit("error", {"message": str(exc)})
-        finally:
-            emit("turn_completed", {})
+    def handle(message, turn_id):
+        nonlocal worker
+        allow_run = True
+        while True:
+            owner.turn_id = turn_id
+            try:
+                session.turn(message, allow_run=allow_run)
+            except Exception as exc:
+                emit("error", {"message": str(exc)})
+            with turns:
+                if not pending:
+                    worker = None
+                    emit("turn_completed", {})
+                    return
+                message, review, turn_id = pending.popleft()
+                allow_run = review is not None and review == session.review_id
+                session.cancel.clear()
+                emit("queued_input_update", {"count": len(pending)})
+                emit("turn_started", {"turn_id": turn_id})
 
     try:
         for line in sys.stdin:
@@ -62,7 +85,7 @@ def main():
                 else:
                     list_models(target, False)
             elif kind in {"save_api", "use_model"}:
-                if worker and worker.is_alive():
+                if worker is not None:
                     emit("api_error", {"message": "Finish the active turn before saving."})
                     continue
                 try:
@@ -81,16 +104,27 @@ def main():
                 session.cancel.set()
                 emit("soft_interrupt_ack", {"message": "Cancelling the active turn…"})
             elif kind == "submit_user_turn":
-                if worker and worker.is_alive():
-                    emit("error", {"message": "A turn is running. Ctrl-C cancels it."})
-                    continue
-                session.cancel.clear()
-                worker = threading.Thread(target=handle, args=(data["message"],), daemon=True)
-                worker.start()
+                message = data["message"]
+                with turns:
+                    next_turn += 1
+                    turn_id = next_turn
+                    display = "/api" if message.split(maxsplit=1)[:1] == ["/api"] else message
+                    emit("transcript_delta", {"turn_id": turn_id, "item": {"role": "user", "text": display}})
+                    if worker is not None:
+                        pending.append((message, session.review_id, turn_id))
+                        emit("queued_input_update", {"count": len(pending)})
+                    else:
+                        session.cancel.clear()
+                        emit("turn_started", {"turn_id": turn_id})
+                        worker = threading.Thread(target=handle, args=(message, turn_id), daemon=True)
+                        worker.start()
     finally:
-        session.cancel.set()
-        if worker:
-            worker.join(5)
+        with turns:
+            pending.clear()
+            session.cancel.set()
+            active = worker
+        if active:
+            active.join(5)
 
 
 if __name__ == "__main__":

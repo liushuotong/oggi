@@ -15,7 +15,7 @@ _NOTES = {
         "# DIAMOND\n\n"
         "Build a protein database with diamond makedb and run diamond blastp with reference "
         "queries. Retain query and subject identifiers and the hit statistics. The native oggi "
-        "identify workflow intersects reference and HMM hits."
+        "identify workflow selects profile hits and records reference support; --require-reference requests an intersection."
     ),
     "hmmer": (
         "# HMMER\n\n"

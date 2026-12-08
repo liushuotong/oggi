@@ -10,7 +10,7 @@ from pathlib import Path
 def request(payload, timeout, cancel=None):
     node = shutil.which("node")
     if not node:
-        raise RuntimeError("The pi provider catalog needs Node.js 22.19 or later. See the /api setup in the README.")
+        raise RuntimeError("The optional provider catalog needs Node.js 22.19 or later. See the /api setup in the README.")
     data = json.dumps(payload)
     deadline = time.monotonic() + timeout
     with subprocess.Popen([node, str(Path(__file__).with_name("pi_adapter.mjs"))],
@@ -22,7 +22,7 @@ def request(payload, timeout, cancel=None):
                     raise InterruptedError("Cancelled")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise RuntimeError("The pi provider request timed out.")
+                    raise RuntimeError("The provider request timed out.")
                 try:
                     stdout, stderr = result.communicate(data, timeout=min(.1, remaining) if cancel is not None else remaining)
                     break
@@ -34,9 +34,9 @@ def request(payload, timeout, cancel=None):
                 result.communicate()
     if result.returncode:
         if payload["action"] in {"catalog", "model_ids"}:
-            raise RuntimeError("Pi catalog unavailable. Install the pi-ai runtime as described in the README.")
+            raise RuntimeError("Optional provider catalog unavailable. See the README for setup.")
         message = stderr.strip()
-        raise RuntimeError(message if message.startswith("Provider request failed") else "Pi could not run this provider request.")
+        raise RuntimeError(message if message.startswith("Provider request failed") else "The provider request failed.")
     return json.loads(stdout)
 
 

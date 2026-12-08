@@ -18,6 +18,22 @@ def write_record(path, record):
     tmp.replace(path)
 
 
+def file_version(path):
+    stat = path.stat()
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def verify_outputs(outputs, before):
+    files = {path.resolve() for path in outputs if path.is_file()}
+    for path in outputs:
+        if path.is_dir() and any(path.resolve() in file.parents for file in files):
+            # The declared directory is a container. Its declared files below
+            # are checked individually, including when a file was updated in place.
+            continue
+        if not path.is_file() or file_version(path) == before.get(path):
+            raise ValueError(f"Expected new or updated output: {path}")
+
+
 def execute(steps, workspace, cancel, progress, *, on_update=None):
     steps = validate(steps)
     run_root = workspace / ".oggi" / "agent-runs"
@@ -51,7 +67,7 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
                 if not (workspace / name).exists():
                     raise ValueError(f"Missing input: {name}")
             outputs = [workspace / name for name in item["outputs"]]
-            before = {p: p.stat() for p in outputs if p.exists()}
+            before = {p: file_version(p) for p in outputs if p.is_file()}
             argv = tools.command(item["tool"], item["args"])
             item.update(argv=argv, status="running", log=f"{i:02d}-{item['tool']}.log")
             persist()
@@ -79,9 +95,7 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
                     os.rename(temp, dest)  # Windows fails if the destination already exists.
                 else:
                     os.link(temp, dest)
-            for p in outputs:
-                if not p.is_file() or (p in before and p.stat() == before[p]):
-                    raise ValueError(f"Expected new or updated output: {p}")
+            verify_outputs(outputs, before)
             if item["tool"] == "cluster":
                 selection_path = workspace / Path(parse(oggi.command_parser("cluster"), item["args"]).output) / "selection.json"
                 selection = json.loads(selection_path.read_text())

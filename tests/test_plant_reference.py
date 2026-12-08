@@ -37,7 +37,7 @@ class PlantReferenceTests(unittest.TestCase):
             return Reply(urls[name])
 
         inp = root/"inputs"
-        args = ["--species", "example_plant", "--pfam", "PF12345", "-o", str(inp)]
+        args = ["--species", "example_plant", "--pfam", "PF12345", "--reference", "P12345", "-o", str(inp)]
         draft = validate([{"tool": "fetch-plant", "args": args},
             {"tool": "identify", "args": ["--manifest", str(inp/"assembly_manifest.tsv"),
               "--hmm", str(inp/"family.hmm"), "--ref", str(inp/"reference.faa"), "-o", str(root/"results")]}])

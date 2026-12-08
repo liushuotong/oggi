@@ -6,7 +6,7 @@ from pathlib import Path
 
 def find_files(workspace, directory, patterns, cancel):
     if not isinstance(patterns, list) or not 1 <= len(patterns) <= 32 or not all(
-        isinstance(p, str) and 0 < len(p) <= 128 and "/" not in p for p in patterns
+        isinstance(p, str) and 0 < len(p) <= 128 and "/" not in p and os.sep not in p for p in patterns
     ):
         raise ValueError("Supply 1 to 32 filename patterns, such as *.fna* and *.gff*.")
     workspace = workspace.resolve()
@@ -46,15 +46,16 @@ def find_files(workspace, directory, patterns, cancel):
                 continue
             if len(matches) == 80:
                 return {"files": matches, "truncated": True, "unreadable_directories": skipped}
-            matches.append(file.relative_to(workspace).as_posix())
+            matches.append(str(file.relative_to(workspace)))
     return {"files": matches, "truncated": False, "unreadable_directories": skipped}
 
 
 def list_directory(workspace, directory):
     from itertools import islice
+    workspace = workspace.resolve()
     path = (workspace / Path(directory).expanduser()).resolve()
     if not path.is_relative_to(workspace) or not path.is_dir():
         raise ValueError("Choose a directory within this workspace.")
-    entries = sorted(islice((p.name + ("/" if p.is_dir() else "") for p in path.iterdir()
+    entries = sorted(islice((p.name + (os.sep if p.is_dir() else "") for p in path.iterdir()
                              if not p.name.startswith(".")), 201))
     return entries[:200], len(entries) > 200

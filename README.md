@@ -8,10 +8,7 @@ It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
 internal clustering quality; they are not orthology accuracy or allele calls.
 
-The 3.1.6 terminal workbench includes an in-session API configuration form. Start
-`oggi agents` to plan a workflow from local inputs, review the commands and
-run them in the same workspace. You can also use a single tool such as BLASTp.
-See [Terminal agent](#terminal-agent) for a worked example.
+In 3.1.8, `oggi agents` searches papers by topic, reads abstracts and open-access passages, and keeps follow-up questions, tool activity and replies together. Save and restore the conversation and analysis draft in the same workspace. See [Terminal agent](#terminal-agent).
 
 Starting with 3.0.0, `oggi species-tree` defaults to per-marker protein or
 CDS gene trees summarized with ASTRAL-IV. Read the
@@ -58,12 +55,12 @@ family protein alignment + gene tree --------> cluster -M tree / hog-tree
 
 ## Installation
 
-For 3.1.6, unpack the local channel archive or [build the channel from this checkout](#build-the-local-conda-channel).
+For this 3.1.8 development checkout, [build the local channel](#build-the-local-conda-channel).
 Run the following command from the directory containing `dist/conda`. Conda selects the package for your platform.
 
 ```sh
-conda create -n oggi-3.1.6 -c ./dist/conda -c conda-forge -c bioconda --override-channels oggi=3.1.6
-conda activate oggi-3.1.6
+conda create -n oggi -c ./dist/conda -c conda-forge -c bioconda --override-channels oggi=3.1.8
+conda activate oggi
 oggi --version
 ```
 
@@ -168,7 +165,7 @@ rattler-build build -r conda-recipe/core/recipe.yaml -c conda-forge --output-dir
 rattler-build build -r conda-recipe/recipe.yaml -c conda-forge -c bioconda --output-dir dist/conda
 ```
 
-For Windows, first run `python packaging/windows/build.py --output dist/oggi-3.1.6-windows-x64.zip`
+For Windows, first run `python packaging/windows/build.py --output dist/oggi-3.1.8-windows-x64.zip`
 on Windows. The platform recipe packages that archive. For a cross-build, pass
 `--target-platform win-64` to the last command. With the local channel available,
 the installation command above works on each supported platform.
@@ -205,6 +202,8 @@ own argument parsers, and standalone tools use installed help or built-in
 usage notes. Sessions start without loading skills. The resulting draft lists
 the commands in execution order, with their arguments and declared files.
 
+**Subagents (experimental).** Ask, for example, “Have one subagent check the paper's member table and another inspect the saved identification results. Explain any difference in the locus counts.” The planner can delegate up to three independent questions per turn to the current model and combine their findings. Subagents can search sources and inspect workspace entries and recorded outputs. Execution stays in the main session.
+
 **Checking and running.** Use `/plan` to review the draft and `/check` to see
 which inputs exist, which will come from an earlier step, and whether each
 standalone executable is available. After you confirm the displayed plan in the conversation, the local executor
@@ -225,6 +224,16 @@ Agents now retain tool results across providers, report cache hits, and fetch pl
 Configure a provider with `/api` (DeepSeek needs only a key), switch models with
 `/model`, and adjust supported thinking levels with `/effort`. The footer shows
 reported cache usage. Use `/usage` for details.
+Use ↑ and ↓ in the main input to recall commands and questions from this session.
+Use `/skills` for family figures, including pan/core accumulation curves. Ask the assistant to read a configured MCP resource or apply a server prompt, or browse servers with `/mcp`. The MCP client reads `~/.config/oggi/mcp.json` or a JSON, JSONC or TOML configuration selected with `OGGI_MCP_CONFIG` and supports stdio, Streamable HTTP and SSE. Use `/mcp resources SERVER` or `/mcp prompts SERVER` to browse a server in the terminal. Other MCP clients can launch `oggi mcp serve` over stdio. Install optional wheel extras with `pip install "oggi[figures,mcp]"`.
+For a labeled matrix, `oggi tbtools-heatmap --matrix counts.tsv -o counts.pdf` uses a running local TBtools-II session.
+Completed family analyses can save a testable hypothesis and its supporting observations alongside the run manifest.
+
+Ask about papers by topic or use `/literature TOPIC` to search Europe PMC and Crossref. Follow up on a DOI to check a claim against article passages, figure captions and tables when available. The composer highlights Markdown as you type. Sent questions and replies render Markdown. Use Ctrl+J to insert a newline.
+
+Send a follow-up with Enter while a turn runs. Ctrl+O expands tool activity and provider-shared thinking inline with each turn. Queued follow-ups keep their own replies. DeepSeek streams this text as it arrives. Use `/save` and `/resume` to keep the conversation, draft and last results in the workspace.
+Ctrl+Z undoes a draft edit and Ctrl+Y redoes it on macOS and Windows.
+After a repeated command sequence, Tab inserts the suggested next command for review. Enter sends it.
 
 Custom Chat Completions and Claude Messages take a base URL and model ID.
 The extended chat catalog uses the [pi-ai SDK](https://github.com/earendil-works/pi/tree/v1.8.0/packages/ai).
@@ -428,18 +437,20 @@ and `--fast-mode` spellings are not accepted.
 
 ### Download plant family inputs
 
+Use `oggi fetch-plant --search "Arabidopsis thaliana pan-genome"` to find papers and dataset candidates. Follow a publication with `--paper-doi` and list deposited files with `--dataset-doi` (Figshare and Edmond).
+
 The bundled `fetch-plant` plugin prepares inputs for `identify`. In the agent,
 ask it to download public data for a named plant and identify a protein family.
 Review the proposed species, Pfam accession and commands before approving.
 
 ```bash
 oggi fetch-plant --species arabidopsis_thaliana --pfam PF00101 -o rbcs_inputs
-oggi identify --manifest rbcs_inputs/assembly_manifest.tsv --hmm rbcs_inputs/family.hmm --ref rbcs_inputs/reference.faa -o rbcs_results
+oggi identify --manifest rbcs_inputs/assembly_manifest.tsv --hmm rbcs_inputs/family.hmm -o rbcs_results
 ```
 
 The plugin retrieves the complete annotated proteome and matching gene
 coordinates from a numbered Ensembl Plants release (default 62), the Pfam
-profile from InterPro and a reviewed same-species reference from UniProt.
+profile from InterPro. Repeat `--reference ACCESSION` to download a selected panel of same-species reviewed UniProt proteins.
 Use `--release` to select a release or `--reference` to request a particular
 reviewed UniProt accession with that Pfam annotation. Each gene contributes its
 longest annotated translation. The input directory retains the source URLs in
@@ -454,14 +465,15 @@ oggi identify --manifest processed/assembly_manifest.tsv \
   -E 1e-5 -e 1e-5 -t 16 -o results/family
 ```
 
-`--hmm` and `--ref` accept comma-separated files. The current selection is the
-intersection across HMM profiles and reference searches for each assembly.
+`--hmm` and `--ref` accept comma-separated files. Candidates must pass every supplied profile file. Optional BLASTP searches record supporting hits. Use `--require-reference` to also require a hit to each reference file.
 It uses HMMER `hmmsearch` and DIAMOND `blastp`. An all-assembly zero-hit result
 is an explicit error.
 
 `-o` is a directory containing `gene_family.fa`,
 `gene_to_assembly.tsv`, and per-assembly search results. It is not a prefix
-producing `<out>.family.fa`. The combined FASTA contains family members only.
+producing `<out>.family.fa`. The combined FASTA contains family members only. `locus_evidence.tsv` records the selection and reference support for every assessed locus.
+
+In `oggi agents`, review literature-backed BLASTP references and add or remove accessions before running. `paper-tables` archives original PMC article tables. `compare-loci` checks a selected column against the member file and per-locus evidence, recording shared, unmatched and unassigned entries. `reference_support.json` gives the three evidence groups and the loci supported by each query alone. Pass `--reference-paper ACCESSION=DOI` to keep a chosen protein’s literature source with the download.
 
 ## Local synteny and the Rust backend
 
@@ -1396,7 +1408,7 @@ checks stage boundaries; the CLI worker additionally enforces process timeouts.
 
 ### Upgrading from v3.0.0
 
-Reinstall the 3.1.6 checkout and run `oggi --version` to verify the installed
+Reinstall the 3.1.8 checkout and run `oggi --version` to verify the installed
 version. To try the new terminal workbench, run `oggi agents --smoke` and
 then `oggi agents` in your analysis directory.
 
@@ -1425,7 +1437,7 @@ an existing source environment.
   `--backend auto`, uses a compatible prebuilt Rust library when available,
   and otherwise uses Python. See the build instructions above.
 - Reinstall the updated checkout in your environment and check that
-  `oggi --version` reports `oggi 3.1.6`.
+  `oggi --version` reports `oggi 3.1.8`.
 
 ### Common issues
 

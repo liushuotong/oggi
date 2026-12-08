@@ -10,8 +10,9 @@ from .member_identification import blast
 
 # Each entry pairs native oggi subcommands with standalone programs for that task.
 GROUPS = {
-    "Input preparation": (("fetch-plant", "reduce"), {}),
-    "Family member identification": (("identify",), member_identification.EXTERNAL),
+    "Figures and integrations": (("family-counts", "figure", "tbtools-heatmap", "mcp"), {}),
+    "Input preparation": (("paper-tables", "fetch-plant", "reduce"), {}),
+    "Family member identification": (("identify", "compare-loci"), member_identification.EXTERNAL),
     "Clustering": (("cluster", "cdhit", "mmseqs"), {}),
     "Orthology": (("orthofinder",), {}),
     "Synteny": (("subcoli", "wgdi", "mcscanx"), synteny.EXTERNAL),
@@ -45,6 +46,13 @@ def command(tool, args):
 
 
 def describe(tool):
+    if tool == "skills" or tool.startswith("skill:"):
+        from oggi.plugins.skills import describe as skill
+        return skill(None if tool == "skills" else tool[6:])
+    if tool == "mcp-servers" or tool.startswith("mcp:"):
+        from oggi.plugins.mcp_tools import servers, invoke
+        import json
+        return json.dumps(list(servers()) if tool == "mcp-servers" else invoke(tool[4:]), ensure_ascii=False)[:24000]
     if tool not in EXTERNAL:
         if tool not in names():
             raise ValueError(f"Unknown tool: {tool}")

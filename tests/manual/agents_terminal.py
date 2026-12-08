@@ -27,6 +27,12 @@ def main():
     stream = pyte.Stream(screen)
     milestones = []
 
+    def visible_lines():
+        # Partial terminal redraws can leave an empty continuation cell from a
+        # double-width character. It takes no extra space in the joined text.
+        return ["".join(screen.buffer[y][x].data for x in range(screen.columns))
+                for y in range(screen.lines)]
+
     def mark(name):
         milestones.append(name)
         print(name, flush=True)
@@ -38,7 +44,7 @@ def main():
                 stream.feed(child.read_nonblocking(65536, timeout=.25))
             except pexpect.TIMEOUT:
                 pass
-            contents = " ".join(" ".join(line.replace("│", " ") for line in screen.display).split())
+            contents = " ".join(" ".join(line.replace("│", " ") for line in visible_lines()).split())
             if predicate(contents):
                 mark(label)
                 return
@@ -53,16 +59,16 @@ def main():
 
     def replied(command, answer):
         def check(contents):
-            # The upstream UI marks user turns with › and leaves replies unprefixed.
+            # The terminal marks user turns with › and leaves replies unprefixed.
             # Exclude the composer and footer, which also show a › prompt.
-            lines = screen.display[:-5]
+            lines = visible_lines()[:-5]
             turns = [i for i, line in enumerate(lines) if line.startswith("› ")]
             return (bool(turns) and lines[turns[-1]].strip() == "› " + command
                     and answer in " ".join(" ".join(lines[turns[-1] + 1:]).split()))
         return check
 
     try:
-        wait("terminal opened", lambda s: args.provider + "/" in s)
+        wait("terminal opened", lambda s: "workspace:" in s and "Ctrl+P menu" in s)
         if args.provider != "api":
             send("/login codex" if args.provider == "codex" else "/login new" if args.new_login else "/login")
             if args.provider == "chatgpt":

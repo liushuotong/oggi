@@ -3,8 +3,8 @@
 With the local channel available, run
 
 ```powershell
-conda create -n oggi-3.1.6 -c ./dist/conda --override-channels oggi=3.1.6
-conda activate oggi-3.1.6
+conda create -n oggi -c ./dist/conda --override-channels oggi=3.1.8
+conda activate oggi
 oggi agents
 ```
 

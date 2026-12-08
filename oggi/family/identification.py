@@ -6,7 +6,7 @@ import shutil
 
 def identification_caculation(hmm_dict, ref_seq_dict, evalue_hmm,
                               evalue_blastp, seq_file, output_dir, assembly,
-                              cpu):
+                              cpu, *, require_reference=False, evidence=None, input_prefix=""):
     """Run hmmsearch + diamond blastp for ONE assembly.
 
     Intermediate files are written into output_dir with the assembly name:
@@ -14,7 +14,7 @@ def identification_caculation(hmm_dict, ref_seq_dict, evalue_hmm,
         <assembly>.<profile>.hmm    (when >1 HMM profiles)
         <assembly>.blastp     (diamond outfmt6, one reference assumed)
         <assembly>.<ref>.blastp     (when >1 reference files)
-    Returns the set of gene IDs shared by every profile/ref search.
+    Each supplied profile file is required. Reference hits provide supporting evidence by default.
     """
     os.makedirs(output_dir, exist_ok=True)
     hits = None
@@ -35,9 +35,12 @@ def identification_caculation(hmm_dict, ref_seq_dict, evalue_hmm,
         s = hmm_results_process(tbl)
         hits = s if hits is None else (hits & s)
 
-    subprocess.run(["diamond", "makedb", "--in", seq_file,
+    if ref_seq_dict:
+        subprocess.run(["diamond", "makedb", "--in", seq_file,
                     "--db", seq_file + ".dmnd",
                     "--threads", str(cpu)], check=True)
+    domain_hits = hits or set()
+    ref_hits = []
     for i in range(len(ref_seq_dict)):
         name = ref_seq_dict[i][0]
         suffix = "" if len(ref_seq_dict) == 1 else "." + name
@@ -52,8 +55,17 @@ def identification_caculation(hmm_dict, ref_seq_dict, evalue_hmm,
                         "--threads", str(cpu),
                         "--max-target-seqs", "0"], check=True)
         s = blastp_results_process(out)
-        hits = s if hits is None else (hits & s)
-    return hits if hits is not None else set()
+        ref_hits.append(s)
+    selected = domain_hits.intersection(*ref_hits) if require_reference else domain_hits
+    if evidence is not None:
+        with open(seq_file) as handle:
+            for record in SeqIO.parse(handle, "fasta"):
+                locus = record.id
+                evidence.writerow([assembly, locus, int(locus in domain_hits),
+                                   sum(locus in ids for ids in ref_hits), len(ref_hits),
+                                   int(locus in selected), "intersection" if require_reference else "profile",
+                                   locus.removeprefix(input_prefix)])
+    return selected
 
 
 def hmm_results_process(hmm_path):
@@ -98,7 +110,7 @@ def identification_extract_seq(id, seq_file, output_file):
 
 def main_identification(assembly_file_dict, hmm_dict, ref_seq_dict,
                         evalue_hmm, evalue_blastp, output_dir, cpu,
-                        bed_by_assembly=None, input_cache_dir=None):
+                        bed_by_assembly=None, input_cache_dir=None, *, require_reference=False, evidence=None, summaries=None):
     """Identify family members per assembly.
 
     Args:
@@ -131,6 +143,7 @@ def main_identification(assembly_file_dict, hmm_dict, ref_seq_dict,
             if os.path.isfile(bed):
                 row["bed"] = bed
         rows.append(row)
+    original_peps = {r["assembly"]:r["pep"] for r in rows}
     rows = prepare_gene_inputs(rows, input_cache_dir or os.path.join(output_dir, ".oggi_unique_ids"))
     assembly_file_dict = [[row["assembly"], row["pep"]] for row in rows]
     os.makedirs(output_dir, exist_ok=True)
@@ -141,10 +154,16 @@ def main_identification(assembly_file_dict, hmm_dict, ref_seq_dict,
     for i in range(len(assembly_file_dict)):
         assembly_name = assembly_file_dict[i][0]
         assembly_fasta = assembly_file_dict[i][1]
+        selection = {"require_reference": require_reference, "evidence": evidence} if require_reference or evidence is not None else {}
+        if evidence is not None and assembly_fasta != original_peps[assembly_name]:
+            selection["input_prefix"] = assembly_name + "_"
         ids = identification_caculation(hmm_dict, ref_seq_dict,
                                         evalue_hmm, evalue_blastp,
                                         assembly_fasta, output_dir,
-                                        assembly_name, cpu)
+                                        assembly_name, cpu, **selection)
+        if summaries is not None:
+            from .reference_support import summarize
+            summaries.append(summarize(assembly_name, hmm_dict, ref_seq_dict, output_dir, ids))
         if not ids:
             print("WARNING: assembly %s: no genes identified" % assembly_name)
             continue
@@ -158,7 +177,7 @@ def main_identification(assembly_file_dict, hmm_dict, ref_seq_dict,
         sorted_id |= ids
 
     if not sorted_id:
-        raise ValueError('no family genes identified in any assembly; inspect HMM/reference intersection and thresholds')
+        raise ValueError('no family genes identified in any assembly; inspect profile hits, selection rule and thresholds')
     family_fasta = os.path.join(output_dir, "gene_family.fa")
     with open(family_fasta, "w") as out:
         for part in family_parts:

@@ -4,7 +4,7 @@ import importlib
 import sys
 
 from . import __version__
-from .plugins import plant_reference
+from .plugins import family_counts, figures, mcp_tools, paper_tables, plant_reference, tbtools
 from .family.command import add_identify_parser
 from .preprocessing import add_reduce_parser
 from .synteny.command import add_mcscanx_parser, add_subcoli_parser
@@ -28,6 +28,12 @@ def add_cluster_parser(sp):
 
 # Shared by the native CLI and the agent planner so they validate identical options.
 NATIVE_PARSERS = {
+    "paper-tables": paper_tables.add_tables,
+    "compare-loci": paper_tables.add_compare,
+    "figure": figures.add_parser,
+    "family-counts": family_counts.add_parser,
+    "tbtools-heatmap": tbtools.add_parser,
+    "mcp": mcp_tools.add_parser,
     plant_reference.COMMAND: plant_reference.add_parser,
     "reduce": add_reduce_parser,
     "identify": add_identify_parser,

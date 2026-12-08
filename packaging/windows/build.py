@@ -72,7 +72,8 @@ def main():
         shutil.copy2(ROOT / "orthofinder_hog/LICENSE", mcl / "COPYING")
         pip = [sys.executable, "-m", "pip"]
         subprocess.run([*pip, "wheel", "--no-deps", "-w", work, ROOT], check=True)
-        wheels = [str(next(work.glob("oggi-*.whl"))), "pyhmmer>=0.12.3,<0.13", "tzdata"]
+        wheels = [str(next(work.glob("oggi-*.whl"))), "pyhmmer>=0.12.3,<0.13", "tzdata",
+                  "mcp>=1.12,<2", "json5>=0.9,<1", "matplotlib>=3.7,<4", "pywin32>=310", "colorama"]
         offline = ["--no-index", "--find-links", args.wheelhouse] if args.wheelhouse else []
         subprocess.run([*pip, "install", "--platform", "win_amd64", "--implementation", "cp",
                         "--python-version", "3.13", "--only-binary=:all:", "--no-compile",

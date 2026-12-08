@@ -1,12 +1,12 @@
 context:
-  version: "3.1.6"
+  version: "3.1.8"
 
 package:
   name: oggi
   version: ${{ version }}
 
 build:
-  number: ${{ 0 if win else 1 }}
+  number: 9
   dynamic_linking:
     binary_relocation: ${{ not linux }}
   script:

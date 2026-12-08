@@ -10,6 +10,60 @@ from oggi.agents.llm import model_selection, provider, settings
 
 
 class ProviderTests(unittest.TestCase):
+    def test_live_activity_before_tool_response_and_cache_trailer(self):
+        observed = threading.Event()
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+
+                def send(chunk):
+                    self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+                    self.wfile.flush()
+
+                send({"choices": [{"delta": {"reasoning_content": "Inspecting the input."}}]})
+                # The server cannot complete until the terminal receives the first event.
+                if not observed.wait(5):
+                    return
+                for part in [{"id": "id1", "function": {"name": "next_action", "arguments": "{"}},
+                             {"function": {"arguments": "}"}}]:
+                    send({"choices": [{"delta": {"tool_calls": [{"index": 0, **part}]}}]})
+                send({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]})
+                send({"choices": [], "usage": {"prompt_cache_hit_tokens": 20, "prompt_cache_miss_tokens": 3}})
+                self.wfile.write(b"data: [DONE]\n\n")
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = threading.Thread(target=server.handle_request)
+            worker.start()
+            notes, usage = [], []
+            def display(note):
+                notes.append(note)
+                observed.set()
+            try:
+                api = {"base_url": f"http://127.0.0.1:{server.server_port}", "api_key": "",
+                       "provider": settings.DEEPSEEK, "model_activity": display,
+                       "observe_usage": lambda a, b: usage.append((a, b))}
+                reply = provider.complete(api, "test", [])
+            finally:
+                worker.join(7)
+        self.assertTrue(requests[0]["stream_options"]["include_usage"])
+        self.assertEqual(notes, ["Inspecting the input."])
+        self.assertEqual(usage, [(20, 3)])
+        self.assertEqual(reply.calls[0]["function"]["arguments"], "{}")
+        self.assertEqual(reply.reasoning_content, notes[0])
+
+    def test_truncated_stream_does_not_submit_partial_tool_call(self):
+        from oggi.agents.llm.http_worker import read_chat_stream
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            read_chat_stream([b'data: {"choices":[{"delta":{"content":"partial"}}]}\n'], lambda _: None)
+
     def test_legacy_profile_switch_and_key_isolation(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}), \
                 patch.object(settings.pi, "catalog", return_value={"google": {"label": "Google", "models": ["test"]}}):
@@ -110,14 +164,36 @@ class ProviderTests(unittest.TestCase):
             original = path.read_bytes()
             events = []
             session = Session(Path(directory), lambda kind, data: events.append((kind, data)))
+            session.snapshot()
+            self.assertEqual(events[-1][1]["model_label"], "DeepSeek · flash")
+            self.assertEqual(events[-1][1]["thinking_effort"], "high")
+            session.turn("/provider")
+            self.assertIn("DeepSeek", events[-1][1]["item"]["text"])
+            self.assertNotIn("pi:", events[-1][1]["item"]["text"])
+            session.turn("/model")
+            self.assertEqual(events[-1][1]["profiles"][settings.DEEPSEEK]["label"], "DeepSeek")
             session.turn("/effort")
             menu = events[-1][1]["completion"]
+            self.assertEqual(menu["items"][menu["selected_index"]]["usage"], "/effort high")
             self.assertEqual([item["usage"] for item in menu["items"]], [
                 "/effort off", "/effort low", "/effort high", "/effort max"])
-            session.turn("/effort high")
+            session.turn("/effort off")
             session.turn("/model pro")
             with self.assertRaises(ValueError):
                 session.turn("/effort invalid")
             restored = Session(Path(directory), lambda *_: None)
-            self.assertEqual((restored.model, restored.effort), ("pro", "high"))
+            self.assertEqual((restored.model, restored.effort), ("pro", "off"))
             self.assertEqual(original, path.read_bytes())
+
+    def test_deepseek_effort_applies_without_tools(self):
+        api = settings.validate("", "flash", "test", settings.DEEPSEEK)
+        reply = json.dumps({"choices": [{"message": {"content": "{}"}}]})
+        with patch.object(provider, "_post_json", return_value=reply) as post:
+            for level in (None, "off", "low", "high", "max"):
+                if level:
+                    api["effort"] = level
+                provider.complete(api, "flash", [{"role": "user", "content": "hello"}])
+                body = post.call_args.args[1]
+                self.assertEqual(body["thinking"]["type"], "disabled" if level == "off" else "enabled")
+                self.assertEqual(body.get("reasoning_effort"), None if level == "off" else level or "high")
+                self.assertNotIn("tool_choice", body)

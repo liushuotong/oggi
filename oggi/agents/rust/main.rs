@@ -116,6 +116,7 @@ fn run_event_loop<B: Backend<Error = io::Error>>(
     app: &mut AppState,
 ) -> io::Result<()> {
     let mut redraw = true;
+    let mut last_second = None;
     loop {
         if let Some(status) = bridge.child.try_wait()? {
             return Err(io::Error::new(
@@ -130,7 +131,9 @@ fn run_event_loop<B: Backend<Error = io::Error>>(
         if app.should_quit {
             return Ok(());
         }
-        if redraw {
+        let elapsed = app.started.map(|time| time.elapsed().as_secs());
+        if redraw || elapsed != last_second {
+            last_second = elapsed;
             terminal.draw(|frame| draw_app(frame, app))?;
             redraw = false;
         }

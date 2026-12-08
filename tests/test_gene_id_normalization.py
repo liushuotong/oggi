@@ -202,10 +202,15 @@ class IdentificationNormalizationTests(GeneInputFixture):
             manifest=str(manifest), hmm='mock.hmm', ref='mock.fa',
             output=str(family), evalue_hmm=1e-5, evalue_blastp=1e-5, threads=1)
 
-        def search(h, r, eh, eb, path, out, assembly, cpu):
+        def search(h, r, eh, eb, path, out, assembly, cpu, **options):
             self.assertIn(assembly + '_g3', fasta_ids(path))
+            Path(out, assembly + '.hmm').write_text(assembly + '_g3 hit\n')
+            Path(out, assembly + '.blastp').write_text('ref ' + assembly + '_g3\n')
             return {assembly + '_g3'}
 
+        ref = self.root / 'ref.fa'
+        ref.write_text('>ref\nMMM\n')
+        identify_args.ref = str(ref)
         with patch.object(gfi, 'identification_caculation', side_effect=search):
             oggi.run_identify(identify_args)
 

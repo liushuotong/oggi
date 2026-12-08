@@ -45,7 +45,7 @@ def use_gene_family_id(gene_to_assembly):
 def get_gene_family_id(identification_result, assembly_file_dict, hmm_dict, ref_seq_dict,
                        evalue_hmm, evalue_blastp, gene_family_seq, cpu):
     gene_to_assembly, sorted_id, seq_path = gfi.main_identification(assembly_file_dict, hmm_dict, ref_seq_dict,
-                                                        evalue_hmm, evalue_blastp, gene_family_seq, cpu)
+                                                        evalue_hmm, evalue_blastp, gene_family_seq, cpu, require_reference=True)
     # gene -> assembly table
     gene_df = pd.DataFrame(sorted(gene_to_assembly.items()),
                            columns=["gene_ID", "assembly_ID"])
