@@ -46,6 +46,7 @@ def _schema():
                 "find":{"path":string, "patterns":strings}, "result":{"path":string}, "check":{"steps":steps}, "plan":{"text":string, "steps":steps}}
     variants.update({action: {"text": string} for action in ("ask", "explain", "hold", "decline")})
     variants["approve"] = {"review_id": string}
+    variants["workflow"] = {"text": string, "args": strings}
     variants["delegate"] = {"tasks": strings}
     return _object({"response":{"anyOf":[_object({"action":{"type":"string","enum":[action]}, **fields})
                                         for action, fields in variants.items()]}})

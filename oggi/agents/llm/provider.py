@@ -47,7 +47,9 @@ def completion(mode, messages, model, cancel, *, api=None):
         return codex_cli.completion(messages, model, cancel)
     if mode == "chatgpt":
         from . import chatgpt
-        return chatgpt.completion(messages, model, cancel)
+        return chatgpt.completion(messages, model, cancel, effort=(api or {}).get("effort", "default"),
+                                  observe_usage=(api or {}).get("observe_usage"),
+                                  cache_key=(api or {}).get("cache_key"))
     if mode != "api":
         raise ValueError(f"Unavailable provider: {mode}")
     if api is None:

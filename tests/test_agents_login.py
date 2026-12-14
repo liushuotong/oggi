@@ -120,6 +120,83 @@ class AgentLoginTests(unittest.TestCase):
         self.assertNotIn("test-refresh", transcript)
         self.assertEqual((self.root/"config/oggi/agents/chatgpt.json").stat().st_mode & 0o777, 0o600)
 
+    def test_identity_allows_small_clock_skew_but_rejects_expiry_and_wrong_nonce(self):
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from oggi.agents.llm import chatgpt_auth as auth
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwk = dict(json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())), kid="test", alg="RS256")
+        now = int(time.time())
+
+        def verify(**changes):
+            claims = {"iss": auth.ISSUER, "aud": "app", "sub": "person-1", "nonce": "expected",
+                      "iat": now + 5, "exp": now + 300, **changes}
+            token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "test"})
+            with patch.object(auth, "open_request", return_value=io.BytesIO(json.dumps({"keys": [jwk]}).encode())):
+                return auth._identity(token, "app", "expected")
+
+        self.assertEqual(verify()["sub"], "person-1")
+        with self.assertRaisesRegex(ValueError, "system clock"):
+            verify(iat=now + 120)
+        with self.assertRaisesRegex(ValueError, "Could not verify"):
+            verify(iat=now - 60, exp=now - 1)
+        with self.assertRaisesRegex(ValueError, "Could not verify"):
+            verify(nonce="stale")
+
+    def test_chatgpt_picker_and_effort_reach_responses(self):
+        self.save_test_connection()
+        sent = []
+        catalog = {"models": [
+            {"slug": "first", "visibility": "list", "display_name": "First model",
+             "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}]},
+            {"slug": "hidden", "visibility": "hide"},
+            {"slug": "second", "visibility": "list", "supported_reasoning_levels": ["low", "max"]}]}
+
+        def service(opener, req, *args, **kwargs):
+            if req.full_url == "https://api.openai.com/v1/models":
+                return io.BytesIO(json.dumps(catalog).encode())
+            self.assertEqual(req.full_url, "https://api.openai.com/v1/responses")
+            sent.append(json.loads(req.data))
+            return io.BytesIO(b'data: {"type":"response.output_text.delta","delta":"ok"}\n\n'
+                              b'data: {"type":"response.completed","response":{"status":"completed",'
+                              b'"usage":{"input_tokens":80,"input_tokens_details":{"cached_tokens":24}}}}\n\n')
+
+        def menu(command):
+            session.turn(command)
+            event, payload = self.events[-1]
+            self.assertEqual(event, "command_palette_update")
+            return payload["completion"]
+
+        with patch("urllib.request.OpenerDirector.open", service):
+            session = self.session()
+            session.turn("/provider chatgpt")
+            session.api["provider"] = "pi:deepseek"
+            self.assertEqual([i["usage"] for i in menu("/effort")["items"]],
+                             ["/effort default", "/effort low", "/effort high"])
+            session.turn("/effort high")
+            session.turn("/model")
+            self.assertEqual(self.events[-1][1]["provider"], "chatgpt")
+            models = session.chatgpt_models(refresh=True)
+            self.assertEqual(list(models), ["first", "second"])
+            self.assertEqual(models["first"]["label"], "First model")
+            session.use_chatgpt_model("second")
+            self.assertEqual(session.effort, "default")
+            with self.assertRaisesRegex(ValueError, "Available"):
+                session.turn("/effort high")
+            session.turn(menu("/effort")["items"][-1]["insert_text"])
+            self.assertEqual(menu("/effort")["selected_index"], 2)
+            session.turn("hello")
+            self.assertEqual(sent[-1]["model"], "second")
+            self.assertEqual(sent[-1]["reasoning"], {"effort": "max"})
+            self.assertEqual(session.model_context.last_usage, (24, 56))
+            session.turn("/effort default")
+            session.turn("again")
+            self.assertNotIn("reasoning", sent[-1])
+            session.turn("/model first")
+            self.assertEqual(session.effort, "high")
+            session.turn("/provider api")
+            self.assertEqual(session.deepseek_effort, "high")
+
     def test_oggi_plan_uses_streamed_responses_and_requires_completion(self):
         self.save_test_connection()
         complete = True
@@ -129,7 +206,9 @@ class AgentLoginTests(unittest.TestCase):
             data = json.loads(req.data)
             self.assertTrue(data["stream"])
             self.assertFalse(data["store"])
-            self.assertIn("instructions", data)
+            self.assertNotIn("instructions", data)
+            self.assertEqual(data["input"][0]["role"], "developer")
+            self.assertTrue(data["prompt_cache_key"].startswith("oggi-"))
             self.assertTrue(all(m["role"] != "system" for m in data["input"]))
             delta = {"type":"response.output_text.delta", "delta":json.dumps({"action":"reply","text":"via OGGI"})}
             sse = "data: " + json.dumps(delta) + "\n\n"
@@ -145,6 +224,30 @@ class AgentLoginTests(unittest.TestCase):
             complete = False
             with self.assertRaisesRegex(ValueError, "complet"):
                 session.turn("test again")
+
+    def test_chatgpt_prefix_stays_stable_across_plan_workflow_and_chat(self):
+        self.save_test_connection()
+        sent = []
+        def open_https(opener, req, *args, **kwargs):
+            data = json.loads(req.data)
+            sent.append(data)
+            delta = {"type": "response.output_text.delta", "delta": json.dumps({"action": "reply", "text": "ok"})}
+            sse = "data: " + json.dumps(delta) + "\n\n"
+            sse += 'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":64}}}}\n\n'
+            return io.BytesIO(sse.encode())
+        with patch("urllib.request.OpenerDirector.open", open_https):
+            session = self.session()
+            session.turn("/provider chatgpt")
+            session.turn("/model eligible-model")
+            session.turn("/plan Outline RBCS analysis")
+            session.turn("/workflow Draft RBCS steps")
+            session.turn("/plan off")
+            session.turn("Summarize")
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(len({d["input"][0]["content"] for d in sent}), 1)
+        self.assertEqual(len({d["prompt_cache_key"] for d in sent}), 1)
+        self.assertEqual([json.loads(d["input"][-1]["content"])["turn_mode"] for d in sent],
+                         ["plan", "workflow", "chat"])
 
     def test_local_codex_login_uses_plan_without_api_keys_and_does_not_run_it(self):
         fake = self.root / "codex"

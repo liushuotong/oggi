@@ -4,11 +4,12 @@ import os
 from pathlib import Path
 import shlex
 import threading
+from uuid import uuid4
 
-from . import replies
+from . import checkpoint, replies
 from ..analysis_dag.plan import display, step, validate
 from ..analysis_dag.readiness import describe_readiness, inspect_plan
-from ..analysis_dag.recipes import recipe
+from ..analysis_dag.recipes import is_template, recipe
 from ..llm import model_selection, settings
 from ..llm.context import ModelContext
 from ..execution.executor import execute
@@ -17,8 +18,12 @@ from ..tools import registry as tools
 from ..llm.provider import MODES, default_mode
 
 COMMANDS = {
+    "workspace": "Browse folders and conversations",
+    "cd": "Move this conversation to a directory: /cd PATH or /cd -",
+    "pwd": "Show the current workspace path",
     "save": "Save this conversation, draft and last results in this workspace",
-    "resume": "Restore this workspace’s saved conversation and draft",
+    "resume": "Search conversations in the current workspace",
+    "new": "Start a fresh conversation in this workspace",
     "skills": "List analysis and figure skills or read /skills NAME",
     "mcp": "Browse MCP tools, resources and prompts",
     "literature": "Search papers by topic or title",
@@ -27,9 +32,9 @@ COMMANDS = {
     "md": "Read a local Markdown file: /md PATH",
     "tools": "List oggi commands and standalone tools",
     "help": "Show available commands or /help TOOL",
-    "workflow": "Draft family, phylogeny or combined workflow",
+    "workflow": "Turn a goal or the current plan into an oggi workflow",
     "add": "Append a step using native arguments",
-    "plan": "Show the draft and exact commands",
+    "plan": "Enter planning mode, review a draft or start with /plan TASK",
     "check": "Check declared inputs, step dependencies and direct tools",
     "run": "Execute the displayed draft",
     "results": "Inspect the latest run or preview a completed output with /results PATH",
@@ -53,7 +58,7 @@ def command_candidates(prefix=""):
     for name, description in COMMANDS.items():
         if not name.startswith(prefix):
             continue
-        takes_args = name in {"md", "workflow", "add", "provider", "literature"}
+        takes_args = name in {"md", "add", "provider", "literature", "cd"}
         candidates.append({"name": name, "description": description, "usage": "/" + name,
                            "insert_text": "/" + name + (" " if takes_args else ""),
                            "action_on_enter": "insert" if takes_args else "execute"})
@@ -63,6 +68,11 @@ def command_candidates(prefix=""):
 class Session:
     def __init__(self, workspace, emit, mode=None):
         self.workspace = workspace
+        self.session_id = uuid4().hex
+        self.conversation_title = ""
+        self.workspace_states = {}
+        self.plan_mode = False
+        self.last_reply = ""
         self.emit = emit
         self.steps = []
         self.draft_requests = []
@@ -96,6 +106,7 @@ class Session:
         self.models = {"api": self.api["model"],
                        "chatgpt": os.environ.get("OGGI_CHATGPT_MODEL", ""),
                        "codex": os.environ.get("OGGI_CODEX_MODEL", "")}
+        self.chatgpt_catalog = {}
         self.run_state = ("", "")
         self.run_steps = []
         self.result = None
@@ -104,12 +115,44 @@ class Session:
     @property
     def effort(self):
         provider = self.api.get("provider", "openai")
-        if provider == settings.DEEPSEEK:
+        if self.mode == "api" and provider == settings.DEEPSEEK:
             return self.deepseek_effort
-        return self.model_efforts.get(self.effort_key(), "default")
+        level = self.model_efforts.get(self.effort_key(), "default")
+        if self.mode == "chatgpt" and self.model in self.chatgpt_catalog:
+            if level not in self.chatgpt_catalog[self.model]["levels"]:
+                return "default"
+        return level
 
     def effort_key(self):
+        if self.mode != "api":
+            return json.dumps([self.mode, self.model])
         return json.dumps([self.api.get("provider", "openai"), self.api.get("base_url", ""), self.model])
+
+    def effort_menu(self, values, hints):
+        current = self.effort
+        items = []
+        for value in values:
+            text = f"/effort {value}"
+            hint = hints.get(value, "")
+            if value == current:
+                hint = "current" + (" · " + hint if hint else "")
+            items.append({"usage": text,
+                          "description": "  " + hint if hint else "",
+                          "insert_text": text, "action_on_enter": "execute"})
+        self.emit("command_palette_update", {"completion": {"items": items,
+                  "selected_index": values.index(current) if current in values else 0}})
+
+    def chatgpt_models(self, *, refresh=False):
+        if refresh or not self.chatgpt_catalog:
+            from ..llm.chatgpt import model_catalog
+            self.chatgpt_catalog = model_catalog()
+        return self.chatgpt_catalog
+
+    def use_chatgpt_model(self, model):
+        if model not in self.chatgpt_catalog:
+            raise ValueError("Select a model from the current ChatGPT list.")
+        self.models["chatgpt"] = model
+        self.select("chatgpt")
 
     def say(self, text, role="agent", *, markdown=False, context_text=None):
         self.history.append({"role": "user" if role == "user" else "assistant", "content": text})
@@ -137,7 +180,11 @@ class Session:
         self.models[self.mode] = value
 
     def reset_context(self):
+        self.conversation_title = ""
+        if self.history:
+            self.session_id = uuid4().hex
         self.history.clear()
+        self.last_reply = ""
         self.model_context = ModelContext(self.model_context.progress, self.model_context.usage_changed,
                                           self.model_context.thinking_changed, self.model_context.stage_changed)
         self.review_id = None
@@ -163,6 +210,42 @@ class Session:
                            "status": self.run_steps[i][1] if same_draft else "pending"}
                           for i, s in enumerate(self.steps)]}
 
+    def change_workspace(self, name):
+        """Move the conversation, keeping relative paths and run records local to each folder."""
+        if self.run_state[1] == "running":
+            raise ValueError("Wait for the current run to finish before switching workspaces.")
+        if name == "-":
+            if not self.workspace_states:
+                raise ValueError("No previous workspace in this session.")
+            target = next(reversed(self.workspace_states))
+        else:
+            if len(name) >= 2 and name[0] in ("'", '"') and name[-1] == name[0]:
+                name = name[1:-1]
+            elif os.name == "posix":
+                name = name.replace("\\ ", " ")
+            if not name:
+                raise ValueError("Use /cd PATH or /workspace to choose a folder.")
+            target = self.workspace / Path(name).expanduser()
+        try:
+            target = target.resolve(strict=True)
+            with os.scandir(target):
+                pass
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"Cannot open workspace {target}: {exc}") from exc
+        current = self.workspace.resolve()
+        if target == current:
+            self.notice(f"Already in {target}")
+            return
+        self.workspace_states[current] = (
+            self.steps, self.draft_requests, self.result, self.run_steps, self.run_state, self.last_reply)
+        self.workspace = target
+        self.steps, self.draft_requests, self.result, self.run_steps, self.run_state, self.last_reply = (
+            self.workspace_states.pop(target, ([], [], None, [], ("", ""), "")))
+        self.review_id = None
+        self.snapshot()
+        checkpoint.autosave(self)
+        self.notice(f"Workspace · {target}" + ("   /plan to review the saved draft" if self.steps else ""))
+
     def update_run(self, manifest, record):
         self.run_state = (manifest.parent.name, record["status"])
         self.run_steps = [(step, item["status"]) for step, item in zip(self.steps, record["steps"])]
@@ -179,9 +262,10 @@ class Session:
         label_model = self.model or ("unconfigured" if self.mode == "api" else "default")
         provider = self.api.get("provider", "openai")
         display_name = settings.provider_label(provider) if self.mode == "api" else self.mode
-        self.emit("state_snapshot", {"session": {"name": str(label)}, "commands": command_candidates(),
-                  "model_label": f"{display_name} · {label_model}",
-                  "thinking_effort": self.effort if self.mode == "api" and self.model else "",
+        self.emit("state_snapshot", {"session": {"name": str(label), "workspace": str(self.workspace), "session_id": self.session_id,
+                                                "home": str(home)}, "commands": command_candidates(),
+                  "model_label": f"{display_name} · {label_model}", "plan_mode": self.plan_mode,
+                  "thinking_effort": self.effort if self.mode in ("api", "chatgpt") and self.model else "",
                   "cache_usage": self.model_context.usage(),
                   "active_model_profile_id": f"{name}/{label_model}", "planbox": self.planbox(),
                   "selected_run_id": run_id, "run_status": status,
@@ -202,15 +286,30 @@ class Session:
         self.review_id = str(self.review_number)
         self.say(text + "\nProceed with this plan?", context_text="Proceed with the displayed current plan?")
 
-    def converse(self, message, *, allow_run=True):
+    def converse(self, message, *, allow_run=True, plan_only=False, workflow=False):
         online = self.mode != "api" or bool(self.model)
+        plan_only = plan_only or (self.plan_mode and self.review_id is None)
+        if plan_only:
+            self.review_id = None
+            if not online:
+                self.notice("Planning needs a model. Use /login or /api, then retry /plan TASK.")
+                return
+            allow_run = False
         if online:
             from .planner import converse
             recent = [{**m, "content": m["content"][:4000]} for m in self.history[-13:-1]]
+            options = {**self.api, "effort": self.effort} if self.mode == "api" else None
+            if self.mode == "chatgpt":
+                if not self.model:
+                    self.model = next(iter(self.chatgpt_models()))
+                    self.snapshot()
+                options = {"effort": self.effort, "cache_key": f"oggi-{self.session_id}"}
             answer, decision = converse(message, recent, self.steps, self.workspace,
                                         self.model, self.result, self.cancel,
-                                        {**self.api, "effort": self.effort} if self.mode == "api" else None,
-                                        review_id=self.review_id, mode=self.mode, context=self.model_context)
+                                        options,
+                                        review_id=self.review_id, mode=self.mode, context=self.model_context,
+                                        plan_only=plan_only, workflow=workflow,
+                                        previous_reply=self.last_reply if workflow else "")
         else:
             decision = replies.plain_reply(message)
             answer = ""
@@ -241,12 +340,16 @@ class Session:
         self.review_id = None
         if decision == "decline":
             self.steps = []
+            self.last_reply = ""
             self.draft_requests.clear()
             self.emit("planbox_update", self.planbox())
             answer = answer or "Draft cancelled."
+        if answer and decision is None:
+            self.last_reply = answer
         if answer:
             self.say(answer, markdown=True)
         if isinstance(decision, list):
+            self.last_reply = ""
             if not self.steps:
                 self.draft_requests.clear()
             self.draft_requests.append(message[:4000])
@@ -257,12 +360,78 @@ class Session:
             self.say("No plan is awaiting execution.")
 
     def turn(self, message, *, allow_run=True):
-        if message.strip() in {"/save", "/resume"}:
-            from . import checkpoint
-            if message.strip() == "/save":
-                self.notice(f"Saved session to {checkpoint.save(self)}")
+        command = message.split(maxsplit=1)[:1]
+        if not command:
+            return
+        before = len(self.history)
+        try:
+            self._turn(message, allow_run=allow_run)
+        finally:
+            if command[0] not in {"/new", "/resume"} and (len(self.history) > before or command[0] == "/plan"):
+                checkpoint.autosave(self)
+
+    def _turn(self, message, *, allow_run=True):
+        parts = message.strip().split(maxsplit=1)
+        command = parts[0] if parts else ""
+        task = parts[1] if len(parts) == 2 else ""
+        if command == "/plan" and task == "off":
+            self.plan_mode = False
+            self.snapshot()
+            self.notice("Planning mode off. Your draft is still available.")
+            return
+        if command == "/plan" or (command == "/workflow" and not is_template(task)):
+            if command == "/workflow" and not task:
+                if self.steps:
+                    self.show_plan()
+                    return
+                if not self.last_reply:
+                    self.notice("Use /workflow TASK or choose a built-in template.\n" + EXAMPLE)
+                    return
+                task = "Turn the previous response into an oggi workflow in the same language."
+            self.plan_mode = True
+            self.snapshot()
+            if task:
+                # Keep prose intact, including quotes and multiline requests.
+                self.say(message, "user")
+                self.converse(task, plan_only=True, workflow=command == "/workflow")
+            elif self.steps:
+                self.show_plan()
+            elif self.last_reply:
+                self.emit("transcript_delta", {"item": {"role": "agent", "item_type": "markdown",
+                                                         "text": self.last_reply}})
+                self.notice("Plan mode · Refine the previous reply or use /workflow to draft commands. /plan off exits.")
             else:
-                self.notice(f"Restored session from {checkpoint.resume(self)}")
+                self.notice("Plan mode · Describe your goal or use /plan TASK. /plan off exits.")
+            return
+        if parts[:1] in (["/workspace"], ["/cd"]):
+            if len(parts) == 2:
+                self.change_workspace(parts[1])
+            else:
+                recent = dict.fromkeys([*reversed(self.workspace_states), *checkpoint.recent_workspaces()])
+                recent.pop(self.workspace.resolve(), None)
+                self.emit("workspace_open", {"path": str(self.workspace), "home": str(Path.home()),
+                          "recent": [str(p) for p in recent][:10]})
+            return
+        if message.strip() in {"pwd", "/pwd"}:
+            self.notice(str(self.workspace))
+            return
+        if message.strip() == "/save":
+            self.notice(f"Saved session to {checkpoint.save(self)}")
+            return
+        if command == "/new":
+            checkpoint.switch(self, self.workspace, "new")
+            return
+        if command == "/resume":
+            if not task:
+                self.emit("chats_open", checkpoint.choices(self.workspace, self.session_id))
+            else:
+                if task == "--last":
+                    choices = checkpoint.choices(self.workspace)["chats"]
+                    if not choices:
+                        self.notice("No conversations in this workspace yet.")
+                        return
+                    task = choices[0]["id"]
+                checkpoint.switch(self, self.workspace, task)
             return
         if message.strip() == "/literature":
             self.notice("Usage: /literature TOPIC or PAPER TITLE")
@@ -291,16 +460,28 @@ class Session:
             self.emit("markdown_document", {"title": str(path), "text": text})
             return
         if message.split(maxsplit=1)[:1] == ["/effort"]:
-            if self.mode != "api" or not self.model:
-                raise ValueError("Select a model with /api first.")
-            provider = self.api.get("provider", "openai")
             parts = message.strip().split()
-            levels = settings.effort_levels(provider, self.model)
+            hints = {}
+            if self.mode == "chatgpt":
+                provider = "chatgpt"
+                catalog = self.chatgpt_models()
+                if not self.model:
+                    self.model = next(iter(catalog))
+                    self.snapshot()
+                if self.model not in catalog:
+                    raise ValueError("Choose an available ChatGPT model with /model first.")
+                info = catalog[self.model]
+                levels = info["levels"]
+                hints["default"] = f"{self.model} · {info['default'] or 'automatic'}"
+            elif self.mode == "api" and self.model:
+                provider = self.api.get("provider", "openai")
+                levels = settings.effort_levels(provider, self.model)
+            elif self.mode == "codex":
+                raise ValueError("The Codex CLI controls effort in this mode. Use /provider chatgpt for the ChatGPT picker.")
+            else:
+                raise ValueError("Select a model with /api first.")
             if len(parts) == 1:
-                choices = [{"usage": "/effort " + level, "description": "current" if level == self.effort else "",
-                            "insert_text": "/effort " + level, "action_on_enter": "execute"} for level in levels]
-                self.emit("command_palette_update", {"completion": {"items": choices,
-                                                                    "selected_index": levels.index(self.effort) if self.effort in levels else 0}})
+                self.effort_menu(levels, hints)
             elif len(parts) == 2 and parts[1] in levels:
                 if provider == settings.DEEPSEEK:
                     settings.write_private(settings.config_path().with_name("deepseek-effort.json"), parts[1])
@@ -309,7 +490,7 @@ class Session:
                     self.model_efforts = {**settings.model_efforts(), self.effort_key(): parts[1]}
                     settings.write_private(settings.config_path().with_name("model-efforts.json"), self.model_efforts)
                 self.snapshot()
-                self.say("Thinking effort: " + self.effort)
+                self.notice("Thinking effort: " + self.effort)
             else:
                 raise ValueError("Available /effort levels: " + ", ".join(levels))
             return
@@ -320,16 +501,16 @@ class Session:
         if message.strip() == "/usage":
             self.say(self.model_context.usage_text())
             return
-        if message.strip() == "/model" and self.mode == "api":
-            self.emit("api_open", model_selection.menu(self.api.get("provider", "openai"), self.model))
+        if message.strip() == "/model":
+            active = self.api.get("provider", "openai") if self.mode == "api" else self.mode
+            self.emit("api_open", model_selection.menu(active, self.models["api"],
+                                                       chatgpt_model=self.models["chatgpt"]))
             return
         if message.split(maxsplit=1)[:1] == ["/api"]:
             self.emit("api_open", settings.form(self.api.get("provider", "openai"), self.models["api"]))
             return
-        self.say(message, "user")
-        if message.strip() in {"pwd", "/pwd"}:
-            self.say(str(self.workspace))
-            return
+        if command not in {"/login", "/logout", "/account", "/model", "/provider", "/quit", "/exit"}:
+            self.say(message, "user")
         if not message.startswith("/"):
             self.converse(message, allow_run=allow_run)
             return
@@ -347,10 +528,8 @@ class Session:
         elif name == "tools":
             self.say(tools.catalog())
         elif name == "workflow":
-            if not args:
-                self.say(EXAMPLE)
-                return
             self.steps = validate(recipe(args))
+            self.last_reply = ""
             self.draft_requests.clear()
             self.show_plan()
         elif name == "add":
@@ -364,6 +543,7 @@ class Session:
                 stdout = args[-1]
                 args = args[:-2]
             self.steps.extend(validate([step(args[0], args[1:], stdout=stdout)]))
+            self.last_reply = ""
             self.show_plan()
         elif name == "login":
             if args == ["codex"]:
@@ -376,6 +556,10 @@ class Session:
                 raise ValueError("Use /login, /login again, /login new, or /login codex.")
             self.select("chatgpt")
             notice = chatgpt_auth.login(args[0] if args else "", self.notice, self.cancel)
+            self.chatgpt_catalog = {}
+            if args == ["new"]:
+                self.model = os.environ.get("OGGI_CHATGPT_MODEL", "")
+                self.snapshot()
             self.reset_context()
             self.notice(notice)
         elif name == "account":
@@ -389,6 +573,9 @@ class Session:
             notice = chatgpt_auth.account(args[0] if args else None)
             if args:
                 self.select("chatgpt")
+                self.chatgpt_catalog = {}
+                self.model = os.environ.get("OGGI_CHATGPT_MODEL", "")
+                self.snapshot()
                 self.reset_context()
             self.notice(notice)
         elif name == "logout":
@@ -396,6 +583,7 @@ class Session:
             if args or self.mode != "chatgpt":
                 raise ValueError("/logout disconnects only OGGI's own ChatGPT account; choose /provider chatgpt first.")
             self.notice(chatgpt_auth.logout())
+            self.chatgpt_catalog = {}
             self.reset_context()
         elif name == "provider":
             if len(args) > 1:
@@ -412,23 +600,25 @@ class Session:
                 self.api = model_selection.activate(self.api.get("provider", "openai"), args[0])
                 self.model = self.api["model"]
             elif self.mode == "chatgpt" and args == ["list"]:
-                from ..llm.chatgpt import models
-                self.say("\n".join(models()))
+                self.notice("\n".join(self.chatgpt_models(refresh=True)))
                 return
             elif args:
+                if len(args) != 1:
+                    raise ValueError("Use /model or /model MODEL_ID.")
                 self.model = args[0]
             self.snapshot()
             self.notice(f"Provider: {self.mode}. Model: {self.model or 'default'}.")
-        elif name == "plan":
-            self.show_plan()
         elif name == "check":
             self.say(describe_readiness(inspect_plan(self.steps, self.workspace)) if self.steps else "No pending steps.")
         elif name == "clear":
             self.steps = []
+            self.last_reply = ""
             self.draft_requests.clear()
             self.show_plan()
         elif name == "run":
-            if allow_run:
+            if not self.steps:
+                self.notice("No executable steps yet. Use /workflow to draft commands first.")
+            elif allow_run and (not self.plan_mode or self.review_id is not None):
                 self.run_plan()
             else:
                 self.show_plan()
@@ -445,6 +635,9 @@ class Session:
             raise ValueError(f"Unknown command /{name}. Use /help.")
 
     def run_plan(self):
+        if self.plan_mode:
+            self.plan_mode = False
+            self.snapshot()
         self.review_id = None
         def progress(text):
             self.emit("progress_delta", {"message": text})
@@ -467,7 +660,7 @@ class Session:
             from .interpretation import interpret
             try:
                 interpret(self)
-            except (OSError, ValueError, RuntimeError) as exc:
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, IndexError) as exc:
                 self.notice(f"Analysis completed. Interpretation unavailable: {exc}")
         if record["status"] == "completed":
             self.draft_requests.clear()

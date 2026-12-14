@@ -27,7 +27,7 @@ fn undo_and_redo_restore_paste_and_cursor_as_one_edit() {
 #[test]
 fn input_history_restores_unicode_draft_and_cursor() {
     let mut history = crate::state::InputHistory::default();
-    for entry in ["/plan", "查一下基因组"] {
+    for entry in ["/plan", "查一下基因组", "/api private-value"] {
         history.record(entry.to_owned());
     }
     let (mut text, mut cursor) = ("未写完".to_owned(), 1);
@@ -340,6 +340,21 @@ fn deepseek_setup_focuses_key_and_picker_replaces_retired_models() {
     let mut picker = crate::api::ApiForm::new(&data);
     picker.update_models(&json!({"provider":"pi:deepseek","models":["flash","pro"]}));
     assert_eq!(picker.model_matches(), vec!["flash", "pro"]);
+}
+
+#[test]
+fn chatgpt_picker_filters_labels_and_submits_only_listed_ids() {
+    let data = json!({"provider":"chatgpt","model_only":true,"order":["chatgpt"],
+        "profiles":{"chatgpt":{"label":"ChatGPT","model":"m2","models":[]}}});
+    let mut picker = crate::api::ApiForm::new(&data);
+    picker.picking = false;
+    picker.update_models(&json!({"provider":"chatgpt","models":["m1","m2"],
+        "labels":{"m1":"First model","m2":"Second model"}}));
+    assert_eq!(picker.model_matches(), vec!["m2", "m1"]);
+    picker.insert("first");
+    assert_eq!(picker.model_matches(), vec!["m1"]);
+    picker.insert("x");
+    assert!(picker.model_matches().is_empty());
 }
 
 #[test]

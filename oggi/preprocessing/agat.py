@@ -31,13 +31,15 @@ def wrap_fasta_for_agat(src, dst, width=60):
     return dst
 
 
-def _cleanup_agat_logs():
-    """Remove AGAT log/tmp directories from the current working directory.
-    AGAT creates them next to wherever the pipeline is run."""
-    for pat in ("agat_log_*", "agat_tmp_*"):
-        for d in glob.glob(os.path.join(os.getcwd(), pat)):
-            if os.path.isdir(d):
-                shutil.rmtree(d, ignore_errors=True)
+def _agat_logs():
+    return {d for pat in ("agat_log_*", "agat_tmp_*")
+            for d in glob.glob(os.path.join(os.getcwd(), pat)) if os.path.isdir(d)}
+
+
+def _cleanup_agat_logs(previous):
+    """Leave folders from earlier runs untouched."""
+    for path in _agat_logs() - previous:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def run_agat(cmd, shell=False, quiet=False):
@@ -55,6 +57,7 @@ def run_agat(cmd, shell=False, quiet=False):
         if not perl or not script:
             raise FileNotFoundError('AGAT requires perl and %s on PATH' % cmd[0])
         cmd = [perl, script] + list(cmd[1:])
+    previous = _agat_logs()
     try:
         if quiet:
             subprocess.run(cmd, shell=shell, check=True,
@@ -67,7 +70,7 @@ def run_agat(cmd, shell=False, quiet=False):
         if quiet and exc.stdout:
             print(exc.stdout)
         raise
-    _cleanup_agat_logs()
+    _cleanup_agat_logs(previous)
 
 
 def sub_collinearity_gff_process(gff_file, seq_file):
@@ -75,31 +78,17 @@ def sub_collinearity_gff_process(gff_file, seq_file):
     seq_base_name = os.path.splitext(os.path.basename(seq_file))[0]
     gff_base_name = os.path.splitext(os.path.basename(gff_file))[0]
 
-    # step 1: get longest transcript for each gene
-    cmd_keep_longest = f"agat_sp_keep_longest_isoform.pl --gff {gff_file} \
-        -o {gff_base_name}.gff"
-
-    # step 2: extract cds (cDNA) from gff (wrap the genome fasta first:
-    # AGAT's Bio::DB::Fasta cannot index unwrapped lines >= 65536 chars)
+    gff = f"{gff_base_name}.gff"
+    run_agat(["agat_sp_keep_longest_isoform.pl", "--gff", gff_file, "-o", gff])
     fasta_in = wrap_fasta_for_agat(seq_file, f"{seq_base_name}.wrapped.fa")
-    cmd_ex_cds = f"agat_sp_extract_sequences.pl --gff {gff_base_name}.gff \
-        --fasta {fasta_in} -o {seq_base_name}.cds --cdna"
-
-    # step 3: protein directly with -p (AGAT v1.7 dropped the separate
-    # agat_sp_translate_sequences.pl script)
-    cmd_cds2pep = f"agat_sp_extract_sequences.pl --gff {gff_base_name}.gff \
-        --fasta {fasta_in} -o {seq_base_name}.pep -p"
-
-    # step 4: gff to bed
-    cmd_gff2bed = f"agat_convert_sp_gff2bed.pl --gff {gff_base_name}.gff \
-        -o {gff_base_name}.bed"
-
-    run_agat(cmd_keep_longest, shell=True)
-    run_agat(cmd_ex_cds, shell=True)
-    run_agat(cmd_cds2pep, shell=True)
-    if fasta_in != seq_file and os.path.exists(fasta_in):
-        os.remove(fasta_in)
-    run_agat(cmd_gff2bed, shell=True)
+    try:
+        extract = ["agat_sp_extract_sequences.pl", "--gff", gff, "--fasta", fasta_in]
+        run_agat([*extract, "-o", f"{seq_base_name}.cds", "--cdna"])
+        run_agat([*extract, "-o", f"{seq_base_name}.pep", "-p"])
+    finally:
+        if fasta_in != seq_file and os.path.exists(fasta_in):
+            os.remove(fasta_in)
+    run_agat(["agat_convert_sp_gff2bed.pl", "--gff", gff, "-o", f"{gff_base_name}.bed"])
 
     return f"{gff_base_name}.gff", f"{seq_base_name}.cds", f"{seq_base_name}.pep", f"{gff_base_name}.bed"
 

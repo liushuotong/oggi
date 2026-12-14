@@ -12,6 +12,31 @@ pub(crate) fn handle_key(
     if key.kind == crossterm::event::KeyEventKind::Release {
         return Ok(());
     }
+    if let Some(chats) = &mut app.chats {
+        match key.code {
+            KeyCode::Esc | KeyCode::Left => app.chats = None,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => app.chats = None,
+            _ => {
+                if let Some(selection) = chats.key(key) {
+                    bridge.send("switch_chat", selection)?;
+                    app.chats = None;
+                    app.folders = None;
+                }
+            }
+        }
+        return Ok(());
+    }
+    if let Some(picker) = &mut app.folders {
+        use crate::workspace::Action;
+        match picker.key(key) {
+            Action::Stay => {}
+            Action::Close => app.folders = None,
+            Action::Choose(path) => {
+                bridge.send("list_chats", json!({"path": path}))?;
+            }
+        }
+        return Ok(());
+    }
     if let Some(doc) = app.document.as_mut() {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => app.document = None,
@@ -139,6 +164,16 @@ pub(crate) fn handle_key(
 }
 
 fn suggest(app: &mut AppState) {
+    if let Some(arg) = app.input.strip_prefix("/cd ") {
+        app.palette_candidates = app.cd_cache.suggest(&app.workspace, &app.home, arg);
+        app.selected = 0;
+        app.overlay = if app.palette_candidates.is_empty() {
+            Overlay::None
+        } else {
+            Overlay::CommandPalette
+        };
+        return;
+    }
     let Some(prefix) = app.input.strip_prefix('/') else {
         app.overlay = Overlay::None;
         return;
@@ -162,6 +197,14 @@ fn suggest(app: &mut AppState) {
 }
 
 pub(crate) fn paste(app: &mut AppState, text: &str) {
+    if let Some(chats) = &mut app.chats {
+        chats.insert(text);
+        return;
+    }
+    if let Some(picker) = &mut app.folders {
+        picker.insert(text.trim_end_matches(['\r', '\n']));
+        return;
+    }
     if app.document.is_some() {
         return;
     }
@@ -189,6 +232,7 @@ fn submit_message(
         return Ok(());
     }
     bridge.send("submit_user_turn", json!({ "message": message }))?;
+    app.cd_cache = Default::default();
     app.history.record(message);
     app.undo.clear();
     app.redo.clear();
@@ -203,7 +247,19 @@ fn handle_palette_key(
     bridge: &mut BridgeProcess,
     key: KeyEvent,
 ) -> io::Result<()> {
+    let folders = app
+        .palette_candidates
+        .first()
+        .is_some_and(|v| v["directory"] == true);
     match key.code {
+        KeyCode::Enter if folders => {
+            app.overlay = Overlay::None;
+            submit_composer(app, bridge)?;
+        }
+        KeyCode::Left if folders => app.input_cursor = app.input_cursor.saturating_sub(1),
+        KeyCode::Right if folders => {
+            app.input_cursor = (app.input_cursor + 1).min(app.input.chars().count())
+        }
         KeyCode::Esc => app.overlay = Overlay::None,
         KeyCode::Up => {
             if app.selected > 0 {
@@ -232,6 +288,9 @@ fn handle_palette_key(
         KeyCode::Tab => {
             if let Some(candidate) = app.palette_candidates.get(app.selected).cloned() {
                 apply_candidate_insert(app, &candidate)?;
+                if folders || app.input == "/cd " {
+                    suggest(app);
+                }
             }
         }
         KeyCode::Char(ch) => {
@@ -386,6 +445,22 @@ fn char_to_byte_index(value: &str, char_index: usize) -> usize {
 }
 
 pub(crate) fn handle_mouse(app: &mut AppState, kind: MouseEventKind) {
+    if let Some(chats) = &mut app.chats {
+        match kind {
+            MouseEventKind::ScrollUp => chats.scroll(-1),
+            MouseEventKind::ScrollDown => chats.scroll(1),
+            _ => {}
+        }
+        return;
+    }
+    if let Some(picker) = &mut app.folders {
+        match kind {
+            MouseEventKind::ScrollUp => picker.scroll(-1),
+            MouseEventKind::ScrollDown => picker.scroll(1),
+            _ => {}
+        }
+        return;
+    }
     if let Some(doc) = app.document.as_mut() {
         match kind {
             MouseEventKind::ScrollUp => doc.navigate(KeyCode::Up),

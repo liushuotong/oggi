@@ -8,7 +8,13 @@ It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
 internal clustering quality; they are not orthology accuracy or allele calls.
 
-In 3.1.8, `oggi agents` searches papers by topic, reads abstracts and open-access passages, and keeps follow-up questions, tool activity and replies together. Save and restore the conversation and analysis draft in the same workspace. See [Terminal agent](#terminal-agent).
+In 3.2.0, `oggi agents` saves chats locally by workspace. Browse folders and
+conversations with `/workspace`, use `/cd PATH` to move the current chat,
+and open `/resume` to continue a saved one. Choose ChatGPT or a configured
+API with `/model`, adjust reasoning with `/effort`, and turn a design into
+reviewable commands with `/plan` and `/workflow`.
+
+`oggi agents` searches papers by topic, reads abstracts and open-access passages, and keeps follow-up questions, tool activity and replies together. Save and restore the conversation and analysis draft in the same workspace. See [Terminal agent](#terminal-agent).
 
 Starting with 3.0.0, `oggi species-tree` defaults to per-marker protein or
 CDS gene trees summarized with ASTRAL-IV. Read the
@@ -55,25 +61,11 @@ family protein alignment + gene tree --------> cluster -M tree / hog-tree
 
 ## Installation
 
-For this 3.1.8 development checkout, [build the local channel](#build-the-local-conda-channel).
-Run the following command from the directory containing `dist/conda`. Conda selects the package for your platform.
-
-```sh
-conda create -n oggi -c ./dist/conda -c conda-forge -c bioconda --override-channels oggi=3.1.8
-conda activate oggi
-oggi --version
-```
-
-Windows x64 includes a private Python runtime, DIAMOND, PyHMMER and MCL.
-Mac and Linux include the compiled terminal and fast GFF tools. They use native Conda dependencies, including OrthoFinder and
-MMseqs2. On Intel Mac the ASTRAL-IV step requires a separately supplied
-`astral4` executable. See the [Windows guide](packaging/windows/README.md).
-
-On Apple Silicon, use an arm64 conda installation. Run `conda info` and check
-that the platform is `osx-arm64`. For source builds of the terminal agent and Rust backends,
-install the Xcode Command Line Tools (`xcode-select --install`) and a stable
-Rust toolchain with Cargo. See the [Miniforge installers](https://github.com/conda-forge/miniforge)
-and the [Rust installation guide](https://rust-lang.org/learn/get-started/).
+For 3.2.0, install from the GitHub checkout on macOS or Linux. The source
+environment includes Rust, FastTree and Matplotlib. The first terminal build
+needs network access for Cargo dependencies and a working system linker.
+On macOS, install the Xcode Command Line Tools with `xcode-select --install`.
+Use an arm64 Conda distribution on Apple Silicon.
 
 For a CPU installation, clone the repository:
 
@@ -98,22 +90,23 @@ conda activate oggi
 python -m pip install --no-deps -e .
 
 oggi --version
+oggi agents --smoke
 oggi --help
 oggi busco -h
 oggi species-tree -h
 oggi cluster -h
 ```
 
-With Cargo installed, run `oggi agents --smoke` to verify the terminal frontend,
-then `oggi agents` to open it.
+Run `oggi agents` in your analysis directory to open the terminal.
+For a platform package, see [Build the local Conda channel](#build-the-local-conda-channel).
 
-On Apple Silicon, use the Rust preprocessor for GFF and genome inputs:
+On Apple Silicon, the CLI and agent select the Rust preprocessor for reduce and MCScanX when installed or buildable with Cargo. To select it explicitly:
 
 ```bash
 oggi reduce --fast --gff-dir gff/ --genome-dir genomes/ -o processed/
 ```
 
-Inside the TUI, pass `--fast` to `/workflow family` or `/workflow combined`
+Inside the TUI, you can also pass `--fast` to `/workflow family` or `/workflow combined`
 when starting from GFF and genomes. The tested arm64 environment resolved AGAT
 0.9.2, whose Perl DB_File extension crashed during sequence extraction.
 An existing assembly manifest can be passed directly to the workflow.
@@ -165,10 +158,22 @@ rattler-build build -r conda-recipe/core/recipe.yaml -c conda-forge --output-dir
 rattler-build build -r conda-recipe/recipe.yaml -c conda-forge -c bioconda --output-dir dist/conda
 ```
 
-For Windows, first run `python packaging/windows/build.py --output dist/oggi-3.1.8-windows-x64.zip`
+For Windows, first run `python packaging/windows/build.py --output dist/oggi-3.2.0-windows-x64.zip`
 on Windows. The platform recipe packages that archive. For a cross-build, pass
-`--target-platform win-64` to the last command. With the local channel available,
-the installation command above works on each supported platform.
+`--target-platform win-64` to the last command.
+
+Run the following command from the directory containing `dist/conda`. Conda selects the package for your platform.
+
+```sh
+conda create -n oggi -c ./dist/conda -c conda-forge -c bioconda --override-channels oggi=3.2.0
+conda activate oggi
+oggi --version
+```
+
+Windows x64 includes a private Python runtime, DIAMOND, PyHMMER and MCL.
+Mac and Linux include the compiled terminal and fast GFF tools. They use native Conda dependencies, including OrthoFinder and
+MMseqs2. On Intel Mac the ASTRAL-IV step requires a separately supplied
+`astral4` executable. See the [Windows guide](packaging/windows/README.md).
 
 </details>
 
@@ -185,6 +190,15 @@ the installation command above works on each supported platform.
 | `oggi cluster` | Target-family FASTA and explicit map | Clusters, diagnostics, comparison reports |
 | `oggi orthofinder` | Complete proteomes or an existing result | OrthoFinder analysis or HOG table conversion |
 | `oggi cdhit / mmseqs / wgdi / mcscanx` | Wrapper-specific inputs | Tool-specific outputs and converted tables |
+| `oggi paper-tables / compare-loci` | Article DOI or saved tables and identification results | Table archive and locus-level comparison |
+| `oggi family-counts / figure` | Membership, cluster assignments, matrices, trees or feature tables | Labeled count matrix or editable PDF/SVG |
+
+For copy-number and presence/absence heatmaps, use
+`oggi family-counts --members hits/gene_to_assembly.tsv --assessed-manifest completed.tsv --panel-manifest panel.tsv -o counts.tsv`.
+Both manifests need an `assembly` column. The completed list defines assessed
+assemblies, including zero-hit assemblies. The optional full panel sets column
+order and marks unassessed assemblies as `NA`. Omit the full panel for occupancy
+and pan/core curves, which require complete rows.
 
 ### Terminal agent
 
@@ -193,9 +207,15 @@ Start `oggi agents` in your analysis directory, or select one with
 analysis from genome annotations to clusters, or run one program against files
 you already have. For example, the family workflow passes the FASTA and
 gene-to-assembly map from `identify` and the collinear pairs from `subcoli` to
-`cluster`. The combined workflow also supplies a BUSCO-based species tree.
+`cluster`. The combined workflow also supplies a BUSCO-based species tree. For phylogeny and combined recipes, use `--offline` with a local BUSCO lineage and `--tree-method fasttree` to request FastTree instead of IQ-TREE.
 
-**Planning.** Describe the biological task in your own words. The planner can
+**Planning.** Enter `/plan` to start planning or review the current draft.
+Add a goal to start immediately, for example
+`/plan Outline a gene-family analysis for these assemblies`.
+Refine the design in conversation. Use `/workflow` to draft commands from the
+previous reply, or `/workflow TASK` to add requirements. The agent prefers
+existing oggi tools and reports missing inputs. Use `/plan off` to leave
+planning mode without running the draft. The planner can
 list workspace files, look up command arguments and ask for missing inputs.
 It draws on the same tool registry as the executor. oggi commands expose their
 own argument parsers, and standalone tools use installed help or built-in
@@ -219,11 +239,13 @@ analysis workspace or absolute. Use the arrow keys or Page Up / Page Down to
 scroll, and Esc to return to the conversation. Opening a document uses no model
 tokens. Building this frontend requires Rust 1.88 or later.
 
-Agents now retain tool results across providers, report cache hits, and fetch plant data with `fetch-plant`.
+Use `fetch-plant` to retrieve plant data. Changing provider resets the model context.
 
 Configure a provider with `/api` (DeepSeek needs only a key), switch models with
 `/model`, and adjust supported thinking levels with `/effort`. The footer shows
-reported cache usage. Use `/usage` for details.
+cumulative input cache usage when reported by the provider. Use `/usage` for the latest request. A dash indicates no reported measurements.
+Use `/workspace` to browse folders, `/cd PATH` to switch with Tab completion,
+`/cd -` to go back and `/pwd` to display the current directory.
 Use ↑ and ↓ in the main input to recall commands and questions from this session.
 Use `/skills` for family figures, including pan/core accumulation curves. Ask the assistant to read a configured MCP resource or apply a server prompt, or browse servers with `/mcp`. The MCP client reads `~/.config/oggi/mcp.json` or a JSON, JSONC or TOML configuration selected with `OGGI_MCP_CONFIG` and supports stdio, Streamable HTTP and SSE. Use `/mcp resources SERVER` or `/mcp prompts SERVER` to browse a server in the terminal. Other MCP clients can launch `oggi mcp serve` over stdio. Install optional wheel extras with `pip install "oggi[figures,mcp]"`.
 For a labeled matrix, `oggi tbtools-heatmap --matrix counts.tsv -o counts.pdf` uses a running local TBtools-II session.
@@ -231,7 +253,11 @@ Completed family analyses can save a testable hypothesis and its supporting obse
 
 Ask about papers by topic or use `/literature TOPIC` to search Europe PMC and Crossref. Follow up on a DOI to check a claim against article passages, figure captions and tables when available. The composer highlights Markdown as you type. Sent questions and replies render Markdown. Use Ctrl+J to insert a newline.
 
-Send a follow-up with Enter while a turn runs. Ctrl+O expands tool activity and provider-shared thinking inline with each turn. Queued follow-ups keep their own replies. DeepSeek streams this text as it arrives. Use `/save` and `/resume` to keep the conversation, draft and last results in the workspace.
+Send a follow-up with Enter while a turn runs. Ctrl+O expands tool activity and provider-shared thinking inline with each turn. Queued follow-ups keep their own replies. DeepSeek streams this text as it arrives.
+
+Conversations are saved locally after each turn. Open `/workspace` and choose a
+folder to see its chats, or use `/resume` to search the current workspace.
+Use `/new` for a fresh conversation. See [Conversation history](oggi/agents/README.md#conversation-history).
 Ctrl+Z undoes a draft edit and Ctrl+Y redoes it on macOS and Windows.
 After a repeated command sequence, Tab inserts the suggested next command for review. Enter sends it.
 
@@ -385,10 +411,10 @@ regenerate old similarity, tree, and collinearity inputs if their IDs changed.
 The unified cluster interface always requires an explicit complete map and
 never guesses assembly membership from gene prefixes.
 
-Reduce writes paths relative to the working directory when its output is
-relative; keep that working directory for `identify`/`subcoli` or supply absolute
-paths. BUSCO accepts manifest-relative or working-directory-relative FASTA paths
-but rejects ambiguity. Species-tree manifest paths are relative to that manifest.
+Reduce writes absolute paths and publishes the manifest after processing all
+matched assemblies. For portable input sets, use paths relative to the
+manifest. Identify, subcoli and BUSCO also accept paths relative to the working
+directory and reject ambiguous matches. Species-tree manifest paths are relative to that manifest.
 
 ## Preprocessing and family identification
 
@@ -473,7 +499,7 @@ is an explicit error.
 `gene_to_assembly.tsv`, and per-assembly search results. It is not a prefix
 producing `<out>.family.fa`. The combined FASTA contains family members only. `locus_evidence.tsv` records the selection and reference support for every assessed locus.
 
-In `oggi agents`, review literature-backed BLASTP references and add or remove accessions before running. `paper-tables` archives original PMC article tables. `compare-loci` checks a selected column against the member file and per-locus evidence, recording shared, unmatched and unassigned entries. `reference_support.json` gives the three evidence groups and the loci supported by each query alone. Pass `--reference-paper ACCESSION=DOI` to keep a chosen protein’s literature source with the download.
+In `oggi agents`, review literature-backed BLASTP references and add or remove accessions before running. `paper-tables` archives DOI-verified PMC tables. If PMC HTML lacks usable tables, the fallback preserves Europe PMC JATS XML and generates a labeled HTML preview. `compare-loci` checks a selected column against the member file and per-locus evidence, recording shared, unmatched and unassigned entries. `reference_support.json` gives the three evidence groups and the loci supported by each query alone. Pass `--reference-paper ACCESSION=DOI` to keep a chosen protein’s literature source with the download.
 
 ## Local synteny and the Rust backend
 
@@ -1408,7 +1434,7 @@ checks stage boundaries; the CLI worker additionally enforces process timeouts.
 
 ### Upgrading from v3.0.0
 
-Reinstall the 3.1.8 checkout and run `oggi --version` to verify the installed
+Reinstall the 3.2.0 checkout and run `oggi --version` to verify the installed
 version. To try the new terminal workbench, run `oggi agents --smoke` and
 then `oggi agents` in your analysis directory.
 
@@ -1437,7 +1463,7 @@ an existing source environment.
   `--backend auto`, uses a compatible prebuilt Rust library when available,
   and otherwise uses Python. See the build instructions above.
 - Reinstall the updated checkout in your environment and check that
-  `oggi --version` reports `oggi 3.1.8`.
+  `oggi --version` reports `oggi 3.2.0`.
 
 ### Common issues
 

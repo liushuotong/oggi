@@ -2,10 +2,12 @@
 import glob
 import hashlib
 import os
+import platform
 import shutil
 import subprocess
 import sys
 from importlib.resources import files
+from tempfile import NamedTemporaryFile
 
 from ..inputs import _stem
 
@@ -77,6 +79,15 @@ REDUCE_RS_BINARIES = (
     "agat_convert_sp_gff2bed",
 )
 REDUCE_RS_ENV = "OGGI_REDUCE_RS"
+
+
+def prefer_native_preprocessing():
+    """Use the installed backend or build bundled sources on Apple Silicon."""
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return False
+    if os.environ.get(REDUCE_RS_ENV):
+        return True  # validate the override in the CLI subprocess, never exit the TUI
+    return find_reduce_rs_engine(build=False) is not None or bool(_find_cargo())
 
 
 def _exe(name):
@@ -282,6 +293,10 @@ def run_reduce(args):
     genomes = sorted(f for f in glob.glob(os.path.join(args.genome_dir, "*"))
                      if f.lower().endswith(PROTEIN_EXTS + (".fna", ".fasta")))
     by_stem = {_stem(g): g for g in genomes}
+    if len(by_stem) != len(genomes) or len({_stem(g) for g in gffs}) != len(gffs):
+        raise ValueError("Duplicate assembly names. Supply one GFF and one genome FASTA per assembly.")
+    if any(os.path.samefile(args.output, folder) for folder in (args.gff_dir, args.genome_dir)):
+        raise ValueError("Use a separate reduce output directory to protect the input files.")
     manifest = os.path.join(args.output, "assembly_manifest.tsv")
     fast = getattr(args, "fast_mode", False)
 
@@ -298,6 +313,8 @@ def run_reduce(args):
                        for ext in ('.gff', '.pep', '.bed'))
         plan.append((asm, gff, genome, prefix, args.skip_existing and complete))
 
+    if not plan:
+        raise ValueError("No matching GFF and genome FASTA pairs. Check file extensions and assembly names.")
     todo = [item for item in plan if not item[4]]
     for asm, _, _, prefix, skipped in plan:
         if skipped:
@@ -317,22 +334,24 @@ def run_reduce(args):
     from . import agat as scp
 
     bar = _ProgressBar(len(todo))
-    with open(manifest, "w") as out:
-        out.write("assembly\tpep\tbed\n")
-        for asm, gff, genome, prefix, skipped in plan:
-            if not skipped:
-                try:
+    # A failed assembly must not publish a truncated sample list.
+    out = NamedTemporaryFile("w", dir=args.output, delete=False, encoding="utf-8")
+    try:
+        with out:
+            out.write("assembly\tpep\tbed\n")
+            for asm, gff, genome, prefix, skipped in plan:
+                if not skipped:
                     if fast:
-                        _run_reduce_fast(
-                            engine, prefix + ".gff",
-                            (gff, genome, prefix + ".pep"), prefix + ".bed",
-                            progress=bar)
+                        _run_reduce_fast(engine, prefix + ".gff", (gff, genome, prefix + ".pep"),
+                                         prefix + ".bed", progress=bar)
                     else:
                         _run_reduce_agat(scp, gff, genome, prefix, progress=bar)
-                except Exception:
-                    bar.close()
-                    raise
-                bar.advance(asm)
-            out.write("%s\t%s\t%s\n" % (asm, prefix + ".pep", prefix + ".bed"))
-    bar.close()
+                    bar.advance(asm)
+                absolute = os.path.abspath(prefix)
+                out.write(f"{asm}\t{absolute}.pep\t{absolute}.bed\n")
+        os.replace(out.name, manifest)
+    finally:
+        if os.path.exists(out.name):
+            os.unlink(out.name)
+        bar.close()
     print("reduce done: %d assemblies -> %s" % (len(plan), manifest))

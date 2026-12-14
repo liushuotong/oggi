@@ -3,7 +3,8 @@ from pathlib import Path
 
 def native(tool, args, inputs, outputs):
     fields = {
-        'family-counts': ('members', 'clusters', 'assessed_manifest'), 'figure': ('input',), 'tbtools-heatmap': ('matrix',),
+        'family-counts': ('members', 'clusters', 'assessed_manifest', 'panel_manifest'),
+        'figure': ('input',), 'tbtools-heatmap': ('matrix',),
         'busco': ('input', 'manifest'), 'species-tree': ('manifest', 'busco_dir'),
         'cdhit': ('i', 'assembly_map'), 'mmseqs': ('input', 'assembly_map'),
         'orthofinder': ('input', 'results_dir', 'species_tree'),

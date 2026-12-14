@@ -13,6 +13,17 @@ from oggi.plugins.paper_tables import Tables, compare
 
 
 class FamilyEvidenceTests(TestCase):
+    def test_jats_tables_check_the_article_doi_and_expand_rows(self):
+        from oggi.plugins.paper_tables import jats_tables, table_preview
+        raw = (b'<article><front><article-meta><article-id pub-id-type="doi">10.1234/panel</article-id>'
+               b'</article-meta></front><body><table-wrap id="t2"><table><thead><tr><th>ID</th></tr>'
+               b'</thead><tbody><tr><td>sample &amp; control</td></tr></tbody></table></table-wrap></body></article>')
+        data = jats_tables(raw, "10.1234/panel", "PMC001", "fixture")
+        self.assertEqual(data["tables"][0]["anchor"], "t2")
+        self.assertIn(b"sample &amp; control", table_preview(data))
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            jats_tables(raw, "10.1234/other", "PMC001", "fixture")
+
     def test_one_distant_reference_does_not_veto_profile_hits(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -42,13 +53,15 @@ class FamilyEvidenceTests(TestCase):
         from oggi.agents.analysis_dag.readiness import inspect_plan
         with TemporaryDirectory() as tmp:
             d = Path(tmp)
-            for name in ("manifest.tsv", "family.hmm", "tables.json"):
+            (d/"manifest.tsv").write_text("assembly\tpep\tbed\nA\tgenes.fa\tgenes.bed\n")
+            for name in ("genes.fa", "genes.bed", "family.hmm", "tables.json"):
                 (d/name).touch()
             article = validate([{"tool":"paper-tables","args":["--doi","10.1234/test","-o","paper"],"inputs":["10.1234/test"]}])
             self.assertEqual(article[0]["inputs"], [])
             plan = validate([{"tool":"identify", "args":["--manifest","manifest.tsv","--hmm","family.hmm","-o","hits"]},
                              {"tool":"compare-loci","args":["--tables","tables.json","--table","table-1","--column","ID","--identify","hits","-o","result.json"],"inputs":["hits"]}])
-            self.assertEqual(inspect_plan(plan,d), {"status":"ready","issues":[],"depends_on":[[],[1]]})
+            with patch("shutil.which", return_value="/bin/hmmsearch"):
+                self.assertEqual(inspect_plan(plan,d), {"status":"ready","issues":[],"depends_on":[[],[1]]})
 
     def test_table_spans_footnotes_and_equal_counts_different_loci(self):
         html = """<section id="t1"><table><thead><tr><th rowspan="2">Class</th><th>Locus</th></tr>

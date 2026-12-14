@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import pandas as pd
 from oggi.preprocessing import agat as pre
+from oggi.family.identifiers import prepare_gene_inputs
 
 
 def _pair_prefix(file_1, file_2):
@@ -14,18 +15,22 @@ def _pair_prefix(file_1, file_2):
     return os.path.join(d, n1 + "_" + n2)
 
 
-def bed_to_gff_for_mcscanx(bed_file_1, bed_file_2):
+def bed_to_gff_for_mcscanx(bed_file_1, bed_file_2, *, out_prefix=None):
     """Two AGAT beds (chr,start,end,gene_id) -> MCScanX input gff:
     chr<TAB>gene_id<TAB>start<TAB>end. Returns the written gff path."""
     frames = []
-    for bed in (bed_file_1, bed_file_2):
-        df = pd.read_csv(bed, sep="\t", header=None, comment="#")
+    for index, bed in enumerate((bed_file_1, bed_file_2)):
+        df = pd.read_csv(bed, sep="\t", header=None, comment="#", dtype=str, keep_default_na=False)
         if df.shape[1] < 4:
             raise ValueError("bed needs at least 4 columns: %s" % bed)
-        frames.append(df.iloc[:, [0, 3, 1, 2]])     # chr, gene, start, end
+        frame = df.iloc[:, [0, 3, 1, 2]].copy()
+        frame[0] = ("aa" if index == 0 else "bb") + "_" + frame[0].astype(str)
+        frames.append(frame)
     df = pd.concat(frames, ignore_index=True)
     df.columns = ["chr", "gene_id", "start", "end"]
-    path_gff = _pair_prefix(bed_file_1, bed_file_2) + ".gff"
+    if df["gene_id"].eq("").any() or df["gene_id"].duplicated().any():
+        raise ValueError("MCScanX needs nonempty, globally unique BED gene IDs.")
+    path_gff = (out_prefix or _pair_prefix(bed_file_1, bed_file_2)) + ".gff"
     df.to_csv(path_gff, sep="\t", index=False, header=False)
     return path_gff
 
@@ -79,7 +84,7 @@ def _match_stems(gff3_folder, genome_folder):
 
 
 def run_mcscanx(gff3_folder, genome_folder, max_seq_hit=10, evalue=1e-5,
-                dup_classifier=False, verbose=True):
+                dup_classifier=False, verbose=True, fast=False):
     """Run AGAT -> gff -> blastp -> MCScanX for every assembly pair a < b.
 
     Returns (assembly names, prefixes that were run)."""
@@ -87,25 +92,37 @@ def run_mcscanx(gff3_folder, genome_folder, max_seq_hit=10, evalue=1e-5,
     stems = [m[0] for m in matched]
 
     # 1) run AGAT once per assembly and cache pep/bed
-    processed = {}
+    inputs = []
+    if fast:
+        from oggi.preprocessing.reduce import require_reduce_rs_engine, _run_reduce_fast
+        engine = require_reduce_rs_engine()
     for stem, gff, genome in matched:
         if verbose:
-            print("AGAT preprocess: %s" % stem)
-        gff_out, cds, pep, bed = pre.sub_collinearity_gff_process(gff, genome)
-        processed[stem] = (gff_out, cds, pep, bed)
+            print("%s preprocess: %s" % ("Rust" if fast else "AGAT", stem))
+        if fast:
+            gff_out, pep, bed = (stem + ext for ext in (".gff", ".pep", ".bed"))
+            if any(os.path.exists(f) for f in (gff_out, pep, bed)):
+                raise FileExistsError("Choose an empty working folder for MCScanX outputs: " + stem)
+            _run_reduce_fast(engine, gff_out, (gff, genome, pep), bed)
+        else:
+            _, _, pep, bed = pre.sub_collinearity_gff_process(gff, genome)
+        inputs.append({"assembly": stem, "pep": pep, "bed": bed})
 
+    # The same locus ID in two assemblies would collapse into a single MCScanX gene.
+    rows = prepare_gene_inputs(inputs, ".oggi_unique_ids")
+    processed = {r["assembly"]: (r["pep"], r["bed"]) for r in rows}
     prefixes = []
     for ia in range(len(stems)):
         for ib in range(ia + 1, len(stems)):
             a, b = stems[ia], stems[ib]
-            _, _, pep_a, bed_a = processed[a]
-            _, _, pep_b, bed_b = processed[b]
+            pep_a, bed_a = processed[a]
+            pep_b, bed_b = processed[b]
 
-            prefix = _pair_prefix(bed_a, bed_b)
+            prefix = _pair_prefix(inputs[ia]["bed"], inputs[ib]["bed"])
             if verbose:
                 print("MCScanX pair: %s vs %s -> %s" % (a, b, prefix))
 
-            bed_to_gff_for_mcscanx(bed_a, bed_b)          # prefix.gff
+            bed_to_gff_for_mcscanx(bed_a, bed_b, out_prefix=prefix)
             mcscanx_BLASTP(pep_a, pep_b, max_seq_hit=max_seq_hit,
                            evalue=evalue, out_prefix=prefix)
             run_mcscanx_pair(prefix, dup_classifier=dup_classifier)

@@ -14,7 +14,8 @@ DOI = re.compile(r"10\.\d{4,9}/[-._;()/:A-Z0-9]+", re.I)
 
 
 def read(url, *, xml=False):
-    with urlopen(Request(url, headers={"User-Agent": "oggi plant dataset discovery"}), timeout=30 if xml else 10) as src:
+    timeout = 30 if xml or url.startswith(PMC + "/search?") else 10
+    with urlopen(Request(url, headers={"User-Agent": "oggi plant dataset discovery"}), timeout=timeout) as src:
         body = src.read(8_000_001)
     if len(body) > 8_000_000:
         raise ValueError("Metadata exceeds the size limit")

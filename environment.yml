@@ -24,6 +24,7 @@ dependencies:
   # ---- core python environment ----
   - python=3.11
   - pip
+  - rust>=1.88              # Cargo builds the bundled terminal on first launch
   - numpy
   - scipy
   - pandas
@@ -46,6 +47,7 @@ dependencies:
   # ---- BUSCO protein alignments and species/assembly phylogeny ----
   - busco                   # oggi busco: per-assembly completeness and single-copy outputs
   - mafft                   # oggi species-tree: per-BUSCO protein alignment
+  - fasttree                # standalone FastTree and species-tree
   - trimal                  # oggi species-tree: trim per-locus alignments
   - iqtree>=2               # oggi species-tree: maximum-likelihood gene trees
   - aster>=1.25             # oggi species-tree: ASTRAL-IV species-tree summary

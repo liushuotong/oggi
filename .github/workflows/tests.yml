@@ -30,6 +30,10 @@ jobs:
         run: |
           cargo +stable test --locked --manifest-path subcoli_rs/Cargo.toml
           cargo +stable build --release --locked --manifest-path subcoli_rs/Cargo.toml
+      - name: Test preprocessing and terminal frontend
+        run: |
+          cargo +stable test --locked --manifest-path reduce_rs/Cargo.toml
+          cargo +stable test --locked --manifest-path oggi/agents/Cargo.toml
       - name: Verify Python can load the Rust backend
         run: python -B -c "from oggi.synteny import blocks; assert blocks.resolve_backend('rust') == 'rust'"
       - name: Run all tests with no skips allowed

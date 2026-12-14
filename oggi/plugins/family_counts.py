@@ -11,6 +11,7 @@ def add_parser(sp):
     source.add_argument("--clusters", help="assignment table containing gene_ID, assembly_ID and cluster_ID or ogg_cluster")
     parser.add_argument("--label", default="Family", help="row name for a single family")
     parser.add_argument("--assessed-manifest", help="assembly manifest from the completed analysis; includes assessed zero-hit assemblies")
+    parser.add_argument("--panel-manifest", help="all assemblies in display order; those outside --assessed-manifest receive NA")
     parser.add_argument("-o", "--output", required=True, help="new tab-separated count matrix for figure or TBtools")
     parser.set_defaults(func=run)
     return parser
@@ -33,6 +34,17 @@ def membership_rows(path, clustered, label):
                 yield row[0], row[1], label
 
 
+def _assemblies(path):
+    with Path(path).open(encoding="utf-8-sig", newline="") as src:
+        reader = csv.DictReader(src, delimiter="\t")
+        if "assembly" not in (reader.fieldnames or []):
+            raise ValueError(f"Expected an assembly column in {path}.")
+        columns = [row["assembly"] for row in reader]
+    if not columns or not all(columns) or len(columns) != len(set(columns)):
+        raise ValueError(f"Expected unique, nonempty assembly IDs in {path}.")
+    return columns
+
+
 def run(args):
     clustered = args.clusters is not None
     path = Path(args.clusters or args.members)
@@ -47,16 +59,16 @@ def run(args):
         seen.add((assembly, gene))
         counts.setdefault(group, Counter())[assembly] += 1
         assemblies.add(assembly)
-    if args.assessed_manifest:
-        with Path(args.assessed_manifest).open(encoding="utf-8-sig", newline="") as src:
-            reader = csv.DictReader(src, delimiter="\t")
-            if "assembly" not in (reader.fieldnames or []):
-                raise ValueError("Expected an assembly column in the assessed manifest.")
-            columns = [row["assembly"] for row in reader]
-        if not all(columns) or len(columns) != len(set(columns)) or not assemblies.issubset(columns):
-            raise ValueError("The assessed manifest must name each observed assembly and contain unique nonempty IDs.")
-    else:
-        columns = sorted(assemblies)
+    columns = _assemblies(args.assessed_manifest) if args.assessed_manifest else sorted(assemblies)
+    assessed = set(columns)
+    if not assemblies.issubset(assessed):
+        raise ValueError("The assessed manifest must name each observed assembly.")
+    if getattr(args, "panel_manifest", None):
+        if not args.assessed_manifest:
+            raise ValueError("--panel-manifest requires --assessed-manifest to distinguish zero from NA.")
+        columns = _assemblies(args.panel_manifest)
+        if not assessed.issubset(columns):
+            raise ValueError("The panel must include all assessed assemblies.")
     if not columns or not counts:
         raise ValueError("No assessed assemblies or family assignments available.")
     dest = Path(args.output)
@@ -65,5 +77,5 @@ def run(args):
         writer = csv.writer(out, delimiter="\t", lineterminator="\n")
         writer.writerow(["Family", *columns])
         for group in sorted(counts):
-            writer.writerow([group, *(counts[group][assembly] for assembly in columns)])
+            writer.writerow([group, *(counts[group][a] if a in assessed else "NA" for a in columns)])
     print(f"{len(counts)} family rows, {len(columns)} assembly columns, {len(seen)} assigned loci in {dest}")

@@ -1,8 +1,9 @@
 """Select a configured connection without reading the full provider catalog."""
 import json
+import os
 from urllib import error, request
 
-from . import pi, settings
+from . import chatgpt_auth, pi, settings
 from .http_worker import _DirectEndpoint
 
 
@@ -13,12 +14,19 @@ def configured(provider):
     return profile
 
 
-def menu(active, model):
+def menu(active, model, *, chatgpt_model=""):
     folder = settings.config_path().parent
     providers = list(settings.PROVIDERS)
     for path in sorted(folder.glob("api-pi-*.json")):
         providers.append("pi:" + path.stem.removeprefix("api-pi-"))
     profiles = {}
+    if os.name == "posix":
+        try:
+            connected = chatgpt_auth.has_connection()
+        except (ValueError, OSError):
+            connected = False
+        if connected or active == "chatgpt":
+            profiles["chatgpt"] = {"label": "ChatGPT", "model": chatgpt_model, "models": []}
     for name in providers:
         try:
             profile = configured(name)
@@ -26,8 +34,9 @@ def menu(active, model):
             continue
         current = model if name == active and model else profile["model"]
         profiles[name] = {"label": settings.provider_label(name), "model": current, "models": [current]}
-    return {"provider": active, "profiles": profiles, "order": list(profiles), "model_only": True,
-            "notice": "" if profiles else "No configured providers. Open /api to add one."}
+    return {"provider": active if active in profiles else next(iter(profiles), active),
+            "profiles": profiles, "order": list(profiles), "model_only": True,
+            "notice": "" if profiles else "No configured providers. Use /login for ChatGPT or /api for an API."}
 
 
 def list_models(provider, refresh=False):

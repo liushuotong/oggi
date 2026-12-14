@@ -4,21 +4,35 @@ from pathlib import Path
 
 from .plan import parse, step
 
+KINDS = ("family", "phylogeny", "combined")
+
+
+def is_template(text):
+    """Reserve the original command syntax for the offline recipe parser."""
+    words = text.split(maxsplit=1)
+    return bool(words) and (words[0].startswith("-") or (
+        words[0] in KINDS and (len(words) == 1 or words[1].startswith("-"))))
+
+
 def recipe(words):
     p = argparse.ArgumentParser(prog="/workflow", add_help=False)
-    p.add_argument("kind", choices=("family", "phylogeny", "combined"))
+    p.add_argument("kind", choices=KINDS)
     p.add_argument("--manifest")
     p.add_argument("--gff-dir")
     p.add_argument("--genome-dir")
     p.add_argument("--hmm")
     p.add_argument("--ref")
     p.add_argument("--lineage")
+    p.add_argument("--offline", action="store_true", help="use only the local BUSCO dataset")
+    p.add_argument("--tree-method", choices=("iqtree", "fasttree"))
     p.add_argument("--fast", action="store_true")
     p.add_argument("-t", "--threads", type=int, default=1)
     p.add_argument("-o", "--output", required=True)
     a = parse(p, words)
     if a.threads < 1:
         raise ValueError("threads must be positive")
+    if a.kind == "family" and (a.offline or a.tree_method):
+        raise ValueError("--offline and --tree-method require a phylogeny or combined workflow.")
     out = Path(a.output)
     family = out / "family"
     synteny = out / "synteny"
@@ -56,9 +70,11 @@ def recipe(words):
             raise ValueError("BUSCO needs --lineage (a versioned dataset or local dataset path).")
         bm = busco / "busco_manifest.tsv"
         steps.extend([
-            step("busco", ["--manifest", manifest, "-m", "proteins", "-l", a.lineage, "-o", busco, *threads],
+            step("busco", ["--manifest", manifest, "-m", "proteins", "-l", a.lineage, "-o", busco,
+                           *(["--offline"] if a.offline else []), *threads],
                  [manifest], [bm]),
-            step("species-tree", ["--manifest", bm, "-o", phylo, *threads], [bm], [tree]),
+            step("species-tree", ["--manifest", bm, "-o", phylo,
+                                  *(["--tree-method", a.tree_method] if a.tree_method else []), *threads], [bm], [tree]),
         ])
     if a.kind in ("family", "combined"):
         args = ["-i", fasta, "--gene-map", mapping, "--collinear-pairs", pairs, "-M", "auto", "-o", cluster, *threads]

@@ -11,6 +11,24 @@ from oggi.agents.agents.conversation import Session
 
 
 class AgentTests(unittest.TestCase):
+    def test_offline_combined_recipe_and_native_preprocessing(self):
+        with patch("oggi.preprocessing.reduce.prefer_native_preprocessing", return_value=True):
+            steps = validate(recipe(("combined --gff-dir gff --genome-dir fasta --lineage reference_odb10 "
+                                     "--offline --tree-method fasttree --hmm profile.hmm -o result").split()))
+            self.assertEqual(steps, validate(steps))
+            self.assertEqual(steps[0]["args"].count("--fast"), 1)
+            options = {s["tool"]: s["args"] for s in steps}
+            self.assertIn("--offline", options["busco"])
+            self.assertIn("fasttree", options["species-tree"])
+            self.assertNotIn("--offline", options["cluster"])
+
+    def test_manifest_assembly_prefix_is_not_a_header(self):
+        from oggi.inputs import load_manifest
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "samples.tsv"
+            path.write_text("assembly\tpep\tbed\nassembly_01\ta.fa\ta.bed\n")
+            self.assertEqual(load_manifest(path)[0]["assembly"], "assembly_01")
+
     def test_catalog_classifies_every_executable_once(self):
         registered = [name for native, external in tools.GROUPS.values() for name in (*native, *external)]
         self.assertCountEqual(registered, tools.names())
@@ -68,7 +86,8 @@ class AgentTests(unittest.TestCase):
                 self.assertIn("not installed", tools.describe(name))
             self.assertIn("-query", tools.describe("blastp"))
 
-    def test_check_uses_upstream_files_and_blocks_a_missing_late_input(self):
+    @patch("shutil.which", return_value="/bin/tool")
+    def test_check_uses_upstream_files_and_blocks_a_missing_late_input(self, _which):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "gff").mkdir()

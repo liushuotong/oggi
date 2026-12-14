@@ -11,6 +11,64 @@ from oggi.agents.llm.provider import completion
 
 
 class RunLifecycleTests(unittest.TestCase):
+    def test_switch_workspace_keeps_conversation_and_isolates_relative_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "Plant data 水稻"
+            folder.mkdir()
+            (root / "toy.fa").write_text(">old\nAAA\n")
+            (folder / "toy.fa").write_text(">new\nCCC\n")
+            seen = []
+            s = Session(root, lambda name, data: seen.append((name, data)), mode="chatgpt")
+            s.model = "test-model"
+            s.model_efforts[s.effort_key()] = "high"
+            s.turn("/add mafft toy.fa > aligned.fa")
+            draft = s.steps.copy()
+            s.review_id = "old"
+            history = list(s.history)
+            context = s.model_context
+            cwd = Path.cwd()
+            s.turn('/cd "Plant data 水稻"')
+            self.assertEqual((s.workspace, s.mode, s.model, s.effort), (folder, "chatgpt", "test-model", "high"))
+            self.assertIs(s.model_context, context)
+            self.assertEqual(s.history, history)
+            self.assertEqual((s.steps, s.review_id, s.result), ([], None, None))
+            s.turn("/workspace")
+            self.assertEqual(seen[-1][0], "workspace_open")
+            self.assertEqual(seen[-1][1]["recent"][0], str(root))
+            s.turn("/pwd")
+            self.assertEqual(seen[-1][1]["item"]["text"], str(folder))
+            s.turn("/add mafft toy.fa > aligned.fa")
+            with patch("oggi.agents.tools.registry.command", return_value=["/bin/cat", "toy.fa"]), \
+                    patch("oggi.agents.agents.interpretation.interpret"):
+                s.turn("/run")
+            self.assertEqual((folder / "aligned.fa").read_text(), ">new\nCCC\n")
+            self.assertFalse((root / "aligned.fa").exists())
+            s.turn("/save")
+            self.assertTrue((folder / ".oggi/session.json").exists())
+            self.assertFalse((root / ".oggi").exists())
+            s.turn("/cd -")
+            self.assertEqual((s.workspace, s.steps, s.review_id, s.result), (root, draft, None, None))
+            s.turn("/cd -")
+            self.assertEqual(s.result["status"], "completed")
+            s.turn("/cd ..")
+            self.assertEqual(s.workspace, root)
+            self.assertEqual(Path.cwd(), cwd)
+
+    def test_workspace_failures_keep_current_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "file").touch()
+            s = Session(root, lambda *_: None)
+            s.review_id = "existing"
+            for command in ("/cd missing", "/cd file", "/cd -"):
+                with self.assertRaises(ValueError):
+                    s.turn(command)
+            s.run_state = ("run", "running")
+            with self.assertRaisesRegex(ValueError, "current run"):
+                s.turn("/cd ..")
+            self.assertEqual((s.workspace, s.review_id, s.workspace_states), (root, "existing", {}))
+
     def test_workspace_label_uses_native_paths(self):
         home = Path.home()
         for workspace, display in [(home, "~"), (home / "test data" / "oggi", str(Path("~", "test data", "oggi"))),

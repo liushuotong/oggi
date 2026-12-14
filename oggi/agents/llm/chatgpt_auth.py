@@ -20,6 +20,7 @@ GRANT = "chatgpt.tokens.use.direct"
 TOKEN = ISSUER + "/api/accounts/oauth/token"
 REVOKE = ISSUER + "/api/accounts/oauth/revoke"
 USAGE = "https://chatgpt.com/settings/usage"
+LOGIN_CLOCK_SKEW_SECONDS = 15
 
 
 class _NoRedirect(request.HTTPRedirectHandler):
@@ -128,10 +129,16 @@ def _identity(encoded, client, nonce=None):
             keys = jwt.PyJWKSet.from_json(response.read())
         kid = jwt.get_unverified_header(encoded)["kid"]
         claims = jwt.decode(encoded, keys[kid].key, algorithms=["RS256"], issuer=ISSUER,
-                            audience=client, options={"require": ["exp", "iss", "aud", "sub"]})
+                            audience=client, leeway=LOGIN_CLOCK_SKEW_SECONDS,
+                            options={"require": ["exp", "iss", "aud", "sub"]})
+        # PyJWT applies leeway to expiration too. Keep the original expiry cutoff.
+        if int(claims["exp"]) <= time.time():
+            raise jwt.ExpiredSignatureError("Expired ID token")
         if nonce is not None and not hmac.compare_digest(claims.get("nonce", ""), nonce):
             raise ValueError("nonce mismatch")
         return claims
+    except jwt.ImmatureSignatureError as exc:
+        raise ValueError("ChatGPT ID token is not valid yet. Check your system clock and use /login again.") from exc
     except (jwt.PyJWTError, ValueError, TypeError, KeyError, OSError) as exc:
         raise ValueError("Could not verify the ChatGPT identity. Use /login again.") from exc
 

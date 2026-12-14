@@ -1,6 +1,21 @@
 """Session-local model message history and provider-reported cache usage."""
 import json
+import re
 from dataclasses import dataclass
+
+# Keep symbols used in scientific text, including arrows and sex symbols.
+_EMOJI = re.compile(
+    r"[0-9#*]\ufe0f?\u20e3|[\U0001f000-\U0001faff\U000e0020-\U000e007f"
+    r"\u231a\u231b\u23e9-\u23f3\u23f8-\u23fa\u25fb-\u25fe\u2600-\u263f"
+    r"\u2648-\u26ff\u2700-\u27bf\u2b50\u2b55\u3030\u303d\u3297\u3299]"
+    r"(?:\ufe0f|\u200d)*|[\u2640\u2642]\ufe0f|\ufe0f"
+)
+
+
+def plain_prose(text):
+    if not _EMOJI.search(text):
+        return text
+    return _EMOJI.sub("", text).strip()
 
 
 @dataclass
@@ -60,7 +75,7 @@ class ModelContext:
         self.next_state = {k: v for k, v in state.items() if k != "request"}
         if prior:
             # Keep execution consent explicit even when its value is unchanged.
-            state = {k: v for k, v in state.items() if k in ("request", "review_id", "dialogue")
+            state = {k: v for k, v in state.items() if k in ("request", "turn_mode", "review_id", "dialogue")
                      or k not in self.committed_state or v != self.committed_state[k]}
             visible = self.pending[:-1] if self.pending and self.pending[-1]["role"] == "user" else self.pending
             if visible:
@@ -103,6 +118,8 @@ class ModelContext:
 
     def model_activity(self, note):
         # Provider-supplied display text stays out of saved terminal messages.
+        if isinstance(note, str):
+            note = plain_prose(note)
         if self.thinking_changed and isinstance(note, str):
             text = "".join(c for c in note if c.isprintable() or c in "\n\t")
             if text:

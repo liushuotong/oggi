@@ -15,7 +15,9 @@ conda-bld/
 .vscode/
 /results/
 /runs/
-**/.oggi/agent-runs/
+**/.oggi/
+**/.oggi_unique_ids/
+/private/
 /tmp/
 
 # Rust workspaces: keep sources, tests, Cargo manifests and

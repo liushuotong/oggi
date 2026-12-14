@@ -85,6 +85,9 @@ def main():
     if not hasattr(args, "func"):
         parser.print_help()
         sys.exit(1)
+    if args.module == "reduce" and not args.fast_mode and not args.reduce_rs:
+        from .preprocessing.reduce import prefer_native_preprocessing
+        args.fast_mode = prefer_native_preprocessing()
     result = args.func(args)
     if args.module == 'cluster' and isinstance(result, dict) and result.get('status') == 'failed':
         sys.exit(2)

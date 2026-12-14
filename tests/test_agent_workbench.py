@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -9,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from oggi.agents import tui_bridge
+from oggi.agents.agents import checkpoint
 from oggi.agents.agents.conversation import Session
 from oggi.agents.agents.interpretation import evidence
 from oggi.agents.analysis_dag.plan import validate
@@ -16,6 +18,80 @@ from oggi.plugins import plant_sources
 
 
 class AgentWorkbenchTests(unittest.TestCase):
+    def test_empty_chat_cannot_replace_a_manual_checkpoint(self):
+        with TemporaryDirectory() as tmp:
+            session = Session(Path(tmp), lambda *_: None)
+            session.say("Existing research question", "user")
+            session.turn("/save")
+            original = checkpoint.location(session).read_bytes()
+            session.turn("/new")
+            with self.assertRaisesRegex(ValueError, "empty"):
+                session.turn("/save")
+            self.assertEqual(original, checkpoint.location(session).read_bytes())
+
+    def test_automatic_conversations_persist_per_workspace_and_restore_without_consent(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}):
+            root = Path(tmp).resolve() / "project"
+            root.mkdir()
+            other = root.parent / "another"
+            other.mkdir()
+            events = []
+            session = Session(root, lambda k, p: events.append((k, p)), mode="chatgpt")
+            session.model = "fixture"
+            session.model_efforts[session.effort_key()] = "high"
+            session.turn("/workspace")
+            session.turn("/pwd")
+            self.assertFalse(checkpoint.store().exists())
+            with patch("oggi.agents.llm.chatgpt.completion", return_value='{"action":"reply","text":"Outline"}'):
+                session.turn("/plan 样例文件检查")
+                first = session.session_id
+                session.turn("refine")
+                self.assertEqual(len(checkpoint.choices(root)["chats"]), 1)
+                session.turn("/new")
+                self.assertEqual((session.history, session.steps, session.plan_mode), ([], [], False))
+                self.assertEqual((session.mode, session.model, session.effort), ("chatgpt", "fixture", "high"))
+                session.turn("Second question")
+            self.assertFalse((root / ".oggi").exists())
+            self.assertEqual(checkpoint.choices(other)["chats"], [])
+            restarted = Session(root, lambda k, p: events.append((k, p)))
+            restarted.turn("/resume")
+            self.assertEqual(events[-1][0], "chats_open")
+            rows = events[-1][1]["chats"]
+            self.assertEqual([r["title"] for r in rows], ["Second question", "样例文件检查"])
+            restarted.turn("/resume " + first)
+            self.assertTrue(restarted.plan_mode)
+            self.assertEqual((restarted.last_reply, len(restarted.history)), ("Outline", 4))
+            self.assertIsNone(restarted.review_id)
+            self.assertIn(root, checkpoint.recent_workspaces())
+            with self.assertRaises(ValueError):
+                restarted.turn("/resume ../../anything")
+            self.assertEqual(restarted.session_id, first)
+
+    def test_unreadable_record_and_failed_autosave_leave_history_intact(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}):
+            root = Path(tmp).resolve()
+            events = []
+            s = Session(root, lambda k, p: events.append((k, p)), mode="chatgpt")
+            s.model = "fixture"
+            with patch("oggi.agents.llm.chatgpt.completion", return_value='{"action":"reply","text":"ok"}'):
+                s.turn("hello")
+                path = checkpoint.folder(root) / (s.session_id + ".json")
+                saved = path.read_bytes()
+                if os.name == "posix":
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                with patch.object(checkpoint.os, "replace", side_effect=OSError("full")):
+                    s.turn("again")
+                self.assertIn("Could not save", events[-1][1]["item"]["text"])
+                self.assertEqual(saved, path.read_bytes())
+                self.assertEqual(len(s.history), 4)
+            broken = path.with_name("a" * 32 + ".json")
+            broken.write_text("{")
+            items = checkpoint.choices(root)
+            self.assertEqual((len(items["chats"]), items["skipped"]), (1, 1))
+            with self.assertRaises(ValueError):
+                s.turn("/resume " + broken.stem)
+            self.assertEqual(len(s.history), 4)
+
     def test_panel_summary_follows_recorded_matrix_with_custom_filename(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -93,7 +169,7 @@ class AgentWorkbenchTests(unittest.TestCase):
             first.review_id = "2"
             first.turn("/save")
             second = Session(root, lambda *_: None)
-            second.turn("/resume")
+            second.turn("/resume saved")
             self.assertEqual(first.steps, second.steps)
             self.assertEqual(first.history, second.history)
             self.assertIsNone(second.review_id)
@@ -108,7 +184,7 @@ class AgentWorkbenchTests(unittest.TestCase):
             s.turn("/save")
             events = []
             restored = Session(root, lambda k, p: events.append(k))
-            restored.turn("/resume")
+            restored.turn("/resume saved")
             self.assertEqual(restored.history, s.history)
             self.assertIn("transcript_reset", events)
             restored.model_context.model_activity("new fragment")

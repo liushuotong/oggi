@@ -2,14 +2,16 @@
 import csv
 from functools import lru_cache
 from html.parser import HTMLParser
+from html import escape
 import json
 from pathlib import Path
 import re
 import tempfile
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from xml.etree import ElementTree
 
-from .plant_sources import doi_value, read
+from .plant_sources import PMC, doi_value, read
 
 
 class Tables(HTMLParser):
@@ -99,6 +101,38 @@ class Tables(HTMLParser):
             self.in_head = False
 
 
+def jats_tables(raw, doi, pmcid, url):
+    """Parse a DOI-verified JATS article if HTML has no usable table markup."""
+    root = ElementTree.fromstring(raw)
+    ids = root.findall("./front/article-meta/article-id[@pub-id-type='doi']")
+    if root.tag != "article" or doi.casefold() not in {(n.text or "").strip().casefold() for n in ids}:
+        raise ValueError("Europe PMC article DOI mismatch")
+    tables = []
+    for wrap in root.findall(".//table-wrap"):
+        for table in wrap.findall(".//table"):
+            parser = Tables()
+            parser.feed(ElementTree.tostring(table, encoding="unicode"))
+            parser.close()
+            for item in parser.tables:
+                if item["rows"]:
+                    item.update(id=f"table-{len(tables)+1}", anchor=wrap.get("id", ""))
+                    tables.append(item)
+    if not tables:
+        raise ValueError("No readable article tables in PMC HTML or Europe PMC XML for " + doi)
+    return {"doi": doi, "pmcid": pmcid, "url": url, "source_format": "jats", "tables": tables}
+
+
+def table_preview(data):
+    lines = ['<!doctype html><meta charset="utf-8"><title>Article tables</title>',
+             "<p>Table preview from Europe PMC XML · " + escape(data["doi"]) + "</p>"]
+    for table in data["tables"]:
+        lines.append("<h2>" + escape(table["id"]) + "</h2><table>")
+        for row in [table["columns"], *table["rows"]]:
+            lines.append("<tr>" + "".join("<td>" + escape(value) + "</td>" for value in row) + "</tr>")
+        lines.append("</table>")
+    return "\n".join(lines).encode()
+
+
 @lru_cache(maxsize=1)
 def get_tables(doi):
     records = read("https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/?" + urlencode({"ids":doi, "format":"json"}))
@@ -113,8 +147,15 @@ def get_tables(doi):
     page = Tables()
     page.feed(raw.decode("utf-8"))
     page.close()
-    if doi.casefold() not in page.dois or not page.tables:
-        raise ValueError("No readable HTML tables with a verified article DOI at " + url)
+    if page.dois and doi.casefold() not in page.dois:
+        raise ValueError("PMC article DOI mismatch")
+    if not page.dois or not page.tables:
+        xml_url = f"{PMC}/{pmcid}/fullTextXML"
+        with urlopen(Request(xml_url, headers={"User-Agent": "oggi article table reader"}), timeout=120) as src:
+            xml = src.read(16_000_001)
+        if len(xml) > 16_000_000:
+            raise ValueError("Article exceeds the 16 MB limit")
+        return xml, jats_tables(xml, doi, pmcid, xml_url)
     return raw, {"doi":doi, "pmcid":pmcid, "url":url, "tables":page.tables}
 
 
@@ -146,7 +187,11 @@ def download(args):
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         stage = Path(tmp) / "article"
         stage.mkdir()
-        (stage/"article.html").write_bytes(raw)
+        if data.get("source_format") == "jats":
+            (stage/"article.xml").write_bytes(raw)
+            (stage/"article.html").write_bytes(table_preview(data))
+        else:
+            (stage/"article.html").write_bytes(raw)
         save_json(stage/"catalog.json", catalog(data))
         save_json(stage/"tables.json", data)
         stage.rename(dest)

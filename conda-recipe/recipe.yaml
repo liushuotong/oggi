@@ -1,12 +1,12 @@
 context:
-  version: "3.1.8"
+  version: "3.2.0"
 
 package:
   name: oggi
   version: ${{ version }}
 
 build:
-  number: 9
+  number: 0
   dynamic_linking:
     binary_relocation: ${{ not linux }}
   script:
@@ -34,6 +34,8 @@ requirements:
         - mcl
         - busco
         - mafft
+        - fasttree
+        - matplotlib-base >=3.7,<4
         - trimal
         - iqtree >=2
         - if: target_platform != "osx-64"

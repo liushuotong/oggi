@@ -1,6 +1,9 @@
 """Strict CI entry point: failed, skipped or undiscovered tests cannot pass."""
 import sys
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -10,10 +13,12 @@ def exit_code(result):
 
 def main():
     directory = Path(__file__).resolve().parent
+    sys.path.insert(0, str(directory.parent))
     # Exercise the installed compatibility import names in source-only runs too.
     sys.path.insert(0, str(directory.parent / "legacy_imports"))
     suite = unittest.defaultTestLoader.discover(str(directory), pattern='test_*.py')
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    with tempfile.TemporaryDirectory() as state, patch.dict(os.environ, {"XDG_STATE_HOME": state}):
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
     code = exit_code(result)
     if result.skipped:
         print('STRICT TEST FAILURE: skipped tests are not accepted. Install all test dependencies.', file=sys.stderr)

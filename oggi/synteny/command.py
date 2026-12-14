@@ -103,6 +103,7 @@ def add_mcscanx_parser(sp):
     p.add_argument("--genome-dir", required=True,
                    help="directory of per-assembly genome fasta files")
     p.add_argument("--max-hit", type=int, default=10)
+    p.add_argument("--fast", action="store_true", help="use the Rust GFF and sequence tools")
     p.add_argument("-e", "--evalue", type=float, default=1e-5)
     p.set_defaults(func=run_mcscanx)
     return p
@@ -110,4 +111,6 @@ def add_mcscanx_parser(sp):
 
 def run_mcscanx(args):
     from oggi.synteny import mcscanx as mca
-    mca.run_mcscanx(args.gff_dir, args.genome_dir, args.max_hit, args.evalue)
+    from oggi.preprocessing.reduce import prefer_native_preprocessing
+    mca.run_mcscanx(args.gff_dir, args.genome_dir, args.max_hit, args.evalue,
+                    fast=args.fast or prefer_native_preprocessing())

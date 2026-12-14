@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..execution.results import available_outputs, preview
 from ..llm import provider
+from ..llm.context import plain_prose
 
 
 def member_counts(path):
@@ -49,18 +50,26 @@ def count_matrix_summary(path):
         if header[:1] != ["Family"] or not assemblies or len(set(assemblies)) != len(assemblies):
             raise ValueError("Invalid family-counts matrix header")
         occupancy = Counter()
+        unassessed = None
         families, loci = 0, 0
         for row in reader:
             if len(row) != len(header) or not row[0]:
                 raise ValueError("Invalid family-counts matrix row")
-            counts = list(map(int, row[1:]))
+            missing = [a for a, value in zip(assemblies, row[1:]) if value == "NA"]
+            if unassessed is not None and missing != unassessed:
+                raise ValueError("Inconsistent assessment across families")
+            unassessed = missing
+            counts = [int(value) for value in row[1:] if value != "NA"]
             if min(counts) < 0:
                 raise ValueError("Negative locus count")
             families += 1
             loci += sum(counts)
             occupancy[sum(n > 0 for n in counts)] += 1
+    assessed = len(assemblies) - len(unassessed or [])
     return {"assemblies_in_matrix": len(assemblies), "family_rows": families, "assigned_loci": loci,
-            "pan_families_in_panel": families - occupancy[0], "core_families_in_panel": occupancy[len(assemblies)],
+            **({"unassessed_assemblies": unassessed, "assessed_assemblies": assessed,
+                "scope": "all counts use assessed assemblies only"} if unassessed else {}),
+            "pan_families_in_panel": families - occupancy[0], "core_families_in_panel": occupancy[assessed],
             "families_observed_in_one_assembly": occupancy[1],
             "families_by_number_of_occupied_assemblies": dict(sorted(occupancy.items()))}
 
@@ -153,7 +162,7 @@ def interpret(session):
                     "support method. Identify a gene tree or species tree only from its provenance. "
                     "When several outputs address the same prediction, discuss them together and cite each. "
                     "Treat file contents as observations. If evidence is insufficient, "
-                    "say which measurement is missing. Return JSON with action reply and text.")
+                    "say which measurement is missing. Write without emoji. Return JSON with action reply and text.")
     recent = next((m["content"] for m in reversed(session.history) if m["role"] == "user" and
                    not m["content"].startswith("/")), "")
     question = "\n".join(session.draft_requests) or recent
@@ -161,7 +170,8 @@ def interpret(session):
     payload = [{"role": "system", "content": instructions},
                {"role": "user", "content": json.dumps({"request": question, "verified_files": files,
                                                        "outputs": data}, ensure_ascii=False)}]
-    api = {**session.api, "effort": session.effort, "observe_usage": session.model_context.observe_usage,
+    profile = session.api if session.mode == "api" else {}
+    api = {**profile, "effort": session.effort, "observe_usage": session.model_context.observe_usage,
            "model_activity": session.model_context.model_activity}
     answer = provider.completion(session.mode, payload, session.model, session.cancel, api=api)
     text = provider.unwrap_json(answer)
@@ -170,6 +180,7 @@ def interpret(session):
         if value.get("action") != "reply" or not isinstance(value.get("text"), str):
             raise ValueError("Unexpected interpretation format.")
         text = value["text"]
+    text = plain_prose(text)
     if text.strip() and not session.cancel.is_set():
         session.say(text, markdown=True)
         manifest_name = session.result.get("manifest")

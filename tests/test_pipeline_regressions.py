@@ -85,6 +85,7 @@ class UpstreamIntegrationTests(unittest.TestCase):
     def test_mcscanx_pair_adapter_no_name_collision(self):
         import mcscan_all_vs_all as m
         with patch.object(m,'_match_stems',return_value=[('A','A.gff','A.fa'),('B','B.gff','B.fa')]), \
+             patch.object(m,'prepare_gene_inputs',side_effect=lambda rows,cache:rows), \
              patch.object(m.pre,'sub_collinearity_gff_process',side_effect=lambda g,s:(g,'cds',s,s+'.bed')), \
              patch.object(m,'bed_to_gff_for_mcscanx'), patch.object(m,'mcscanx_BLASTP'), \
              patch.object(m,'run_mcscanx_pair') as pair:

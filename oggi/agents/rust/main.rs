@@ -6,6 +6,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod workspace;
 
 use bridge::{run_smoke, spawn_bridge, BridgeProcess};
 use crossterm::{

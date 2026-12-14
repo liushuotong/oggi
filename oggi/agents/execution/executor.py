@@ -79,6 +79,7 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
                     dest = workspace / item["stdout"]
                     if dest.exists():
                         raise ValueError(f"Output already exists: {dest}")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
                     output = stack.enter_context(tempfile.NamedTemporaryFile(dir=dest.parent, delete=False))
                     temp = Path(output.name)
                 proc = subprocess.Popen(argv, cwd=workspace, stdin=subprocess.DEVNULL, stdout=output,

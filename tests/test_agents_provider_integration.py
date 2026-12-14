@@ -20,7 +20,8 @@ class RouteTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        env = patch.dict(os.environ, {"XDG_CONFIG_HOME": folder.name, "no_proxy": "127.0.0.1"}, clear=True)
+        env = patch.dict(os.environ, {"XDG_CONFIG_HOME": folder.name, "XDG_STATE_HOME": folder.name,
+                                      "no_proxy": "127.0.0.1"}, clear=True)
         env.start()
         self.addCleanup(env.stop)
         self.events = []
@@ -47,6 +48,33 @@ class RouteTests(unittest.TestCase):
             with patch.dict(os.environ, {"OGGI_AGENT_PROVIDER": "codex"}):
                 self.assertEqual(self.session().mode, "codex")
                 self.assertEqual(self.session("chatgpt").mode, "chatgpt")
+
+    def test_model_menu_switches_from_api_to_chatgpt_and_back_without_rewriting_keys(self):
+        settings.save("https://example.test/v1", "custom", "private-key")
+        paths = [settings.config_path(), settings.config_path().with_name("api-active.json")]
+        originals = [path.read_bytes() for path in paths]
+        catalog = {"account-model": {"label": "Account model", "levels": ["default", "high"]}}
+        with patch("oggi.agents.llm.chatgpt_auth.has_connection", return_value=True), \
+                patch("oggi.agents.llm.chatgpt.model_catalog", return_value=catalog) as fetch:
+            session = self.session()
+            session.turn("/model")
+            self.assertEqual(self.events[-1][1]["order"], ["chatgpt", "openai"])
+            fetch.assert_not_called()
+            self.assertEqual(session.mode, "api")
+            session.chatgpt_models(refresh=True)
+            with self.assertRaisesRegex(ValueError, "current ChatGPT"):
+                session.use_chatgpt_model("not-listed")
+            self.assertEqual((session.mode, session.model), ("api", "custom"))
+            session.use_chatgpt_model("account-model")
+            self.assertEqual((session.mode, session.model), ("chatgpt", "account-model"))
+            session.turn("/model")
+            profiles = self.events[-1][1]["profiles"]
+            self.assertEqual(profiles["openai"]["model"], "custom")
+            self.assertEqual(profiles["chatgpt"]["model"], "account-model")
+            self.assertEqual([path.read_bytes() for path in paths], originals)
+            session.use_api(model_selection.activate("openai", "custom"))
+            self.assertEqual((session.mode, session.model), ("api", "custom"))
+            self.assertNotIn("private-key", json.dumps(self.events))
 
     def test_switch_preserves_draft_and_private_models_and_clears_history(self):
         s = self.session("codex")
@@ -173,7 +201,8 @@ class RouteTests(unittest.TestCase):
         (self.root / "gff").mkdir()
         (self.root / "genomes").mkdir()
         for mode in ("codex", "chatgpt"):
-            with self.subTest(mode=mode), patch("oggi.agents.llm.chatgpt.models", return_value=["fixture"]):
+            with self.subTest(mode=mode), patch("oggi.agents.llm.chatgpt.model_catalog",
+                                               return_value={"fixture": {"levels": ["default"]}}):
                 session = self.session(mode)
                 session.turn("/add reduce --gff-dir gff --genome-dir genomes -o out")
                 old = session.review_id

@@ -1,5 +1,6 @@
 """ChatGPT plan inference through OpenAI's supported public Responses API."""
 import json
+import re
 from urllib import error
 
 from . import chatgpt_auth as auth
@@ -21,14 +22,32 @@ def _open(path, body=None):
         raise ValueError("Could not reach the ChatGPT model service. No API fallback.") from exc
 
 
-def models():
+def model_catalog():
+    """Return visible models in account order with their Responses API options."""
     with _open("/models") as response:
         data = json.load(response)
-    choices = [m["slug"] for m in data.get("models", [])
-               if m.get("visibility") == "list" and isinstance(m.get("slug"), str) and m["slug"]]
+    choices = {}
+    for entry in data.get("models", []):
+        if not isinstance(entry, dict) or entry.get("visibility") != "list":
+            continue
+        slug = entry.get("slug")
+        if not isinstance(slug, str) or not re.fullmatch(r"[A-Za-z0-9._:-]+", slug):
+            continue
+        # The catalog can also include orchestration modes specific to other clients.
+        levels = ["default"]
+        for option in entry.get("supported_reasoning_levels") or []:
+            level = option.get("effort") if isinstance(option, dict) else option
+            if level in ("none", "minimal", "low", "medium", "high", "xhigh", "max") and level not in levels:
+                levels.append(level)
+        choices[slug] = {"label": entry.get("display_name") or slug, "levels": levels,
+                         "default": entry.get("default_reasoning_level")}
     if not choices:
         raise ValueError("No models are available for this ChatGPT account. Check the plan and its permissions.")
     return choices
+
+
+def models():
+    return list(model_catalog())
 
 
 def _events(source, cancel):
@@ -51,9 +70,18 @@ def _events(source, cancel):
                 yield json.loads(data)
 
 
-def completion(messages, model, cancel):
-    body = {"model": model, "store": False, "stream": True,
-            "instructions":messages[0]["content"], "input":messages[1:]}
+def completion(messages, model, cancel, *, effort="default", observe_usage=None, cache_key=None):
+    prompt_input = (
+        [{"role": "developer", "content": messages[0]["content"]}, *messages[1:]]
+        if messages and messages[0].get("role") == "system"
+        else list(messages)
+    )
+    body = {"model": model or models()[0], "store": False, "stream": True,
+            "input": prompt_input}
+    if cache_key:
+        body["prompt_cache_key"] = str(cache_key)
+    if effort and effort != "default":
+        body["reasoning"] = {"effort": effort}
     chunks = []
     with _open("/responses", body) as stream:
         for event in _events(stream, cancel):
@@ -64,6 +92,14 @@ def completion(messages, model, cancel):
                 response = event.get("response", {})
                 if response.get("status") != "completed":
                     raise ValueError("ChatGPT did not complete this response.")
+                usage = response.get("usage") or {}
+                total = usage.get("input_tokens")
+                cached = (usage.get("input_tokens_details") or {}).get("cached_tokens")
+                if observe_usage:
+                    if type(total) is int and type(cached) is int and 0 <= cached <= total:
+                        observe_usage(cached, total - cached)
+                    else:
+                        observe_usage(None, None)
                 if not chunks:
                     chunks = [c["text"] for item in response.get("output", []) if item.get("type") == "message"
                               for c in item.get("content", []) if c.get("type") == "output_text"]

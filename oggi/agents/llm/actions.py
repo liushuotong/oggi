@@ -11,7 +11,7 @@ FIELDS = {"focus": TEXT, "query": TEXT, "text": TEXT, "tool": TEXT, "path": TEXT
           "steps": {"type": "array", "items": STEP}, "source": TEXT, "target": TEXT}
 REQUIRED = {"sources": ("source", "query"), "reply": ("text",), "ask": ("text",), "explain": ("text",), "approve": ("review_id",),
             "hold": (), "decline": (), "list": (), "find": ("patterns",), "result": ("path",),
-            "plan": ("steps",), "check": ("steps",), "help": ("tool",), "mcp": ("args",),
+            "plan": ("steps",), "workflow": ("args",), "check": ("steps",), "help": ("tool",), "mcp": ("args",),
             "delegate": ("tasks",), "select": ("source",), "target": ("target",), "recheck": ()}
 
 
@@ -38,6 +38,8 @@ def decode(content, names):
         raise ValueError("The response needs visible text.")
     if obj["action"] == "mcp" and not all(isinstance(word, str) for word in obj["args"]):
         raise ValueError("MCP inspection arguments must be strings.")
+    if obj["action"] == "workflow" and not all(isinstance(word, str) and word for word in obj["args"]):
+        raise ValueError("Workflow arguments must be nonempty strings.")
     if obj["action"] == "delegate":
         tasks = obj["tasks"]
         if not 1 <= len(tasks) <= MAX_SUBAGENTS or not all(

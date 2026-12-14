@@ -62,7 +62,7 @@ def main():
             # The terminal marks user turns with › and leaves replies unprefixed.
             # Exclude the composer and footer, which also show a › prompt.
             lines = visible_lines()[:-5]
-            turns = [i for i, line in enumerate(lines) if line.startswith("› ")]
+            turns = [i for i, line in enumerate(lines) if line.lstrip().startswith("› ")]
             return (bool(turns) and lines[turns[-1]].strip() == "› " + command
                     and answer in " ".join(" ".join(lines[turns[-1] + 1:]).split()))
         return check

@@ -67,7 +67,7 @@ impl ApiForm {
     }
 
     pub fn managed(&self) -> bool {
-        self.provider.starts_with("pi:")
+        self.provider.starts_with("pi:") || self.provider == "chatgpt"
     }
 
     pub fn key_only(&self) -> bool {
@@ -121,6 +121,12 @@ impl ApiForm {
         self.cursor = self.fields[active].chars().count();
     }
 
+    pub fn model_label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.profiles[&self.provider]["labels"][id]
+            .as_str()
+            .unwrap_or(id)
+    }
+
     pub fn model_matches(&self) -> Vec<&str> {
         let query = self.fields[1].to_lowercase();
         let mut matches: Vec<_> = self.profiles[&self.provider]["models"]
@@ -128,7 +134,10 @@ impl ApiForm {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|id| id.to_lowercase().contains(&query))
+            .filter(|id| {
+                id.to_lowercase().contains(&query)
+                    || self.model_label(id).to_lowercase().contains(&query)
+            })
             .collect();
         let typed = self.fields[1].trim();
         if self.model_only && !self.managed() && !typed.is_empty() && !matches.contains(&typed) {
@@ -143,6 +152,7 @@ impl ApiForm {
         }
         if let Some(models) = payload["models"].as_array() {
             let profile = &mut self.profiles[&self.provider];
+            profile["labels"] = payload["labels"].clone();
             let preferred = profile["model"].as_str().unwrap_or("").to_owned();
             let mut ids = Vec::new();
             if models.iter().any(|id| id.as_str() == Some(&preferred)) {
@@ -213,6 +223,10 @@ pub fn handle_key(app: &mut AppState, bridge: &mut BridgeProcess, key: KeyEvent)
                     form.picking = false;
                     if form.model_only {
                         form.error.clear();
+                        if id == "chatgpt" {
+                            form.profiles[&id]["models"] = json!([]);
+                            form.error = "Loading ChatGPT models…".into();
+                        }
                         bridge.send(
                             "list_model_choices",
                             json!({"provider":id, "refresh":id == "openai"}),

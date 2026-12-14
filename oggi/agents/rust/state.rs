@@ -39,6 +39,10 @@ pub(crate) struct InputHistory {
 
 impl InputHistory {
     pub fn record(&mut self, message: String) {
+        if message.split_whitespace().next() == Some("/api") {
+            self.reset_navigation();
+            return;
+        }
         if self.entries.len() == 100 {
             self.entries.remove(0);
         }
@@ -98,6 +102,11 @@ impl InputHistory {
 
 #[derive(Default)]
 pub(crate) struct AppState {
+    pub(crate) workspace: std::path::PathBuf,
+    pub(crate) home: std::path::PathBuf,
+    pub(crate) folders: Option<crate::workspace::Picker>,
+    pub(crate) chats: Option<crate::workspace::Chats>,
+    pub(crate) cd_cache: crate::workspace::Completions,
     pub(crate) session_name: String,
     pub(crate) session_id: String,
     pub(crate) selected_run_id: String,
@@ -105,6 +114,7 @@ pub(crate) struct AppState {
     pub(crate) active_agent_mode: String,
     pub(crate) model: String,
     pub(crate) effort: String,
+    pub(crate) plan_mode: bool,
     pub(crate) cache: Value,
     pub(crate) ai_review: String,
     pub(crate) output_root: String,
@@ -227,6 +237,12 @@ impl AppState {
 pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
     let turn_id = event.payload["turn_id"].as_u64().unwrap_or(0);
     match event.event_type.as_str() {
+        "workspace_open" => app.folders = Some(crate::workspace::Picker::new(&event.payload)),
+        "chats_open" => app.chats = Some(crate::workspace::Chats::new(event.payload)),
+        "workspace_close" => {
+            app.folders = None;
+            app.chats = None;
+        }
         "api_open" => app.api = Some(crate::api::ApiForm::new(&event.payload)),
         "model_choices" => {
             if let Some(form) = &mut app.api {
@@ -255,12 +271,26 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
         }
         "transcript_reset" => {
             // A follow-up typed while restoring still belongs to the next turn.
-            app.transcript.retain(|message| message.turn_id >= turn_id);
+            if event.payload["conversation"] == true {
+                app.folders = None;
+                app.chats = None;
+                app.history = InputHistory::default();
+                app.undo.clear();
+                app.redo.clear();
+                app.transcript
+                    .retain(|message| turn_id != 0 && message.turn_id > turn_id);
+                app.unseen_message_count = 0;
+            } else {
+                app.transcript.retain(|message| message.turn_id >= turn_id);
+            }
             app.scroll_offset = 0;
             app.stick_to_bottom = true;
         }
         "transcript_delta" => {
             let item = &event.payload["item"];
+            if event.payload["restored"] == true && item["role"] == "user" {
+                app.history.record(str_value(item, "text", ""));
+            }
             append_transcript(
                 app,
                 ChatMessage {
@@ -471,6 +501,8 @@ fn run_state_message(payload: &Value, turn_id: u64) -> ChatMessage {
 
 fn apply_snapshot(app: &mut AppState, payload: &Value) {
     app.commands = payload["commands"].as_array().cloned().unwrap_or_default();
+    app.workspace = str_value(&payload["session"], "workspace", "").into();
+    app.home = str_value(&payload["session"], "home", "").into();
     app.session_name = payload["session"]["name"]
         .as_str()
         .unwrap_or("")
@@ -487,6 +519,7 @@ fn apply_snapshot(app: &mut AppState, payload: &Value) {
     app.run_status = str_value(payload, "run_status", "");
     app.active_agent_mode = str_value(payload, "active_agent_mode", "analysis");
     app.effort = str_value(payload, "thinking_effort", "");
+    app.plan_mode = payload["plan_mode"].as_bool().unwrap_or(false);
     app.cache = payload["cache_usage"].clone();
     app.model = str_value(
         payload,

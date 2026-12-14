@@ -9,6 +9,14 @@ use ratatui::{
 use serde_json::Value;
 
 pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
+    if let Some(chats) = &app.chats {
+        chats.draw(frame);
+        return;
+    }
+    if let Some(folders) = &app.folders {
+        folders.draw(frame);
+        return;
+    }
     if let Some(doc) = app.document.as_mut() {
         doc.draw(frame);
         return;
@@ -91,8 +99,9 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
         } else {
             format!("run: {} [{}]   ·   ", app.selected_run_id, app.run_status)
         };
-        format!(
-            "  {}{}{}   ·   workspace: {}",
+        let prefix = format!(
+            "  {}{}{}{}   ·   workspace: ",
+            if app.plan_mode { "Plan · " } else { "" },
             run,
             if app.model.is_empty() {
                 "offline"
@@ -104,8 +113,14 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
             } else {
                 format!(" · effort {}", app.effort)
             },
-            app.session_name
-        )
+        );
+        let width = usize::from(size.width);
+        let room = width.saturating_sub(unicode_width::UnicodeWidthStr::width(prefix.as_str()));
+        if room < 12 {
+            format!("  {}", crate::workspace::tail(&app.session_name, width.saturating_sub(2)))
+        } else {
+            format!("{prefix}{}", crate::workspace::tail(&app.session_name, room))
+        }
     };
     frame.render_widget(Paragraph::new(summary).style(dim), layout[4]);
     let suggestion;
@@ -125,6 +140,8 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
         } else {
             "  Enter next / save   Ctrl+S use   Tab field   Esc providers"
         }
+    } else if palette && app.input.starts_with("/cd ") {
+        "  ↑↓ select   Tab complete folder   Enter use typed path   Esc close"
     } else if palette {
         "  ↑↓ select   Tab complete   Enter choose   Esc close"
     } else if app.running {
@@ -182,7 +199,7 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
     };
     frame.render_widget(Paragraph::new(status_line), footer[0]);
     frame.render_widget(
-        Paragraph::new(cache).right_aligned().style(if total > 0 {
+        Paragraph::new(cache).right_aligned().style(if hit > 0 {
             Style::default().fg(Color::Green)
         } else {
             dim
@@ -259,14 +276,14 @@ fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
         let height = usize::from(area.height).saturating_sub(lines.len()).max(1);
         let start = (form.model_index + 1).saturating_sub(height);
         let models = form.model_matches();
-        if models.is_empty() {
+        if models.is_empty() && form.error.is_empty() {
             lines.push(Line::styled("  No matching models", dim));
         }
         for (i, id) in models.iter().enumerate().skip(start).take(height) {
             lines.push(Line::from(format!(
                 "{}{}",
                 if i == form.model_index { "› " } else { "  " },
-                id
+                form.model_label(id)
             )));
         }
         frame.render_widget(Paragraph::new(lines), area);

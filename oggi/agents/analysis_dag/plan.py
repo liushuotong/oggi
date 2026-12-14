@@ -19,6 +19,7 @@ def parse(parser, args):
     def invalid(message):
         raise ValueError(f"{parser.prog}: {message}")
     parser.error = invalid
+    parser.allow_abbrev = False
     if any(arg in ("-h", "--help") for arg in args):
         invalid("use /help TOOL to inspect usage")
     return parser.parse_args(args)
@@ -44,6 +45,10 @@ def validate(steps):
         inputs = list(raw.get("inputs", []))
         outputs = list(raw.get("outputs", []))
         if tool not in tools.EXTERNAL:
+            if tool in ("reduce", "mcscanx") and "--fast" not in raw["args"] and "--reduce-rs" not in raw["args"]:
+                from oggi.preprocessing.reduce import prefer_native_preprocessing
+                if prefer_native_preprocessing():
+                    raw = {**raw, "args": [*raw["args"], "--fast"]}
             args = parse(oggi.command_parser(tool), raw["args"])
             file_arguments.native(tool, args, inputs, outputs)
             if tool == "mcp" and args.operation == "serve":

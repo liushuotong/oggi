@@ -27,8 +27,11 @@ step in the workspace and records its outcome in the run manifest.
 Both hand-written and model-generated steps bind common tool arguments to file dependencies.
 For example, MAFFT checks its input alignment, and BUSCO checks its manifest or input FASTA.
 Local lineage paths are checked; versioned BUSCO dataset names and opaque database prefixes are left to the tool.
-Complex external-tool forms can supply explicit inputs and outputs. A ready preflight does not validate
-file formats, nested backend installations, or database contents.
+For existing identify and subcoli manifests, the check follows protein and BED
+paths. It checks HMMER, DIAMOND and Matplotlib when required by those steps or
+figures. It detects existing destinations for figure, family-counts, paper-tables
+and compare-loci. A ready plan still depends on valid sequence data, databases
+and any additional runtime dependencies of the selected tools.
 
 Use `/results` for the latest run summary or `/results "relative/output file.fa"` to read the first
 8192 bytes of a completed output. Captured standard output and declared output files are both eligible.
@@ -36,7 +39,67 @@ The natural-language planner receives a list of available result paths and uses 
 Only recorded, existing regular files inside the current workspace can be previewed.
 Reading a result does not run any tools or change a plan.
 
+## Planning
+
+Enter `/plan` to switch to planning mode. You can include the goal on the
+same line. Continue in ordinary language to refine the analysis. Enter
+`/plan` again to review the draft or revisit the last reply. The footer
+shows Plan while planning mode is active.
+
+Use `/workflow` after a design discussion to turn the previous response into
+commands, or include a request such as `/workflow Use the existing manifest`.
+The agent can use the built-in family, phylogeny and combined recipes or
+assemble registered commands directly. The explicit template syntax still
+works offline. A written outline alone has no runnable steps.
+
+Review the commands and `/check` before confirming or using `/run`.
+Use `/plan off` to leave planning mode and keep the draft.
+
+## Workspaces
+
+Use `/workspace` to browse local folders and recently visited directories.
+Type to filter, press ↑ or ↓ to select, → or Tab to browse, ← to go up,
+Enter to switch and Esc to cancel. Type a dot to include hidden folders.
+
+`/cd ~/Project` switches directly. Type part of a path and press Tab to
+complete a folder. Paths can include spaces. Use `/cd ..` for the parent,
+`/cd -` to return, and `/pwd` to see the full path.
+
+The conversation, provider, model and thinking effort stay with you. Each
+directory retains its own draft and last run while the terminal is open.
+Review a restored draft with `/plan`. A running task stays in its original
+directory. Wait for it to finish before switching. File searches, tool runs,
+`/save` and `/resume` use the active workspace. Switching leaves the parent
+shell and existing files untouched.
+
+## Conversation history
+
+The terminal saves each conversation after a turn, including its visible
+dialogue, planning mode, draft and latest result. A fresh launch starts a new
+chat. Open `/workspace` and press Enter on **Chats** or a recent folder to
+choose a conversation. Select **Move** to carry the current conversation
+into a folder with existing chats. Opening an empty folder moves there directly.
+
+- `/resume` shows the current folder's conversations, newest first. Type to
+  filter by title. Use ↑ and ↓ to select, Enter to open, and Esc to cancel.
+- `/resume --last` opens the latest local conversation or manual checkpoint.
+- `/new` starts an empty chat and retains the current model connection.
+  Ctrl+N does the same in the conversation picker.
+- `/save` still creates a manual checkpoint at `.oggi/session.json`.
+  Choose **Manual** in the picker or use `/resume saved` to restore it.
+
+Automatic history lives under `$XDG_STATE_HOME/oggi/sessions` (default
+`~/.local/state/oggi/sessions`), grouped by the resolved workspace path. A
+move keeps the previous folder's snapshot. The picker shows times in UTC+8.
+History files contain chat text, so keep them private. Provider credentials
+and execution approvals are excluded. Review restored steps with `/plan`.
+
 ## Model access
+
+Start with `oggi agents` and enter `/model`. Choose ChatGPT or a configured API
+provider, then select a model. Type to filter either list. Press Enter to
+confirm or Esc to go back. The active connection changes only after you select
+a model. To add ChatGPT to the picker, sign in once with `/login`.
 
 | Start the terminal with | Account and billing | Setup |
 | --- | --- | --- |
@@ -60,10 +123,14 @@ retried through another billing route.
   stores a new usable credential.
 - `/account NUMBER` selects an existing registration. A star in `/account`
   marks the selected account. If it was disconnected, use `/login` to reconnect.
-- `/model list` shows the account's model catalog. `/model NAME` selects a
-  model for this session. Without an explicit selection OGGI uses the first
+- In `/model`, choose ChatGPT to load the account's models. Use ↑ and ↓ to select a model,
+  Enter to confirm and Esc to close. `/model list` prints the catalog.
+  `/model NAME` selects a model for this session. Without an explicit selection OGGI uses the first
   visible model from the catalog. `OGGI_CHATGPT_MODEL` and `OGGI_CODEX_MODEL`
   set separate defaults for the two ChatGPT routes.
+- `/effort` lists the selected model's supported Responses API reasoning levels.
+  Choose a level or enter a command such as `/effort high`. OGGI remembers the
+  setting per model. `/effort default` lets the service choose the level.
 - `/logout` in `chatgpt` mode attempts to revoke and clears this OGGI
   registration's credentials. Other saved OGGI accounts and the Codex CLI's
   login are unaffected. Review plan usage and limits in [ChatGPT settings](https://chatgpt.com/settings/usage).
