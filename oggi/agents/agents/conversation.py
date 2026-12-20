@@ -12,7 +12,7 @@ from ..analysis_dag.readiness import describe_readiness, inspect_plan
 from ..analysis_dag.recipes import is_template, recipe
 from ..llm import model_selection, settings
 from ..llm.context import ModelContext
-from ..execution.executor import execute
+from ..execution.executor import execute, safe_detail
 from ..execution.results import preview
 from ..tools import registry as tools
 from ..llm.provider import MODES, default_mode
@@ -21,6 +21,8 @@ COMMANDS = {
     "workspace": "Browse folders and conversations",
     "cd": "Move this conversation to a directory: /cd PATH or /cd -",
     "pwd": "Show the current workspace path",
+    "instructions": "List active AGENTS.md files in priority order",
+    "init": "Create AGENTS.md in this workspace without replacing existing instructions",
     "save": "Save this conversation, draft and last results in this workspace",
     "resume": "Search conversations in the current workspace",
     "new": "Start a fresh conversation in this workspace",
@@ -108,6 +110,7 @@ class Session:
                        "codex": os.environ.get("OGGI_CODEX_MODEL", "")}
         self.chatgpt_catalog = {}
         self.run_state = ("", "")
+        self._last_command = None
         self.run_steps = []
         self.result = None
         self.cancel = threading.Event()
@@ -246,7 +249,34 @@ class Session:
         checkpoint.autosave(self)
         self.notice(f"Workspace · {target}" + ("   /plan to review the saved draft" if self.steps else ""))
 
+    def execution_detail(self, event):
+        secret = self.api.get("api_key", "")
+        payload = {
+            **event,
+            "title": safe_detail(event["title"], 384, secret),
+            "output": safe_detail(event["output"], 4096, secret),
+            "error": safe_detail(event["error"], 2048, secret),
+        }
+        if event["status"] == "running":
+            key = (event["id"], payload["output"])
+            if key == self._last_command:
+                return
+            self._last_command = key
+        else:
+            self._last_command = None
+        self.emit("execution_detail", payload)
+
     def update_run(self, manifest, record):
+        if "_detail" in record:
+            self.execution_detail(record["_detail"])
+        if record.get("_live"):
+            return
+        if record["status"] == "blocked":
+            for i, item in enumerate(record["steps"], 1):
+                if item["status"] == "blocked":
+                    self.execution_detail({"id": f"{manifest.parent.name}:{i}", "title": display(item),
+                                           "status": "blocked", "output": "", "error": item["error"],
+                                           "elapsed_ms": 0})
         self.run_state = (manifest.parent.name, record["status"])
         self.run_steps = [(step, item["status"]) for step, item in zip(self.steps, record["steps"])]
         self.snapshot()
@@ -304,6 +334,18 @@ class Session:
                     self.model = next(iter(self.chatgpt_models()))
                     self.snapshot()
                 options = {"effort": self.effort, "cache_key": f"oggi-{self.session_id}"}
+            if options is not None:
+                # Child investigations run on separate threads and return private reports.
+                owner = threading.current_thread()
+
+                def answer_delta(text):
+                    if threading.current_thread() is owner and not self.cancel.is_set():
+                        self.emit("answer_delta", {"text": text})
+
+                options["answer_delta"] = answer_delta
+            if options is None:
+                options = {}
+            options["execution_detail"] = self.execution_detail
             answer, decision = converse(message, recent, self.steps, self.workspace,
                                         self.model, self.result, self.cancel,
                                         options,
@@ -411,6 +453,11 @@ class Session:
                 recent.pop(self.workspace.resolve(), None)
                 self.emit("workspace_open", {"path": str(self.workspace), "home": str(Path.home()),
                           "recent": [str(p) for p in recent][:10]})
+            return
+        if message.strip() in {"/instructions", "/init"}:
+            from . import instruction_files
+            action = instruction_files.initialize if command == "/init" else instruction_files.summary
+            self.notice(action(self.workspace))
             return
         if message.strip() in {"pwd", "/pwd"}:
             self.notice(str(self.workspace))

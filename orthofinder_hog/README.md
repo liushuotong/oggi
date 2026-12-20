@@ -1,7 +1,7 @@
 # Vendored OrthoFinder HOG algorithms
 
 For end-user commands and outputs, see
-[family HOG inference in the oggi user guide](../README.md#family-hog-inference).
+[family HOG inference in the oggi user guide](../GUIDE.md#family-hog-inference).
 This document retains the bundled source provenance and low-level adaptation API.
 
 This package copies the rooting, gene-tree reconciliation, and hierarchical

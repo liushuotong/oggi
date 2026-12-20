@@ -2,6 +2,7 @@ mod api;
 mod bridge;
 mod input;
 mod markdown;
+mod reveal;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -133,12 +134,17 @@ fn run_event_loop<B: Backend<Error = io::Error>>(
             return Ok(());
         }
         let elapsed = app.started.map(|time| time.elapsed().as_secs());
+        redraw |= app.advance_answer(std::time::Instant::now());
         if redraw || elapsed != last_second {
             last_second = elapsed;
             terminal.draw(|frame| draw_app(frame, app))?;
             redraw = false;
         }
-        if event::poll(Duration::from_millis(80))? {
+        if event::poll(Duration::from_millis(if app.animating() || app.running {
+            16
+        } else {
+            80
+        }))? {
             match event::read()? {
                 CEvent::Key(key) => handle_key(app, bridge, key)?,
                 CEvent::Paste(text) => input::paste(app, &text),

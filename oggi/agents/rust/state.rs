@@ -127,6 +127,8 @@ pub(crate) struct AppState {
     pub(crate) document: Option<crate::markdown::Document>,
     pub(crate) transcript: Vec<ChatMessage>,
     pub(crate) active_turn: u64,
+    pub(crate) reveal: Option<crate::reveal::Reveal>,
+    pub(crate) cancelled_turn: Option<u64>,
     pub(crate) reanchor_details: bool,
     pub(crate) activity_open: bool,
     pub(crate) planbox: Value,
@@ -272,6 +274,7 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
             ));
         }
         "transcript_reset" => {
+            app.reveal = None;
             // A follow-up typed while restoring still belongs to the next turn.
             if event.payload["conversation"] == true {
                 app.new_chat_notice = event.payload["new_chat"] == true;
@@ -290,13 +293,13 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
             app.scroll_offset = 0;
             app.stick_to_bottom = true;
         }
+        "answer_delta" => app.answer_chunk(turn_id, event.payload["text"].as_str().unwrap_or("")),
         "transcript_delta" => {
             let item = &event.payload["item"];
             if event.payload["restored"] == true && item["role"] == "user" {
                 app.history.record(str_value(item, "text", ""));
             }
-            append_transcript(
-                app,
+            app.add_message(
                 ChatMessage {
                     turn_id,
                     role: str_value(item, "role", "agent"),
@@ -305,10 +308,14 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
                     status: str_value(item, "status", ""),
                     replace_key: str_value(item, "replace_key", ""),
                 },
+                event.payload["restored"] == true,
             );
         }
         "thinking_delta" => {
             app.add_detail(turn_id, "thinking", str_value(&event.payload, "text", ""))
+        }
+        "execution_detail" => {
+            append_transcript(app, execution_detail(&event.payload, turn_id));
         }
         "progress_delta" => {
             let text = event.payload["message"]
@@ -375,6 +382,8 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
             app.queued_count = event.payload["count"].as_u64().unwrap_or(0) as usize;
         }
         "turn_started" => {
+            app.reveal = None;
+            app.cancelled_turn = None;
             app.running = true;
             app.started = Some(std::time::Instant::now());
             app.active_turn = turn_id;
@@ -385,6 +394,8 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
             app.active_turn = 0;
         }
         "soft_interrupt_ack" => {
+            app.cancelled_turn = Some(app.active_turn);
+            app.reveal = None;
             app.add_detail(
                 app.active_turn,
                 "activity",
@@ -393,6 +404,9 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
         }
         "exit" => app.should_quit = true,
         "error" => {
+            if turn_id == app.active_turn {
+                app.reveal = None;
+            }
             app.settings_message = format!(
                 "Error: {}",
                 str_value(&event.payload, "message", "unknown error")
@@ -413,15 +427,13 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
     }
 }
 
-pub(crate) fn append_transcript(app: &mut AppState, message: ChatMessage) {
+pub(crate) fn append_transcript(app: &mut AppState, message: ChatMessage) -> usize {
     if !message.replace_key.is_empty() {
-        if let Some(existing) = app
-            .transcript
-            .iter_mut()
-            .find(|item| item.turn_id == message.turn_id && item.replace_key == message.replace_key)
-        {
-            *existing = message;
-            return;
+        if let Some(index) = app.transcript.iter().position(|item| {
+            item.turn_id == message.turn_id && item.replace_key == message.replace_key
+        }) {
+            app.transcript[index] = message;
+            return index;
         }
     }
     let position = if message.turn_id == 0 {
@@ -432,12 +444,53 @@ pub(crate) fn append_transcript(app: &mut AppState, message: ChatMessage) {
             .rposition(|m| m.turn_id == message.turn_id)
             .map_or(app.transcript.len(), |i| i + 1)
     };
+    if let Some(r) = &mut app.reveal {
+        if position <= r.index {
+            r.index += 1;
+        }
+    }
     app.transcript.insert(position, message);
     if app.stick_to_bottom {
         app.scroll_offset = 0;
         app.unseen_message_count = 0;
     } else {
         app.unseen_message_count = app.unseen_message_count.saturating_add(1);
+    }
+    position
+}
+
+fn execution_detail(payload: &Value, turn_id: u64) -> ChatMessage {
+    let id = str_value(payload, "id", "");
+    let status = str_value(payload, "status", "running");
+    let title = str_value(payload, "title", "Tool");
+    let mut text = status.clone();
+    if let Some(ms) = payload["elapsed_ms"].as_u64() {
+        if ms < 1000 {
+            text.push_str(&format!(" · {ms} ms"));
+        } else {
+            text.push_str(&format!(" · {:.2} s", ms as f64 / 1000.0));
+        }
+    }
+    text.push_str(" · ");
+    text.push_str(&title);
+    for (field, label) in [("output", "Output"), ("error", "Error")] {
+        if let Some(value) = payload[field].as_str().filter(|s| !s.is_empty()) {
+            text.push_str(&format!("\n{label}:\n{}", value.trim_end()));
+        }
+    }
+    // Never send escape sequences from captured subprocess output to the terminal.
+    text.retain(|c| !c.is_control() || c == '\n' || c == '\t');
+    ChatMessage {
+        turn_id,
+        role: "agent".into(),
+        text,
+        item_type: "execution".into(),
+        status,
+        replace_key: if id.is_empty() {
+            String::new()
+        } else {
+            format!("execution:{id}")
+        },
     }
 }
 

@@ -505,6 +505,11 @@ fn expanded_details_follow_their_own_prompt_and_reply_when_inputs_queue() {
     send("thinking_delta", 2, json!({"text":"second thought"}));
     send("transcript_delta", 2, msg("agent", "second answer"));
     send("turn_completed", 2, json!({}));
+    let mut now = std::time::Instant::now();
+    while app.animating() {
+        now += std::time::Duration::from_millis(16);
+        assert!(app.advance_answer(now));
+    }
 
     for width in [44, 100] {
         let mut terminal = Terminal::new(TestBackend::new(width, 35)).unwrap();
@@ -550,7 +555,7 @@ fn expanded_details_follow_their_own_prompt_and_reply_when_inputs_queue() {
 }
 
 #[test]
-fn tool_states_use_text_and_distinct_terminal_foregrounds() {
+fn tool_states_keep_text_labels_on_neutral_foregrounds() {
     use ratatui::style::Color;
     let mut app = AppState::default();
     let mut send = |kind: &str, payload| {
@@ -585,10 +590,10 @@ fn tool_states_use_text_and_distinct_terminal_foregrounds() {
     terminal.draw(|f| draw_app(f, &mut app)).unwrap();
     let buf = terminal.backend().buffer();
     for (label, color) in [
-        ("Tool completed", Color::Green),
-        ("Partial result", Color::Yellow),
-        ("Tool failed", Color::Red),
-        ("Waiting for model", Color::Yellow),
+        ("Tool completed", Color::Reset),
+        ("Partial result", Color::Reset),
+        ("Tool failed", Color::Reset),
+        ("Waiting for model", Color::Reset),
     ] {
         let matched = (0..25).any(|y| {
             let colored: String = (0..100)
@@ -619,10 +624,9 @@ fn markdown_draft_keeps_its_syntax_and_caret_and_sent_question_renders_it() {
         .content
         .iter()
         .any(|c| c.symbol() == "b" && c.modifier.contains(Modifier::BOLD)));
-    assert!(buf
-        .content
-        .iter()
-        .any(|c| c.symbol() == "f" && c.fg == Color::LightYellow));
+    assert!(buf.content.iter().any(|c| c.symbol() == "f"
+        && c.fg == Color::Reset
+        && c.modifier.contains(Modifier::ITALIC)));
     let divider = (0..20).find(|&y| buf[(1, y)].symbol() == "─").unwrap();
     assert_eq!(buf[(0, divider)].symbol(), " ");
     assert_eq!(buf[(50, divider)].symbol(), "─");
@@ -648,9 +652,12 @@ fn markdown_draft_keeps_its_syntax_and_caret_and_sent_question_renders_it() {
 }
 
 fn has_home_mark(terminal: &Terminal<TestBackend>) -> bool {
-    terminal.backend().buffer().content.iter().any(|cell| {
-        cell.modifier.contains(ratatui::style::Modifier::REVERSED)
-    })
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .any(|cell| cell.modifier.contains(ratatui::style::Modifier::REVERSED))
 }
 
 #[test]
@@ -699,5 +706,151 @@ fn only_new_chats_show_the_mark_after_a_switch() {
             terminal.draw(|f| draw_app(f, &mut app)).unwrap();
             assert_eq!(has_home_mark(&terminal), new_chat && text == "notice");
         }
+    }
+}
+
+fn reply_event(app: &mut AppState, kind: &str, payload: serde_json::Value) {
+    apply_event(
+        app,
+        TuiEvent {
+            event_type: kind.into(),
+            payload,
+        },
+    );
+}
+
+#[test]
+fn streamed_answer_reconciles_in_place_ahead_of_queued_prompt() {
+    let mut app = AppState {
+        stick_to_bottom: true,
+        ..Default::default()
+    };
+    reply_event(&mut app, "turn_started", json!({"turn_id":1}));
+    reply_event(&mut app, "answer_delta", json!({"turn_id":1,"text":"中🙂"}));
+    let now = std::time::Instant::now() + std::time::Duration::from_millis(16);
+    assert!(app.advance_answer(now));
+    assert_eq!(app.visible_len(0), "中".len());
+    reply_event(
+        &mut app,
+        "transcript_delta",
+        json!({"turn_id":2,"item":{"role":"user","text":"next"}}),
+    );
+    reply_event(&mut app, "answer_delta", json!({"turn_id":1,"text":"en"}));
+    assert_eq!(app.transcript[0].text, "中🙂en");
+    reply_event(
+        &mut app,
+        "transcript_delta",
+        json!({"turn_id":1,"item":{"role":"agent","text":"中🙂end","item_type":"markdown"}}),
+    );
+    assert_eq!(app.visible_len(0), "中".len());
+    assert_eq!(app.transcript.len(), 2);
+    assert_eq!(app.transcript[0].text, "中🙂end");
+    assert_eq!(app.transcript[1].text, "next");
+    reply_event(&mut app, "turn_started", json!({"turn_id":2}));
+    assert_eq!(app.visible_len(0), "中🙂end".len());
+}
+
+#[test]
+fn animation_pauses_on_scroll_and_restored_turns_are_immediate() {
+    let mut app = AppState {
+        stick_to_bottom: true,
+        ..Default::default()
+    };
+    reply_event(
+        &mut app,
+        "transcript_delta",
+        json!({"turn_id":3,"item":{"role":"agent","text":"test"}}),
+    );
+    reply_event(&mut app, "turn_completed", json!({"turn_id":3}));
+    assert!(app.animating());
+    scroll_transcript(&mut app, 4);
+    let now = std::time::Instant::now() + std::time::Duration::from_millis(16);
+    assert!(!app.advance_answer(now));
+    assert_eq!(app.scroll_offset, 4);
+    follow_bottom(&mut app);
+    assert!(app.advance_answer(now + std::time::Duration::from_millis(16)));
+    assert_eq!(app.visible_len(0), 1);
+    reply_event(
+        &mut app,
+        "transcript_reset",
+        json!({"turn_id":4,"conversation":true}),
+    );
+    reply_event(
+        &mut app,
+        "transcript_delta",
+        json!({"turn_id":4,"restored":true,"item":{"role":"agent","text":"历史"}}),
+    );
+    assert!(!app.animating());
+    assert_eq!(app.visible_len(0), "历史".len());
+}
+
+#[test]
+fn cancellation_stops_pending_reveal_and_late_chunks() {
+    let mut app = AppState {
+        stick_to_bottom: true,
+        ..Default::default()
+    };
+    reply_event(&mut app, "turn_started", json!({"turn_id":1}));
+    reply_event(
+        &mut app,
+        "answer_delta",
+        json!({"turn_id":1,"text":"visible"}),
+    );
+    reply_event(&mut app, "soft_interrupt_ack", json!({}));
+    reply_event(
+        &mut app,
+        "answer_delta",
+        json!({"turn_id":1,"text":"ignored"}),
+    );
+    assert!(!app.animating());
+    assert_eq!(app.transcript.len(), 2);
+    assert_eq!(app.transcript[0].text, "visible");
+}
+
+#[test]
+fn neutral_markdown_including_links_and_alerts() {
+    let mut app = AppState::default();
+    reply_event(
+        &mut app,
+        "transcript_delta",
+        json!({"item":{"role":"agent","item_type":"markdown","text":"# title\n[link](https://example.com)\n\n> [!NOTE]\n> info"}}),
+    );
+    let mut terminal = Terminal::new(TestBackend::new(70, 22)).unwrap();
+    terminal.draw(|frame| draw_app(frame, &mut app)).unwrap();
+    use ratatui::style::Color;
+    for cell in &terminal.backend().buffer().content {
+        assert_eq!(cell.fg, Color::Reset);
+        assert_eq!(cell.bg, Color::Reset);
+    }
+}
+
+#[test]
+fn execution_updates_merge_per_turn_and_hide_output_until_expanded() {
+    let mut app = AppState::default();
+    reply_event(
+        &mut app,
+        "execution_detail",
+        json!({"turn_id":1,"id":"a","title":"mafft","status":"running"}),
+    );
+    reply_event(
+        &mut app,
+        "execution_detail",
+        json!({"turn_id":2,"id":"a","title":"iqtree","status":"running"}),
+    );
+    reply_event(
+        &mut app,
+        "execution_detail",
+        json!({"turn_id":1,"id":"a","title":"mafft","status":"failed","elapsed_ms":1234,"output":"partial alignment","error":"bad input"}),
+    );
+    assert_eq!(app.transcript.len(), 2);
+    let mut terminal = Terminal::new(TestBackend::new(65, 22)).unwrap();
+    for open in [false, true] {
+        app.activity_open = open;
+        terminal.draw(|f| draw_app(f, &mut app)).unwrap();
+        let screen = format!("{:?}", terminal.backend().buffer());
+        assert!(screen.contains("failed · 1.23 s · mafft"));
+        assert!(screen.contains("running · iqtree"));
+        assert_eq!(screen.contains("bad input"), open);
+        assert_eq!(screen.contains("partial alignment"), open);
     }
 }

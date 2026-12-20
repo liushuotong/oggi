@@ -29,6 +29,10 @@ def main():
             print(json.dumps({"event_type": event, "payload": payload}, ensure_ascii=False), flush=True)
 
     def session_event(event, payload):
+        if getattr(owner, "settings", False) and event == "transcript_delta":
+            if payload["item"]["role"] != "user":
+                emit("settings_notice", {"text": payload["item"]["text"]})
+            return
         if event == "transcript_delta" and payload["item"]["role"] == "user" and not payload.get("restored"):
             return  # Input is displayed immediately on receipt, including queued turns.
         emit(event, payload)
@@ -38,6 +42,14 @@ def main():
     turns = threading.Lock()
     worker = None
     discoveries = {}
+
+    def desktop_info(data):
+        from .agents.desktop_info import query
+        try:
+            result = query(session, data["section"], data.get("name", ""))
+        except (Exception, SystemExit) as exc:
+            result = {"error": str(exc)}
+        emit("desktop_info", {"request": data["request"], **result})
 
     def list_models(provider, refresh):
         try:
@@ -80,6 +92,39 @@ def main():
                 break
             if kind == "refresh_state":
                 session.snapshot()
+            elif kind == "desktop_info":
+                threading.Thread(target=desktop_info, args=(data,), daemon=True).start()
+            elif kind == "desktop_settings":
+                try:
+                    command = data.get("command", "")
+                    if worker is not None:
+                        raise ValueError("Wait for the current turn to finish.")
+                    if command not in {"/model", "/api", "/effort"} and not (
+                            command.startswith("/effort ") and len(command.split()) == 2):
+                        raise ValueError("Unknown settings action.")
+                    owner.settings = True
+                    session.turn(command)
+                except (Exception, SystemExit) as exc:
+                    emit("settings_notice", {"text": str(exc)})
+                finally:
+                    owner.settings = False
+                    emit("settings_finished", {})
+            elif kind == "desktop_codex":
+                try:
+                    if worker is not None:
+                        raise ValueError("Wait for the current turn to finish.")
+                    from .llm.codex_cli import status
+                    result = status()
+                    session.select("codex")
+                    emit("desktop_info", {"request": data["request"], "text": result})
+                except Exception as exc:
+                    emit("desktop_info", {"request": data["request"], "error": str(exc)})
+            elif kind == "list_instructions":
+                from .agents.instruction_files import describe
+                try:
+                    emit("instruction_files", describe(session.workspace))
+                except (OSError, ValueError) as exc:
+                    emit("instruction_files", {"error": str(exc)})
             elif kind in {"list_chats", "switch_chat"}:
                 with turns:
                     if worker is not None:
@@ -132,7 +177,8 @@ def main():
                     emit("api_error", {"message": str(exc)})
                 else:
                     emit("api_saved", {})
-                    session.notice(f"Model: {session.model}" if kind == "use_model" else "API settings saved.")
+                    if not data.get("desktop"):
+                        session.notice(f"Model: {session.model}" if kind == "use_model" else "API settings saved.")
             elif kind == "cancel_current_turn":
                 session.cancel.set()
                 emit("soft_interrupt_ack", {"message": "Cancelling the active turn…"})

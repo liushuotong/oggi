@@ -14,14 +14,14 @@ struct TerminalStyle;
 impl StyleSheet for TerminalStyle {
     fn heading(&self, _level: u8) -> Style {
         Style::default()
-            .fg(Color::LightCyan)
+            .fg(Color::Reset)
             .add_modifier(Modifier::BOLD)
     }
     fn heading_marker(&self, _level: u8) -> &str {
         ""
     }
     fn code(&self) -> Style {
-        Style::default().fg(Color::LightYellow)
+        Style::default().add_modifier(Modifier::ITALIC)
     }
     fn code_block_fence(&self) -> &str {
         ""
@@ -29,7 +29,17 @@ impl StyleSheet for TerminalStyle {
 }
 
 pub(crate) fn render(source: &str, width: u16) -> Text<'_> {
-    from_str_with_options(source, &Options::new(TerminalStyle).table_width(width))
+    let mut text = from_str_with_options(source, &Options::new(TerminalStyle).table_width(width));
+    // The upstream renderer also assigns its own colors to links and alerts.
+    for line in &mut text.lines {
+        line.style.fg = None;
+        line.style.bg = None;
+        for span in &mut line.spans {
+            span.style.fg = None;
+            span.style.bg = None;
+        }
+    }
+    text
 }
 
 /// Source ranges let the composer style Markdown without changing the editable text.
@@ -48,7 +58,7 @@ pub(crate) fn source_styles(
                     Style::default().add_modifier(Modifier::CROSSED_OUT)
                 }
                 Event::Start(Tag::Link { .. }) => Style::default()
-                    .fg(Color::Cyan)
+                    .fg(Color::Reset)
                     .add_modifier(Modifier::UNDERLINED),
                 Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => TerminalStyle.code(),
                 _ => return None,

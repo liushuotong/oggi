@@ -6,11 +6,61 @@ from pathlib import Path
 import signal
 import subprocess
 import tempfile
+import re
+import time
 
 import oggi
 from ..analysis_dag.plan import display, parse, validate
 from ..analysis_dag.readiness import inspect_plan
 from ..tools import registry as tools
+
+# Only bounded, printable previews travel over the UI bridge. Keep raw logs and
+# model observations in their existing locations, out of the event stream.
+_CONTROL = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|$))")
+_SENSITIVE = re.compile(
+    r"authorization|bearer\s|cookie|password|passwd|secret|credential|private[ _-]*key|"
+    r"(?:api|access|client|auth)[ _-]*key|token[\"']?\s*[:= ]|"
+    r"(?:https?|ssh)://[^\s/]*@|https?://\S*\?|sk-[a-z0-9_-]{8,}|"
+    r"gh[pousr]_[a-z0-9]+|eyJ[\w-]+\.[\w-]+\.[\w-]+|[a-z0-9_+/=-]{52,}", re.I)
+
+
+def safe_detail(value, limit=4096, secret=""):
+    value = str(value or "")
+    if len(value) > 16384:
+        # Never display a truncated first line that may have lost its key name.
+        value = "…\n" + value[-16384:].partition("\n")[2]
+    if secret:
+        value = value.replace(secret, "[redacted]")
+    for name, credential in os.environ.items():
+        if len(credential) >= 6 and re.search(r"key|token|secret|password|credential", name, re.I):
+            value = value.replace(credential, "[redacted]")
+    value = _CONTROL.sub("", value)
+    lines = []
+    for line in value.splitlines():
+        clean = "".join(c for c in line if c.isprintable() or c == "\t")
+        lines.append("[redacted]" if _SENSITIVE.search(clean) else clean)
+    return "\n".join(lines)[-limit:]
+
+
+def _tail(path, running):
+    if not path:
+        return ""
+    try:
+        with path.open("rb") as handle:
+            offset = max(0, handle.seek(0, os.SEEK_END) - 16384)
+            handle.seek(offset)
+            chunk = handle.read(16384)
+    except OSError:
+        return ""
+    if b"\0" in chunk:
+        return ""
+    if offset:
+        chunk = chunk.partition(b"\n")[2]
+    if running:
+        # Avoid disclosing the first part of a credential split across writes.
+        chunk = chunk.rpartition(b"\n")[0]
+    return chunk.decode("utf-8", errors="replace")
+
 
 def write_record(path, record):
     tmp = path.with_suffix(".tmp")
@@ -42,10 +92,10 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
     record = {"workspace": str(workspace), "oggi_version": oggi.__version__, "status": "running",
               "steps": [dict(step, status="pending") for step in steps]}
     manifest = folder / "run.json"
-    def persist():
+    def persist(detail=None):
         write_record(manifest, record)
         if on_update is not None:
-            on_update(manifest, record)
+            on_update(manifest, record if detail is None else {**record, "_detail": detail})
 
     report = inspect_plan(steps, workspace)
     record["preflight"] = report
@@ -60,6 +110,22 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
     persist()
     for i, item in enumerate(record["steps"], 1):
         temp = None
+        started = time.monotonic()
+        last_output = ""
+        last_poll = started
+
+        def detail():
+            running = item["status"] == "running"
+            log_path = folder / item["log"] if "log" in item else None
+            output = _tail(log_path, running)
+            if temp:
+                stdout = _tail(temp, running)
+                if stdout:
+                    output = safe_detail(stdout, 2048) + ("\n" + safe_detail(output, 2047) if output else "")
+            return {"id": f"{folder.name}:{i}", "title": display(item), "status": item["status"],
+                    "output": output, "error": item.get("error", ""),
+                    "elapsed_ms": int(1000 * (time.monotonic() - started))}
+
         try:
             if cancel.is_set():
                 raise InterruptedError("Cancelled")
@@ -70,7 +136,7 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
             before = {p: file_version(p) for p in outputs if p.is_file()}
             argv = tools.command(item["tool"], item["args"])
             item.update(argv=argv, status="running", log=f"{i:02d}-{item['tool']}.log")
-            persist()
+            persist(detail() if on_update else None)
             progress(f"{i}/{len(steps)}  {display(item)}")
             with contextlib.ExitStack() as stack:
                 log = stack.enter_context((folder / item["log"]).open("wb"))
@@ -96,6 +162,12 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
                                 continue
                             if isinstance(event, dict) and "attempt" in event and "stage" in event:
                                 progress(f"Research · {event['stage']} · attempt {event['attempt']}")
+                    if on_update and time.monotonic() - last_poll >= .25:
+                        last_poll = time.monotonic()
+                        current = detail()
+                        if current["output"] != last_output:
+                            last_output = current["output"]
+                            on_update(manifest, {**record, "_detail": current, "_live": True})
                     if cancel.wait(.1):
                         stop_process(proc)
                         raise InterruptedError("Cancelled")
@@ -120,9 +192,10 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
             record["status"] = item["status"]
             break
         finally:
+            final = detail() if on_update else None
             if temp is not None:
                 temp.unlink(missing_ok=True)
-            persist()
+            persist(final)
     else:
         record["status"] = "completed"
         persist()

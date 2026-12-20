@@ -13,7 +13,7 @@ class _DirectEndpoint(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def read_chat_stream(response, progress):
+def read_chat_stream(response, progress, fragment=None):
     """Assemble a Chat Completions SSE reply, keeping indexed tool calls separate."""
     message = {"role": "assistant", "content": ""}
     calls = {}
@@ -21,6 +21,7 @@ def read_chat_stream(response, progress):
     pending = ""
     last_update = 0
     finished = False
+    sent = 0
     for line in response:
         if not line.startswith(b"data:"):
             continue
@@ -41,6 +42,8 @@ def read_chat_stream(response, progress):
             for key in ("content", "reasoning_content"):
                 if value := delta.get(key):
                     message[key] = message.get(key, "") + value
+            if fragment and not calls and not delta.get("tool_calls") and delta.get("content"):
+                fragment(delta["content"])
             if note := delta.get("reasoning_content"):
                 pending += note
                 if time.monotonic() - last_update >= 1 and pending.strip():
@@ -53,6 +56,12 @@ def read_chat_stream(response, progress):
                 call["id"] += part.get("id") or ""
                 for key in ("name", "arguments"):
                     call["function"][key] += (part.get("function") or {}).get(key) or ""
+                if (fragment and len(calls) == 1 and part["index"] == 0 and not message["content"]
+                        and call["function"]["name"] == "next_action"):
+                    args = call["function"]["arguments"]
+                    if len(args) > sent:
+                        fragment(args[sent:])
+                        sent = len(args)
     if not finished:
         raise ValueError("Incomplete model stream")
     if pending.strip():
@@ -83,13 +92,22 @@ def request(body):
             if body["payload"].get("stream") and response.headers.get_content_type() == "text/event-stream":
                 def progress(note):
                     print(json.dumps({"activity": note}), flush=True)
-                return {"response": json.dumps(read_chat_stream(response, progress))}
+                def fragment(text):
+                    print(json.dumps({"fragment": text}), flush=True)
+                return {"response": json.dumps(read_chat_stream(response, progress, fragment if body.get("deltas") else None))}
             return {"response": response.read().decode("utf-8")}
     except urllib.error.HTTPError as exc:
         with exc:
-            if exc.code in {400, 404, 422} and "tools" in body["payload"]:
+            if exc.code in {400, 404, 422}:
                 detail = exc.read(16_384).decode("utf-8", errors="replace").lower()
-                if (re.search(r"\btools?\b|function.calling", detail)
+                # Retry once without SSE only for an explicit capability rejection.
+                if (body["payload"].get("stream") and body.get("deltas")
+                        and re.search(r"\bstream(?:ing|_options)?\b", detail)
+                        and re.search(r"not support|unsupported|not allowed|unknown (field|parameter)|unrecognized", detail)):
+                    plain = {**body["payload"], "stream": False}
+                    plain.pop("stream_options", None)
+                    return request({**body, "payload": plain, "deltas": False})
+                if ("tools" in body["payload"] and re.search(r"\btools?\b|function.calling", detail)
                         and re.search(r"not support|unsupported|not allowed|unknown (field|parameter)|unrecognized", detail)):
                     return {"tools_unsupported": True}
             return {"error": f"model endpoint returned HTTP {exc.code}"}

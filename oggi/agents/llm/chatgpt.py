@@ -70,7 +70,7 @@ def _events(source, cancel):
                 yield json.loads(data)
 
 
-def completion(messages, model, cancel, *, effort="default", observe_usage=None, cache_key=None):
+def completion(messages, model, cancel, *, effort="default", observe_usage=None, cache_key=None, output_delta=None):
     prompt_input = (
         [{"role": "developer", "content": messages[0]["content"]}, *messages[1:]]
         if messages and messages[0].get("role") == "system"
@@ -88,6 +88,8 @@ def completion(messages, model, cancel, *, effort="default", observe_usage=None,
             kind = event.get("type")
             if kind == "response.output_text.delta":
                 chunks.append(event["delta"])
+                if output_delta:
+                    output_delta(event["delta"])
             elif kind == "response.completed":
                 response = event.get("response", {})
                 if response.get("status") != "completed":

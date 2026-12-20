@@ -25,3 +25,9 @@ Cygwin 1.7.30 runtime. The build retrieves the pair from
 See the [MCL source distribution](https://micans.org/mcl/src/mcl-14-137.tar.gz)
 and [Cygwin sources](https://github.com/cygwin/cygwin/tree/cygwin-1_7_30-release).
 The portable bundle includes the GPL text in `bin/mcl/COPYING`.
+
+## macOS terminal
+
+The desktop build links [SwiftTerm v1.99.6](https://github.com/migueldeicaza/SwiftTerm/tree/v1.99.6).
+The build copies the upstream MIT license and copyright notices into the
+application bundle as SwiftTerm-LICENSE.

@@ -117,9 +117,15 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
         let width = usize::from(size.width);
         let room = width.saturating_sub(unicode_width::UnicodeWidthStr::width(prefix.as_str()));
         if room < 12 {
-            format!("  {}", crate::workspace::tail(&app.session_name, width.saturating_sub(2)))
+            format!(
+                "  {}",
+                crate::workspace::tail(&app.session_name, width.saturating_sub(2))
+            )
         } else {
-            format!("{prefix}{}", crate::workspace::tail(&app.session_name, room))
+            format!(
+                "{prefix}{}",
+                crate::workspace::tail(&app.session_name, room)
+            )
         }
     };
     frame.render_widget(Paragraph::new(summary).style(dim), layout[4]);
@@ -187,8 +193,14 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
             .rev()
             .find(|item| item.turn_id == app.active_turn);
         let (phase, color) = current
-            .and_then(|item| detail_style(&item.item_type))
-            .unwrap_or(("Starting", Color::Yellow));
+            .and_then(|item| {
+                if item.role == "agent" && item.item_type == "markdown" {
+                    Some(("Writing", Color::Reset))
+                } else {
+                    detail_style(&item.item_type)
+                }
+            })
+            .unwrap_or(("Starting", Color::Reset));
         let keys = hint.trim_start().strip_prefix("Working").unwrap_or(hint);
         Line::from(vec![
             Span::styled(format!("  Working · {phase}"), Style::default().fg(color)),
@@ -200,7 +212,7 @@ pub(crate) fn draw_app(frame: &mut Frame, app: &mut AppState) {
     frame.render_widget(Paragraph::new(status_line), footer[0]);
     frame.render_widget(
         Paragraph::new(cache).right_aligned().style(if hit > 0 {
-            Style::default().fg(Color::Green)
+            Style::default().fg(Color::Reset)
         } else {
             dim
         }),
@@ -254,7 +266,7 @@ fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
         if !form.error.is_empty() {
             lines.push(Line::styled(
                 format!("  {}", form.error),
-                Style::default().fg(Color::Yellow),
+                Style::default().fg(Color::Reset),
             ));
         }
         let height = usize::from(area.height).saturating_sub(lines.len()).max(1);
@@ -347,7 +359,7 @@ fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
     if !form.error.is_empty() {
         lines.push(Line::styled(
             format!("  {}", form.error),
-            Style::default().fg(Color::Red),
+            Style::default().fg(Color::Reset),
         ));
     }
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
@@ -382,10 +394,9 @@ fn draw_home_mark(frame: &mut Frame, area: Rect) {
     let ink = Style::default().add_modifier(Modifier::REVERSED);
     for (row, runs) in HOME_MARK.iter().enumerate() {
         for &(start, end) in *runs {
-            frame.buffer_mut().set_style(
-                Rect::new(x + start, y + row as u16, end - start, 1),
-                ink,
-            );
+            frame
+                .buffer_mut()
+                .set_style(Rect::new(x + start, y + row as u16, end - start, 1), ink);
         }
     }
 }
@@ -423,9 +434,10 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &mut AppState) {
                 .transcript
                 .get(i + 1)
                 .is_none_or(|next| next.turn_id != message.turn_id);
-        let block = message_lines(message, area.width, app.activity_open, live);
+        let text = &message.text[..app.visible_len(i)];
+        let block = message_lines(message, text, area.width, app.activity_open, live);
         if app.reanchor_details {
-            let old = message_lines(message, area.width, !app.activity_open, live);
+            let old = message_lines(message, text, area.width, !app.activity_open, live);
             let height = |lines: &[Line]| {
                 Paragraph::new(lines.to_vec())
                     .wrap(wrap)
@@ -476,23 +488,25 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &mut AppState) {
 
 fn detail_style(kind: &str) -> Option<(&'static str, Color)> {
     Some(match kind {
-        "waiting" => ("Waiting for model", Color::Yellow),
-        "thinking" => ("Thinking", Color::Magenta),
-        "tool" => ("Calling tool", Color::Cyan),
-        "tool_ok" => ("Tool completed", Color::Green),
-        "tool_warn" => ("Partial result", Color::Yellow),
-        "tool_error" => ("Tool failed", Color::Red),
-        "activity" => ("Activity", Color::Cyan),
+        "waiting" => ("Waiting for model", Color::Reset),
+        "thinking" => ("Thinking", Color::Reset),
+        "execution" => ("Tool", Color::Reset),
+        "tool" => ("Calling tool", Color::Reset),
+        "tool_ok" => ("Tool completed", Color::Reset),
+        "tool_warn" => ("Partial result", Color::Reset),
+        "tool_error" => ("Tool failed", Color::Reset),
+        "activity" => ("Activity", Color::Reset),
         _ => return None,
     })
 }
 
-fn message_lines(
+fn message_lines<'a>(
     message: &crate::state::ChatMessage,
+    text: &'a str,
     width: u16,
     expanded: bool,
     live: bool,
-) -> Vec<Line<'_>> {
+) -> Vec<Line<'a>> {
     let mut lines = Vec::new();
     if let Some((title, accent)) = detail_style(&message.item_type) {
         if message.item_type == "waiting" && !live && !expanded {
@@ -500,6 +514,35 @@ fn message_lines(
         }
         let dim = Style::default().add_modifier(Modifier::DIM);
         let marker = if expanded { "▾" } else { "▸" };
+        if message.item_type == "execution" {
+            use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+            let mut parts = text.lines();
+            let mut summary = format!("  {marker} {}", parts.next().unwrap_or(title));
+            if !expanded && summary.width() > usize::from(width) {
+                let mut room = usize::from(width.saturating_sub(1));
+                summary = summary
+                    .chars()
+                    .take_while(|ch| {
+                        let cells = ch.width().unwrap_or(0);
+                        if cells > room {
+                            return false;
+                        }
+                        room -= cells;
+                        true
+                    })
+                    .collect();
+                summary.push('…');
+            }
+            let style = match message.status.as_str() {
+                "failed" | "blocked" => Style::default().add_modifier(Modifier::BOLD),
+                _ => Style::default(),
+            };
+            lines.push(Line::styled(summary, style));
+            if expanded {
+                lines.extend(parts.map(|line| Line::styled(format!("    {line}"), dim)));
+            }
+            return lines;
+        }
         let mut heading = vec![Span::styled(
             format!("  {marker} {title}"),
             Style::default().fg(accent),
@@ -508,21 +551,21 @@ fn message_lines(
             && (message.item_type.starts_with("tool") || (live && message.item_type == "activity"))
         {
             heading.push(Span::styled(
-                format!(" · {}", message.text.lines().last().unwrap_or("")),
+                format!(" · {}", text.lines().last().unwrap_or("")),
                 dim,
             ));
         }
         lines.push(Line::from(heading));
         if expanded {
-            for line in message.text.lines() {
+            for line in text.lines() {
                 lines.push(Line::styled(format!("    {line}"), dim));
             }
         }
         return lines;
     }
-    let user_markdown = message.role == "user" && !message.text.starts_with('/');
+    let user_markdown = message.role == "user" && !text.starts_with('/');
     if message.item_type == "markdown" || user_markdown {
-        for (i, mut line) in crate::markdown::render(&message.text, width.saturating_sub(2))
+        for (i, mut line) in crate::markdown::render(text, width.saturating_sub(2))
             .lines
             .into_iter()
             .enumerate()
@@ -531,7 +574,7 @@ fn message_lines(
                 Span::styled(
                     "› ",
                     Style::default()
-                        .fg(Color::Cyan)
+                        .fg(Color::Reset)
                         .add_modifier(Modifier::BOLD),
                 )
             } else {
@@ -544,18 +587,18 @@ fn message_lines(
         return lines;
     }
     let (mark, style) = if message.item_type == "error" || message.status == "failed" {
-        ("! ", Style::default().fg(Color::Red))
+        ("! ", Style::default().fg(Color::Reset))
     } else if message.role == "user" {
         (
             "› ",
             Style::default()
-                .fg(Color::Cyan)
+                .fg(Color::Reset)
                 .add_modifier(Modifier::BOLD),
         )
     } else {
         ("  ", Style::default())
     };
-    for (i, line) in message.text.lines().enumerate() {
+    for (i, line) in text.lines().enumerate() {
         lines.push(Line::from(vec![
             Span::styled(if i == 0 { mark } else { "  " }, style),
             Span::styled(line, style),
@@ -666,7 +709,7 @@ fn draw_composer(frame: &mut Frame, area: Rect, rows: &[Line], x: usize, y: usiz
                 0,
                 Span::styled(
                     if i == 0 && first == 0 { " › " } else { "   " },
-                    Style::default().fg(Color::Cyan),
+                    Style::default().fg(Color::Reset),
                 ),
             );
             line
@@ -695,7 +738,7 @@ fn draw_command_palette(frame: &mut Frame, area: Rect, app: &AppState) {
             let selected = index == app.selected;
             let style = if selected {
                 Style::default()
-                    .fg(Color::LightCyan)
+                    .fg(Color::Reset)
                     .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
@@ -731,7 +774,7 @@ fn draw_results(frame: &mut Frame, area: Rect, app: &AppState) {
     )
     .header(
         Row::new(["group", "artifact_id", "role", "path", "open hint"])
-            .style(Style::default().fg(Color::Yellow)),
+            .style(Style::default().fg(Color::Reset)),
     )
     .block(Block::default().title("Results").borders(Borders::ALL));
     frame.render_widget(table, area);
@@ -742,7 +785,7 @@ fn draw_plan_detail(frame: &mut Frame, area: Rect, app: &AppState) {
     let mut lines = Vec::new();
     lines.push(Line::from(Span::styled(
         "Workflow steps",
-        Style::default().fg(Color::Yellow),
+        Style::default().fg(Color::Reset),
     )));
     for (index, item) in plan_detail_rows(&app.plan_detail).iter().enumerate() {
         let branch = if index == 0 { "start" } else { "  |" };
@@ -797,7 +840,7 @@ fn draw_tools(frame: &mut Frame, area: Rect, app: &AppState) {
     )
     .header(
         Row::new(["tool", "status", "conda/env", "missing reason"])
-            .style(Style::default().fg(Color::Yellow)),
+            .style(Style::default().fg(Color::Reset)),
     )
     .block(Block::default().title("Tools").borders(Borders::ALL));
     frame.render_widget(table, area);
@@ -880,11 +923,13 @@ fn plan_detail_rows(value: &Value) -> Vec<String> {
 fn status_style(status: &str) -> Style {
     match status {
         "running" => Style::default()
-            .fg(Color::Yellow)
+            .fg(Color::Reset)
             .add_modifier(Modifier::BOLD),
-        "done" | "completed" => Style::default().fg(Color::Green),
-        "blocked" | "failed" => Style::default().fg(Color::Red),
-        "cancelled" => Style::default().fg(Color::Yellow),
-        _ => Style::default().fg(Color::Gray),
+        "done" | "completed" => Style::default().fg(Color::Reset),
+        "blocked" | "failed" => {
+            Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        }
+        "cancelled" => Style::default().fg(Color::Reset),
+        _ => Style::default().add_modifier(Modifier::DIM),
     }
 }

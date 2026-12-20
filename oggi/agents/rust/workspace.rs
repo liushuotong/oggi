@@ -269,7 +269,7 @@ impl Picker {
         ])
         .split(area);
         let accent = Style::default()
-            .fg(Color::LightCyan)
+            .fg(Color::Reset)
             .add_modifier(Modifier::BOLD);
         let muted = Style::default().add_modifier(Modifier::DIM);
         let head = vec![
@@ -438,7 +438,7 @@ impl Chats {
         ])
         .split(size);
         let accent = Style::default()
-            .fg(Color::LightCyan)
+            .fg(Color::Reset)
             .add_modifier(Modifier::BOLD);
         let dim = Style::default().add_modifier(Modifier::DIM);
         let width = usize::from(size.width);

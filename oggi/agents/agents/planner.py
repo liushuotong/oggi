@@ -1,5 +1,7 @@
 """Use tool descriptions, workspace inputs and observed results to draft a plan."""
 import json
+import time
+from uuid import uuid4
 
 from ..analysis_dag.plan import validate
 from ..analysis_dag.recipes import recipe
@@ -7,6 +9,7 @@ from ..analysis_dag.readiness import inspect_plan
 from ..llm import actions, provider
 from ..llm.context import ToolReply, plain_prose
 from oggi.plugins.plant_sources import lookup
+from .instructions import guidance
 from .file_search import find_files, list_directory
 from .subagents import collect_reports
 from ..execution.results import available_outputs, preview
@@ -163,6 +166,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
         supported = [name for name in supported if name not in {"approve", "decline", "hold"}]
         supported.append("workflow")
     instructions += " Use plain text or Markdown without emoji in all user-facing responses."
+    instructions += guidance(workspace)
     api = {**api, "actions": supported}
     if context is not None:
         api["observe_usage"] = context.observe_usage
@@ -192,6 +196,37 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
             context.progress(message)
 
     def observe(obj):
+        emit = api.get("execution_detail") if not _subagent else None
+        if not emit:
+            return read_tool(obj)[0]
+        label = obj.get("tool") or obj.get("path") or obj.get("source") or ""
+        if obj["action"] == "mcp":
+            label = " ".join(obj["args"][:2])
+        title = f"{obj['action']} {label}".strip()
+        started = time.monotonic()
+        identifier = "tool-" + uuid4().hex
+
+        def update(status, output="", error=""):
+            emit({"id": identifier, "title": title, "status": status, "output": output,
+                  "error": error, "elapsed_ms": int((time.monotonic() - started) * 1000)})
+
+        update("running")
+        try:
+            observation, failed = read_tool(obj)
+        except Exception as exc:
+            update("cancelled" if isinstance(exc, InterruptedError) else "failed", error=str(exc))
+            raise
+        if cancel.is_set():
+            update("cancelled", error="Cancelled")
+        elif failed:
+            update("failed", error=observation)
+        elif obj["action"] == "check" and json.loads(observation).get("issues"):
+            update("blocked", output=observation, error="Preflight issues")
+        else:
+            update("completed", output=observation)
+        return observation
+
+    def read_tool(obj):
         action = obj["action"]
         if cancel.is_set():
             raise InterruptedError("Cancelled")
@@ -206,7 +241,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
                         else lookup(obj["source"], obj["query"]))
             except (ValueError, KeyError, OSError) as exc:
                 progress(f"{label} · request failed", "tool_error")
-                return json.dumps({"error": str(exc)})
+                return json.dumps({"error": str(exc)}), True
             counts = [f"{len(value)} {key}" for key, value in data.items() if isinstance(value, list)]
             if obj["source"] == "abstract":
                 counts.append("abstract retrieved" if data.get("abstract_available") else "no abstract available")
@@ -214,19 +249,19 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
                 counts.append("unavailable: " + ", ".join(data["errors"]))
             progress(label + " · " + (", ".join(counts) or data.get("status", "done")),
                      "tool_warn" if data.get("errors") else "tool_ok")
-            return json.dumps(data, ensure_ascii=False)
+            return json.dumps(data, ensure_ascii=False), False
         if action == "mcp":
             from oggi.plugins.mcp_tools import inspect_in_chat
             progress("MCP · " + " ".join(obj["args"][:2]), "tool")
             try:
                 observation = inspect_in_chat(obj["args"], cancel, workspace)
                 progress("MCP · finished", "tool_ok")
-                return observation
+                return observation, False
             except InterruptedError:
                 raise
             except (ValueError, OSError) as exc:
                 progress("MCP · request failed", "tool_error")
-                return f"MCP inspection failed: {exc}"
+                return f"MCP inspection failed: {exc}", True
         progress(f"{action}  {obj.get('tool') or obj.get('path') or '.'}", "tool")
         failed = False
         if action == "help":
@@ -237,6 +272,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
                 observation = str(exc)
         elif action == "result":
             observation = preview(last_result, workspace, obj.get("path"))
+            failed = not observation.startswith("Output preview (")
         elif action == "find":
             try:
                 matches = find_files(workspace, obj.get("path", "."), obj["patterns"], cancel)
@@ -266,7 +302,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
             progress(f"{action} · failed", "tool_error")
         else:
             progress(f"{action} · finished", "tool_ok")
-        return observation
+        return observation, failed
 
     reads = {"sources", "list", "find", "result", "check", "help", "mcp"}
     def investigate(task, usage_observer):

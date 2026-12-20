@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from . import actions
 from .context import ToolReply
+from .deltas import AnswerStream
 from .settings import DEEPSEEK, DEEPSEEK_DEFAULT_EFFORT
 
 
@@ -47,7 +48,10 @@ def completion(mode, messages, model, cancel, *, api=None):
         return codex_cli.completion(messages, model, cancel)
     if mode == "chatgpt":
         from . import chatgpt
-        return chatgpt.completion(messages, model, cancel, effort=(api or {}).get("effort", "default"),
+        options = {}
+        if api and api.get("answer_delta"):
+            options["output_delta"] = AnswerStream(api["answer_delta"], api.get("actions", ())).feed
+        return chatgpt.completion(messages, model, cancel, **options, effort=(api or {}).get("effort", "default"),
                                   observe_usage=(api or {}).get("observe_usage"),
                                   cache_key=(api or {}).get("cache_key"))
     if mode != "api":
@@ -61,7 +65,7 @@ def completion(mode, messages, model, cancel, *, api=None):
 
 
 
-def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_seconds: int = 120, cancel=None, anthropic=False, activity=None) -> str:
+def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_seconds: int = 120, cancel=None, anthropic=False, activity=None, output_delta=None) -> str:
     # urllib can block in DNS, TLS, response headers or a body read. Owning the
     # request in a short-lived child lets us abort any of those stages while
     # preserving urllib's existing proxy and certificate behavior.
@@ -69,7 +73,7 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
         raise InterruptedError("Cancelled")
     worker = Path(__file__).with_name("http_worker.py").resolve()
     body = json.dumps({"endpoint": endpoint, "payload": payload, "api_key": api_key,
-                       "timeout": timeout_seconds, "anthropic": anthropic}).encode()
+                       "timeout": timeout_seconds, "anthropic": anthropic, "deltas": bool(output_delta)}).encode()
     deadline = time.monotonic() + timeout_seconds
     with subprocess.Popen([sys.executable, "-I", "-S", str(worker)], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
@@ -101,6 +105,9 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
                     continue
                 if envelope is None:
                     raise RuntimeError("Model HTTP request worker exited unexpectedly.")
+                if "fragment" in envelope and output_delta:
+                    output_delta(envelope["fragment"])
+                    continue
                 if "activity" not in envelope:
                     break
                 if activity:
@@ -232,6 +239,9 @@ def _chat(api, model, messages, fn, report):
         received_activity = True
         activity(note)
 
+    if api.get("answer_delta"):
+        payload["stream"] = True
+        options["output_delta"] = AnswerStream(api["answer_delta"], api.get("actions", ())).feed
     if activity and api.get("provider") == DEEPSEEK:
         payload.update(stream=True, stream_options={"include_usage": True})
         options["activity"] = on_activity
