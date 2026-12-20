@@ -117,7 +117,9 @@ def evidence(result, workspace):
             continue
         path = workspace / name
         try:
-            if producers[name].get("tool") == "family-counts":
+            if producers[name].get("tool") == "research":
+                data[name] = preview(result, workspace, name)
+            elif producers[name].get("tool") == "family-counts":
                 data[name] = count_matrix_summary(path)
             elif path.name == "reference_support.json":
                 report = json.loads(path.read_text(encoding="utf-8"))
@@ -151,6 +153,8 @@ def interpret(session):
     session.emit("progress_delta", {"message": "Interpreting completed analysis outputs…"})
     # This request can describe the result but cannot issue additional commands.
     instructions = ("The approved run has finished. verified_files lists recorded outputs present on disk. "
+                    "For research use the final state in the log. Report stopped reasons, checkpoints and pending review. "
+                    "A successful command may leave the study incomplete. Never invent validation or audit results. "
                     "The outputs object contains measurements from selected files. Use the verified file list "
                     "when reporting what was generated. Interpret completed plant comparative genomics results in the language of the user's recent request. "
                     "Use only the supplied observations and cite the corresponding output filenames and measured values. "

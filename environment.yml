@@ -24,6 +24,8 @@ dependencies:
   # ---- core python environment ----
   - python=3.11
   - pip
+  - pip:
+      - quickjs==1.19.4
   - rust>=1.88              # Cargo builds the bundled terminal on first launch
   - numpy
   - scipy
@@ -45,7 +47,8 @@ dependencies:
   - mcl                     # oggi cluster -M mcl
 
   # ---- BUSCO protein alignments and species/assembly phylogeny ----
-  - busco                   # oggi busco: per-assembly completeness and single-copy outputs
+  - pyhmmer=0.12.3          # in-memory BUSCO protein searches
+  - busco=6.1.0             # oggi busco: per-assembly completeness and single-copy outputs
   - mafft                   # oggi species-tree: per-BUSCO protein alignment
   - fasttree                # standalone FastTree and species-tree
   - trimal                  # oggi species-tree: trim per-locus alignments

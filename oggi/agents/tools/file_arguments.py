@@ -2,6 +2,11 @@
 from pathlib import Path
 
 def native(tool, args, inputs, outputs):
+    if tool == "research":
+        from ..research.command import validate
+        validate(args)
+        if args.operation == "start":
+            inputs.append(args.data)
     fields = {
         'family-counts': ('members', 'clusters', 'assessed_manifest', 'panel_manifest'),
         'figure': ('input',), 'tbtools-heatmap': ('matrix',),

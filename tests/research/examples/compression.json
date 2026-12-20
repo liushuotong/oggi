@@ -1,0 +1,53 @@
+{
+  "roles": {
+    "scope": {
+      "agent": "analyst",
+      "argv": [
+        "{python}",
+        "compression.py"
+      ]
+    },
+    "design": {
+      "agent": "analyst",
+      "argv": [
+        "{python}",
+        "compression.py"
+      ]
+    },
+    "experiment": {
+      "agent": "analyst",
+      "argv": [
+        "{python}",
+        "compression.py"
+      ]
+    },
+    "critique": {
+      "agent": "checker",
+      "argv": [
+        "{python}",
+        "compression.py"
+      ]
+    },
+    "validate": {
+      "agent": "analyst",
+      "argv": [
+        "{python}",
+        "compression.py"
+      ]
+    },
+    "draft": {
+      "agent": "analyst",
+      "argv": [
+        "{python}",
+        "compression.py"
+      ]
+    },
+    "review": {
+      "agent": "checker",
+      "argv": [
+        "{python}",
+        "compression.py"
+      ]
+    }
+  }
+}

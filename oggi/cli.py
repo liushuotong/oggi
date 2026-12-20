@@ -27,7 +27,13 @@ def add_cluster_parser(sp):
 
 
 # Shared by the native CLI and the agent planner so they validate identical options.
+def add_research_parser(sub):
+    from .agents.research.command import add_parser
+    return add_parser(sub)
+
+
 NATIVE_PARSERS = {
+    "research": add_research_parser,
     "paper-tables": paper_tables.add_tables,
     "compare-loci": paper_tables.add_compare,
     "figure": figures.add_parser,

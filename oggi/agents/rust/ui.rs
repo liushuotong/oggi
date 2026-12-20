@@ -353,6 +353,43 @@ fn draw_api(frame: &mut Frame, area: Rect, form: &crate::api::ApiForm) {
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
 }
 
+// Reverse spaces fill the entire cell, including Terminal.app's line spacing.
+// Each pair is a half-open run of columns in a 32-column mark.
+const HOME_MARK: &[&[(u16, u16)]] = &[
+    &[(12, 20)],
+    &[(10, 22)],
+    &[(8, 14), (18, 23)],
+    &[(6, 11), (20, 26)],
+    &[(4, 13), (18, 28)],
+    &[(2, 7), (10, 15), (17, 21), (25, 30)],
+    &[(1, 5), (11, 15), (17, 21), (27, 31)],
+    &[(2, 7), (11, 15), (17, 22), (25, 30)],
+    &[(4, 14), (19, 28)],
+    &[(6, 12), (21, 26)],
+    &[(9, 14), (18, 24)],
+    &[(10, 22)],
+    &[(12, 20)],
+];
+
+fn draw_home_mark(frame: &mut Frame, area: Rect) {
+    let width = 32;
+    let height = HOME_MARK.len() as u16;
+    if area.width < width + 2 || area.height < height + 5 {
+        return;
+    }
+    let x = area.x + (area.width - width) / 2;
+    let y = area.y + 3 + (area.height - 3 - height) / 2;
+    let ink = Style::default().add_modifier(Modifier::REVERSED);
+    for (row, runs) in HOME_MARK.iter().enumerate() {
+        for &(start, end) in *runs {
+            frame.buffer_mut().set_style(
+                Rect::new(x + start, y + row as u16, end - start, 1),
+                ink,
+            );
+        }
+    }
+}
+
 fn draw_transcript(frame: &mut Frame, area: Rect, app: &mut AppState) {
     // Leave a gutter on both sides so wide glyphs never hit the terminal wrap column.
     let gutter = u16::from(area.width > 6);
@@ -364,7 +401,8 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &mut AppState) {
     );
     let dim = Style::default().add_modifier(Modifier::DIM);
     let mut lines = Vec::new();
-    if app.transcript.is_empty() && app.input.is_empty() && app.overlay == Overlay::None {
+    let home = app.transcript.is_empty() && app.input.is_empty() && app.overlay == Overlay::None;
+    if home {
         lines.push(Line::default());
         for (name, help) in [
             ("/workflow", "Draft an analysis"),
@@ -426,6 +464,14 @@ fn draw_transcript(frame: &mut Frame, area: Rect, app: &mut AppState) {
         paragraph.scroll((hidden.saturating_sub(app.scroll_offset), 0)),
         area,
     );
+    if !app.resuming_chat
+        && !app.running
+        && app.input.is_empty()
+        && app.overlay == Overlay::None
+        && (app.transcript.is_empty() || (app.new_chat_notice && app.transcript.len() == 1))
+    {
+        draw_home_mark(frame, area);
+    }
 }
 
 fn detail_style(kind: &str) -> Option<(&'static str, Color)> {

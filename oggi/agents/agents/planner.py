@@ -27,7 +27,18 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
     base = api.get("base_url", "").rstrip("/")
     if mode == "api" and (not model or (not base and not api.get("provider", "").startswith("pi:"))):
         raise ValueError("Open /api to set your endpoint and model, or /login for ChatGPT.")
+    from ..research.command import recent
     instructions = (
+        "For research questions identify falsifiable hypotheses, competing explanations, controls and independent validation. "
+        "When asked to investigate or test a prediction on independent tabular rows, draft a native research step "
+        "with args ['start','--data',relative_path,'--question',question,'--query',English_terms]. "
+        "Explain the literature search and configured external model review before approval. Never send private data without permission. "
+        "Use project --project ID for registered repository experiments, benchmark suites or paper generation. "
+        "Use list to discover registrations. Use status, report, audit, usage or continue with --run ID for existing studies. "
+        "Only draft approve, reject, retry, pause or cancel with --run and --reason on explicit request. "
+        "Do not restart existing studies, treat checkpoints as completion, or force ordinary analyses into prediction. "
+        "For discussion only, answer directly. "
+
         "You are oggi agents, the terminal assistant for oggi. Reply in the user's language. Plan gene-family analyses with "
         "registered oggi commands, or use a standalone biological tool when the task calls for it. "
         "Preserve the user's requested output paths, including the directory. Use only supplied paths or observed entries, ask for missing inputs. Do not invent findings. "
@@ -161,6 +172,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
     messages = [{"role": "system", "content": instructions}, *history[-12:],
                 {"role": "user", "content": json.dumps(
                     {"request": prompt, "turn_mode": turn_mode, "workspace": str(workspace), "current_steps": plan,
+                     "recent_studies": recent(workspace),
                      **({"previous_reply": previous_reply} if previous_reply else {}),
                      "last_run": None if _subagent else last_result, "review_id": review_id,
                      "available_outputs": available_outputs(last_result, workspace)}, ensure_ascii=False)}]

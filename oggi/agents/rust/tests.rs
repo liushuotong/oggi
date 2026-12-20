@@ -646,3 +646,58 @@ fn markdown_draft_keeps_its_syntax_and_caret_and_sent_question_renders_it() {
     assert!(screen.contains("› 标题") && screen.contains("bold and foo"));
     assert!(!screen.contains("**bold**") && !screen.contains("# 标题"));
 }
+
+fn has_home_mark(terminal: &Terminal<TestBackend>) -> bool {
+    terminal.backend().buffer().content.iter().any(|cell| {
+        cell.modifier.contains(ratatui::style::Modifier::REVERSED)
+    })
+}
+
+#[test]
+fn home_mark_is_centered_and_only_shown_on_an_empty_roomy_screen() {
+    for (width, height, visible) in [(120, 30, true), (60, 16, false), (30, 30, false)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut app = AppState::default();
+        terminal.draw(|f| draw_app(f, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(3, 1)].symbol(), "/");
+        if width >= 60 {
+            assert_eq!(buffer[(3, 2)].symbol(), "/");
+        }
+        assert_eq!(has_home_mark(&terminal), visible);
+        if visible {
+            let ink = ratatui::style::Modifier::REVERSED;
+            assert!(buffer[(56, 7)].modifier.contains(ink));
+            assert!(buffer[(63, 19)].modifier.contains(ink));
+        }
+        app.input = "hello".into();
+        terminal.draw(|f| draw_app(f, &mut app)).unwrap();
+        assert!(!has_home_mark(&terminal));
+    }
+}
+
+#[test]
+fn only_new_chats_show_the_mark_after_a_switch() {
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    let mut app = AppState::default();
+    for new_chat in [false, true, false] {
+        apply_event(
+            &mut app,
+            TuiEvent {
+                event_type: "transcript_reset".into(),
+                payload: json!({"conversation":true, "new_chat":new_chat}),
+            },
+        );
+        for text in ["notice", "first message"] {
+            apply_event(
+                &mut app,
+                TuiEvent {
+                    event_type: "transcript_delta".into(),
+                    payload: json!({"item":{"role":"agent","text":text}}),
+                },
+            );
+            terminal.draw(|f| draw_app(f, &mut app)).unwrap();
+            assert_eq!(has_home_mark(&terminal), new_chat && text == "notice");
+        }
+    }
+}

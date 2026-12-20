@@ -109,6 +109,8 @@ pub(crate) struct AppState {
     pub(crate) cd_cache: crate::workspace::Completions,
     pub(crate) session_name: String,
     pub(crate) session_id: String,
+    pub(crate) resuming_chat: bool,
+    pub(crate) new_chat_notice: bool,
     pub(crate) selected_run_id: String,
     pub(crate) run_status: String,
     pub(crate) active_agent_mode: String,
@@ -272,6 +274,8 @@ pub(crate) fn apply_event(app: &mut AppState, event: TuiEvent) {
         "transcript_reset" => {
             // A follow-up typed while restoring still belongs to the next turn.
             if event.payload["conversation"] == true {
+                app.new_chat_notice = event.payload["new_chat"] == true;
+                app.resuming_chat = !app.new_chat_notice;
                 app.folders = None;
                 app.chats = None;
                 app.history = InputHistory::default();

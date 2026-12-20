@@ -173,3 +173,35 @@ latest run. Restarting the terminal starts a new session.
 Ctrl-C during a compatible API call closes the local request and releases the
 turn. Whether the remote service stops inference or charges for work already
 performed depends on that service.
+
+## Research in conversation
+
+Ask a question in ordinary language, for example “用 data.csv 检验 a 能否预测 y，做消融和独立验证”.
+Review the proposed study and approve it like any other plan. Discussion stays in chat.
+The built-in prediction workflow accepts complete CSV/TSV tables of 40–4000
+independent rows up to 8 MB. Repeated samples or grouped observations need a
+separate design. The agent searches literature, collects independent proposals,
+selects a protocol, executes and scores locally, tests ablations, freezes the
+candidate before validation, then reviews the draft and audits the evidence.
+An early stop or checkpoint is visible in the run log.
+
+Configure two different models once in ~/.config/oggi/research.json.
+Use a trusted command with a fixed argument list or a Chat Completions API.
+Command routes read a prompt on stdin or through a {prompt} argument and
+return a JSON object with response and optional usage fields. API routes
+use url_env and key_env, or an existing profile filename and a pinned endpoint.
+API usage may incur charges. Keep credentials out of command arguments and the journal.
+Search terms go to public literature services. The models receive the question,
+column descriptions, methods, evidence and summaries. Approve only material
+suitable for those providers. See the [example configuration](../../tests/research/examples/automation.json). The workspace is the data root.
+For operator-prepared repository, suite or paper jobs, register a JSON map in
+~/.config/oggi/research-projects.json. Each entry has kind, question, config and
+manifest paths relative to the registry. Register only trusted local projects.
+Repository runs require Docker and paper figures require matplotlib.
+
+The workspace journal lives in .oggi/research/journal.sqlite3. Ask what happened
+or ask to continue the same study after reopening the workspace. Each accepted
+stage is committed with its evidence. A malformed or truncated model response can be retried once on its own route.
+Budgeted stages reserve funds before another attempt. A running or expired lease never triggers automatic
+re-execution. Inspect the recorded output and any external jobs before authorizing
+a retry. Restoring a conversation does not undo external writes or jobs.

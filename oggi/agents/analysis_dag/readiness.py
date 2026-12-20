@@ -50,6 +50,34 @@ def inspect_plan(steps, workspace):
             tools.command(item["tool"], item["args"])
             if item["tool"] in ("identify", "subcoli"):
                 _check_family(item, workspace, produced, upstream, errors)
+            elif item["tool"] == "busco":
+                from oggi.phylogeny import busco
+                args = parse(oggi.command_parser("busco"), item["args"])
+                if getattr(args, "backend", None) == "pyhmmer":
+                    executable = shutil.which(args.busco)
+                    if not executable:
+                        errors.append(f"BUSCO executable not found: {args.busco}")
+                    else:
+                        busco._backend(args.backend, args.mode, executable)
+            elif item["tool"] == "research":
+                args = parse(oggi.command_parser("research"), item["args"])
+                if args.operation == "start":
+                    from ..research import experiment
+                    from ..research.command import configuration
+                    from ..research.fusion import routes, validate
+                    cfg = configuration()
+                    validate(cfg)
+                    for role, spec in routes(cfg).items():
+                        client = spec["client"]
+                        if role in ("author", "reviewer") and client == "command" and not shutil.which(spec["argv"][0]):
+                            errors.append(f"Missing research client for {role}")
+                    if importlib.util.find_spec("quickjs") is None:
+                        errors.append("Missing quickjs dependency")
+                    table = (workspace / args.data).resolve()
+                    if not table.is_relative_to(workspace.resolve()):
+                        errors.append("Study data must be inside the workspace")
+                    elif table.exists() and table not in produced:
+                        experiment.read_table(table)
             elif item["tool"] == "figure" and importlib.util.find_spec("matplotlib") is None:
                 errors.append("Install matplotlib with the oggi[figures] extra.")
             elif item["tool"] == "paper-tables":

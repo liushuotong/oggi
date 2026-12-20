@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -162,6 +163,87 @@ class BuscoProcessTests(unittest.TestCase):
         self.assertEqual(skipped, [])
         saved = json.loads((self.output / "busco_run_summary.json").read_text())
         self.assertEqual(saved, summary)
+
+    def test_acceleration_requires_matching_version_mode_and_environment(self):
+        exe = str(Path(sys.executable).with_name("busco"))
+        with patch.object(bp, "version", side_effect={"busco": "6.1.0", "pyhmmer": "0.12.3"}.__getitem__):
+            self.assertEqual(bp._backend("auto", "proteins", exe), "pyhmmer")
+            self.assertEqual(bp._backend("busco", "proteins", exe), "busco")
+            self.assertEqual(bp._backend("auto", "proteins", "/custom/busco"), "busco")
+            for mode in ("genome", "transcriptome"):
+                self.assertEqual(bp._backend("auto", mode, exe), "busco")
+                with self.assertRaises(ValueError):
+                    bp._backend("pyhmmer", mode, exe)
+        with patch.object(bp, "version", side_effect=bp.PackageNotFoundError("pyhmmer")):
+            self.assertEqual(bp._backend("auto", "proteins", exe), "busco")
+        with patch.object(bp, "version", return_value="6.0.0"):
+            with self.assertRaisesRegex(ValueError, "6.1.0"):
+                bp._backend("pyhmmer", "proteins", exe)
+
+    def test_parallel_search_shares_budget_and_preserves_manifest_order(self):
+        for name in ("C", "A", "B"):
+            self.fasta(name + ".faa")
+        commands = []
+        barrier = threading.Barrier(3, timeout=5)
+        fake = self.fake_busco(commands)
+
+        def simultaneous(cmd, **kwargs):
+            barrier.wait()
+            return fake(cmd, **kwargs)
+
+        with patch.object(bp.shutil, "which", return_value=str(Path(sys.executable).with_name("busco"))), \
+                patch.object(bp, "version", side_effect={"busco": "6.1.0", "pyhmmer": "0.12.3"}.__getitem__), \
+                patch.object(bp.subprocess, "run", side_effect=simultaneous):
+            summary = self.run_batch(threads=12, offline=True)
+        self.assertEqual(summary["workers"], 3)
+        self.assertEqual(summary["backend"], "pyhmmer")
+        self.assertEqual([r["assembly"] for r in summary["completed"]], ["A", "B", "C"])
+        for cmd in commands:
+            self.assertEqual(self.argument(cmd, "-c"), "4")
+            self.assertEqual(Path(cmd[2]).name, "_busco_pyhmmer.py")
+            self.assertIn("--offline", cmd)
+        inputs, skipped = st.discover_inputs(manifest=summary["manifest"], lineage=self.lineage)
+        self.assertEqual(set(inputs), {"A", "B", "C"})
+        self.assertFalse(skipped)
+
+    def test_worker_cap_preserves_full_budget_for_serial_pyhmmer(self):
+        for name in ("A", "B"):
+            self.fasta(name + ".faa")
+        commands = []
+        with patch.object(bp.shutil, "which", side_effect=lambda name: name), \
+                patch.object(bp, "_backend", return_value="pyhmmer"), \
+                patch.object(bp.subprocess, "run", side_effect=self.fake_busco(commands)):
+            with self.assertRaisesRegex(ValueError, "jobs"):
+                self.run_batch(jobs=0)
+            summary = self.run_batch(threads=12, jobs=1, offline=True)
+        self.assertEqual(summary["workers"], 1)
+        self.assertEqual([self.argument(c, "-c") for c in commands], ["12", "12"])
+
+    def test_one_online_writer_before_parallel_offline_searches(self):
+        for name in ("A", "B", "C"):
+            self.fasta(name + ".faa")
+        commands = []
+        with patch.object(bp.shutil, "which", side_effect=lambda name: name), \
+                patch.object(bp, "_backend", return_value="pyhmmer"), \
+                patch.object(bp.subprocess, "run", side_effect=self.fake_busco(commands)):
+            self.run_batch(threads=8)
+        self.assertEqual([self.argument(c, "-c") for c in commands], ["8", "4", "4"])
+        self.assertEqual(["--offline" in c for c in commands], [False, True, True])
+
+    def test_parallel_failure_keeps_completed_results_without_manifest(self):
+        for name in ("A", "B"):
+            self.fasta(name + ".faa")
+        with patch.object(bp.shutil, "which", side_effect=lambda name: name), \
+                patch.object(bp, "_backend", return_value="pyhmmer"), \
+                patch.object(bp.subprocess, "run", side_effect=self.fake_busco([], fail_on=1)):
+            with self.assertRaises(RuntimeError):
+                self.run_batch(threads=8, offline=True)
+        self.assertFalse((self.output / "busco_manifest.tsv").exists())
+        summary = json.loads((self.output / "busco_run_summary.json").read_text())
+        self.assertEqual(summary["status"], "failed")
+        self.assertEqual(len(summary["completed"]), 1)
+        self.assertEqual(len(summary["failed_assemblies"]), 1)
+        self.assertEqual(summary["current_assemblies"], [])
 
     def test_duplicate_stems_ids_and_existing_output_fail_before_busco(self):
         self.fasta("assembly_A.fa")

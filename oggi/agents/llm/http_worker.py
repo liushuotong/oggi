@@ -62,15 +62,21 @@ def read_chat_stream(response, progress):
     return {"choices": [{"message": message}], "usage": usage}
 
 
-def request(body):
+def request_headers(body, *, messages=False):
     headers = {"Content-Type": "application/json"}
     if body.get("anthropic"):
+        messages = True
+    if messages:
         headers["anthropic-version"] = "2023-06-01"
         if body["api_key"]:
             headers["x-api-key"] = body["api_key"]
     elif body["api_key"]:
         headers["Authorization"] = "Bearer " + body["api_key"]
-    req = urllib.request.Request(body["endpoint"], headers=headers,
+    return headers
+
+
+def request(body):
+    req = urllib.request.Request(body["endpoint"], headers=request_headers(body),
                                  data=json.dumps(body["payload"], ensure_ascii=False).encode())
     try:
         with urllib.request.build_opener(_DirectEndpoint).open(req, timeout=body["timeout"]) as response:

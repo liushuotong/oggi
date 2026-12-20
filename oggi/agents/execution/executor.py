@@ -84,7 +84,18 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
                     temp = Path(output.name)
                 proc = subprocess.Popen(argv, cwd=workspace, stdin=subprocess.DEVNULL, stdout=output,
                                         stderr=log, start_new_session=(os.name == "posix"))
+                monitor = None
+                if item["tool"] == "research" and not temp:
+                    monitor = stack.enter_context((folder / item["log"]).open("rb"))
                 while proc.poll() is None:
+                    if monitor:
+                        for line in monitor:
+                            try:
+                                event = json.loads(line)
+                            except ValueError:
+                                continue
+                            if isinstance(event, dict) and "attempt" in event and "stage" in event:
+                                progress(f"Research · {event['stage']} · attempt {event['attempt']}")
                     if cancel.wait(.1):
                         stop_process(proc)
                         raise InterruptedError("Cancelled")
@@ -96,6 +107,8 @@ def execute(steps, workspace, cancel, progress, *, on_update=None):
                     os.rename(temp, dest)  # Windows fails if the destination already exists.
                 else:
                     os.link(temp, dest)
+            if item["tool"] == "research" and not temp:
+                item["stdout"] = str((folder / item["log"]).relative_to(workspace))
             verify_outputs(outputs, before)
             if item["tool"] == "cluster":
                 selection_path = workspace / Path(parse(oggi.command_parser("cluster"), item["args"]).output) / "selection.json"

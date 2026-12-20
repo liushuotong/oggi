@@ -1,0 +1,36 @@
+{
+  "root": ".",
+  "author": {
+    "client": "command",
+    "model": "author",
+    "argv": [
+      "model-author",
+      "{model}"
+    ]
+  },
+  "reviewer": {
+    "client": "command",
+    "model": "reviewer",
+    "argv": [
+      "model-reviewer",
+      "{model}",
+      "{prompt}"
+    ]
+  },
+  "seed": 4271,
+  "search": true,
+  "checkpoints": true,
+  "max_attempts": 48,
+  "max_revisions": 4,
+  "fusion": {
+    "chair": "author",
+    "stages": [
+      "scope",
+      "ideas",
+      "critique",
+      "freeze",
+      "draft",
+      "review"
+    ]
+  }
+}

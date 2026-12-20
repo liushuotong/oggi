@@ -28,6 +28,7 @@ classifiers = [
 ]
 dependencies = [
   "numpy",
+  "quickjs==1.19.4",
   "scipy",
   "pandas",
   "biopython",
@@ -39,6 +40,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+busco = ["pyhmmer==0.12.3"]
 figures = ["matplotlib>=3.7,<4"]
 mcp = ["mcp>=1.12,<2", "json5>=0.9,<1"]
 

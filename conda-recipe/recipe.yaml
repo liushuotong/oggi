@@ -1,5 +1,5 @@
 context:
-  version: "3.2.0"
+  version: "3.2.1"
 
 package:
   name: oggi
@@ -32,7 +32,8 @@ requirements:
         - cd-hit
         - mmseqs2
         - mcl
-        - busco
+        - busco ==6.1.0
+        - pyhmmer ==0.12.3
         - mafft
         - fasttree
         - matplotlib-base >=3.7,<4

@@ -10,6 +10,7 @@ from .member_identification import blast
 
 # Each entry pairs native oggi subcommands with standalone programs for that task.
 GROUPS = {
+    "Hypothesis testing": (("research",), {}),
     "Figures and integrations": (("family-counts", "figure", "tbtools-heatmap", "mcp"), {}),
     "Input preparation": (("paper-tables", "fetch-plant", "reduce"), {}),
     "Family member identification": (("identify", "compare-loci"), member_identification.EXTERNAL),

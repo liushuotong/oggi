@@ -1,0 +1,124 @@
+{
+  "roles": {
+    "scope": {
+      "agent": "scope",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    },
+    "protocol": {
+      "agent": "protocol",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    },
+    "ideas": {
+      "agent": "ideas",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    },
+    "pilot": {
+      "agent": "pilot",
+      "argv": [
+        "{python}",
+        "-m",
+        "oggi.agents.research.paired",
+        "instrument.json"
+      ],
+      "reserve_usd": 0
+    },
+    "experiment": {
+      "agent": "experiment",
+      "argv": [
+        "{python}",
+        "-m",
+        "oggi.agents.research.paired",
+        "instrument.json"
+      ],
+      "reserve_usd": 0
+    },
+    "critique": {
+      "agent": "critique",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    },
+    "ablation": {
+      "agent": "ablation",
+      "argv": [
+        "{python}",
+        "-m",
+        "oggi.agents.research.paired",
+        "instrument.json"
+      ],
+      "reserve_usd": 0
+    },
+    "freeze": {
+      "agent": "freeze",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    },
+    "validate": {
+      "agent": "validate",
+      "argv": [
+        "{python}",
+        "-m",
+        "oggi.agents.research.paired",
+        "instrument.json"
+      ],
+      "reserve_usd": 0
+    },
+    "draft": {
+      "agent": "draft",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    },
+    "review": {
+      "agent": "review",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    },
+    "supplement": {
+      "agent": "supplement",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    },
+    "meta_review": {
+      "agent": "meta_review",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    },
+    "audit": {
+      "agent": "audit",
+      "argv": [
+        "{python}",
+        "comparison.py"
+      ],
+      "reserve_usd": 0
+    }
+  }
+}

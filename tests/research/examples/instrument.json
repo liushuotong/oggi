@@ -1,0 +1,43 @@
+{
+  "metric": "bytes",
+  "baseline": "raw-order",
+  "direction": "min",
+  "arms": {
+    "raw-order": [
+      "{python}",
+      "{root}/measure.py"
+    ],
+    "deep": [
+      "{python}",
+      "{root}/measure.py"
+    ],
+    "sorted": [
+      "{python}",
+      "{root}/measure.py"
+    ],
+    "combined": [
+      "{python}",
+      "{root}/measure.py"
+    ],
+    "remove-raw-order": [
+      "{python}",
+      "{root}/measure.py"
+    ],
+    "remove-sorted": [
+      "{python}",
+      "{root}/measure.py"
+    ]
+  },
+  "ablate": {
+    "combined": {
+      "remove-sorted": "Reduce the compression level, retain sorting."
+    },
+    "deep": {
+      "remove-raw-order": "Remove high compression."
+    },
+    "sorted": {
+      "remove-raw-order": "Remove sorting."
+    }
+  },
+  "limitations": "Deterministic samples from one generator; runtime and real corpora untested."
+}

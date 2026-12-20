@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/oggi/oggi.svg">
+  <img src="assets/oggi/light/oggi-light.svg" width="88" height="88" alt="oggi">
+</picture>
+
 # oggi
 
 **orthologous-gene-group integrative analysis** toolkit for plant pangenome analyses.
@@ -8,7 +13,14 @@ It can compare sequence, graph, gene-tree, and HOG methods while preserving
 every target gene and recording unresolved assignments. Auto scores describe
 internal clustering quality; they are not orthology accuracy or allele calls.
 
-In 3.2.0, `oggi agents` saves chats locally by workspace. Browse folders and
+Version 3.2.1 adds [research workflows](oggi/agents/README.md#research-in-conversation)
+to `oggi agents`. Describe a prediction question and a local table in ordinary
+language. Review the proposed plan before it runs. The agent records the
+protocol, model proposals, local measurements and review decisions in the
+workspace. It can resume a paused study and audit the recorded evidence.
+The new oggi mark appears when you open a fresh chat.
+
+`oggi agents` saves chats locally by workspace. Browse folders and
 conversations with `/workspace`, use `/cd PATH` to move the current chat,
 and open `/resume` to continue a saved one. Choose ChatGPT or a configured
 API with `/model`, adjust reasoning with `/effort`, and turn a design into
@@ -61,7 +73,7 @@ family protein alignment + gene tree --------> cluster -M tree / hog-tree
 
 ## Installation
 
-For 3.2.0, install from the GitHub checkout on macOS or Linux. The source
+For 3.2.1, install from the GitHub checkout on macOS or Linux. The source
 environment includes Rust, FastTree and Matplotlib. The first terminal build
 needs network access for Cargo dependencies and a working system linker.
 On macOS, install the Xcode Command Line Tools with `xcode-select --install`.
@@ -158,14 +170,14 @@ rattler-build build -r conda-recipe/core/recipe.yaml -c conda-forge --output-dir
 rattler-build build -r conda-recipe/recipe.yaml -c conda-forge -c bioconda --output-dir dist/conda
 ```
 
-For Windows, first run `python packaging/windows/build.py --output dist/oggi-3.2.0-windows-x64.zip`
+For Windows, first run `python packaging/windows/build.py --output dist/oggi-3.2.1-windows-x64.zip`
 on Windows. The platform recipe packages that archive. For a cross-build, pass
 `--target-platform win-64` to the last command.
 
 Run the following command from the directory containing `dist/conda`. Conda selects the package for your platform.
 
 ```sh
-conda create -n oggi -c ./dist/conda -c conda-forge -c bioconda --override-channels oggi=3.2.0
+conda create -n oggi -c ./dist/conda -c conda-forge -c bioconda --override-channels oggi=3.2.1
 conda activate oggi
 oggi --version
 ```
@@ -617,10 +629,31 @@ oggi busco -i proteomes/ \
   -t 32 -o results/busco_offline
 ```
 
-Assemblies run sequentially, with all `--threads` assigned to each process
-(default 8). The default shared cache is `OUTPUT/_oggi_busco/downloads`.
-`--offline` requires cached datasets; `--busco /path/to/busco` selects an
-executable.
+`--backend auto` uses [PyHMMER](https://doi.org/10.1093/bioinformatics/btad214)
+for protein inputs when the BUSCO executable belongs to the current Python
+environment with BUSCO 6.1.0 and PyHMMER 0.12.3. The adapter loads each
+proteome once, searches all marker HMMs in memory, then passes domain tables
+to BUSCO for classification and FASTA export. It runs in a separate Python
+process and leaves the BUSCO installation unchanged. The adapter uses an
+internal BUSCO interface, so other versions, external executables, genome
+and transcriptome inputs keep the original sequential workflow.
+Use `--backend busco` to force the original executable or `--backend pyhmmer`
+to require acceleration. The latter reports incompatible installations
+before launching a batch. For pip installations, `pip install '.[busco]'`
+adds PyHMMER to an environment that already has BUSCO and its dependencies.
+
+`--threads` is the total CPU budget (default 8). Following
+[Phyling](https://doi.org/10.1093/g3journal/jkag062), accelerated batches
+use up to one concurrent assembly per four CPUs from eight CPUs onward.
+The budget is divided evenly among workers. A single sample uses all CPUs.
+Each worker holds one proteome in memory. Limit concurrent assemblies with
+`--jobs`, or use `--jobs 1` to run PyHMMER on one sample at a time.
+The default shared download cache is
+`OUTPUT/_oggi_busco/downloads`. For a named lineage in an online parallel
+batch, the first sample runs alone to populate the cache. Remaining samples
+use it offline. Pass `--offline` with cached data to start in parallel.
+The run summary records the backend, workers and threads per worker.
+`--busco /path/to/busco` selects an executable.
 
 ```text
 results/busco/
@@ -1399,9 +1432,9 @@ print(batch["manifest"])
 
 The single function's output is the exact new assembly directory; the batch
 output is its shared parent. For a batch, choose exactly one of `input_path`
-and `manifest`. Both accept `mode`, `threads`, `busco`, `download_path`, and
+and `manifest`. Both accept `mode`, `threads`, `busco`, `backend`, `download_path`, and
 `offline`. A single result includes `assembly/input_file/busco_dir/run_dir/command/log`;
-a batch result includes status, completed runs, and the manifest path.
+a batch accepts an optional `jobs` cap and returns status, completed runs, and the manifest path.
 
 </details>
 
@@ -1434,7 +1467,7 @@ checks stage boundaries; the CLI worker additionally enforces process timeouts.
 
 ### Upgrading from v3.0.0
 
-Reinstall the 3.2.0 checkout and run `oggi --version` to verify the installed
+Reinstall the 3.2.1 checkout and run `oggi --version` to verify the installed
 version. To try the new terminal workbench, run `oggi agents --smoke` and
 then `oggi agents` in your analysis directory.
 
@@ -1463,7 +1496,7 @@ an existing source environment.
   `--backend auto`, uses a compatible prebuilt Rust library when available,
   and otherwise uses Python. See the build instructions above.
 - Reinstall the updated checkout in your environment and check that
-  `oggi --version` reports `oggi 3.2.0`.
+  `oggi --version` reports `oggi 3.2.1`.
 
 ### Common issues
 

@@ -196,7 +196,7 @@ def switch(session, workspace, key):
     session.run_state = ("", "")
     if session.result and session.result.get("manifest"):
         session.run_state = (Path(session.result["manifest"]).parent.name, session.result.get("status", ""))
-    session.emit("transcript_reset", {"conversation": True})
+    session.emit("transcript_reset", {"conversation": True, "new_chat": key == "new"})
     for msg in session.history:
         session.emit("transcript_delta", {"restored": True, "item": {
             "role": "user" if msg["role"] == "user" else "agent", "text": msg["content"],
