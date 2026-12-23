@@ -161,22 +161,197 @@ MMseqs2. On Intel Mac the ASTRAL-IV step requires a separately supplied
 ## macOS desktop
 
 After installing the Python environment, run the [desktop build commands](README.md#macos-desktop).
-The build requires macOS 14 or later, Swift, Cargo, Git and network access
-for the pinned SwiftTerm source. The app uses the selected Python interpreter
-and the tools in its environment. Keep that environment available.
+macOS, Windows and Linux share the React and TypeScript desktop in `desktop/electron`.
+Development builds on macOS 14+ use Cargo, the selected Python interpreter
+and Node.js with npm. The packaged disk image has its own runtime.
+
+Use **Automations → Workflow design** to edit the diagram on the right. Select a
+node to edit its name and dependencies. The plant example is a design, not
+an execution record. Export to JSON to keep manual edits across sessions.
+Prepare workflow opens a draft in the same panel. Generate plan with AI sends it for review. Execution requires a separate confirmation.
+
+**Settings → Genome library** lists annotated plant
+RefSeq references by family. Download selected assemblies to
+`~/.local/share/oggi/genomes` or ask in chat. Each assembly has version-matched
+genomic FASTA, protein FASTA, GFF3 and a provenance record. Keep compressed
+originals intact. The existing reduce command requires uncompressed genome
+and GFF files with matching stems in separate directories.
 
 | Task | Where to go |
 | --- | --- |
 | Change language or theme | Settings → General |
-| Configure a provider | Settings → Models and accounts → Configure API |
-| Edit global or project guidance | Settings → Custom instructions → AGENTS.md |
-| Inspect a Newick file | Analysis tools → Phylogeny → Preview Newick tree |
+| Configure a provider | Settings → Models and accounts |
+| Edit global or project guidance | Settings → Instructions |
+| Inspect a Newick file | Settings → Analysis tools → All tools → Newick (source text) |
 | Inspect tool output, timing and errors | Expand the activity row in a conversation |
-| Start a separate terminal session | TUI in the window toolbar |
+| Start a separate terminal session | Settings → Workspace → TUI |
 
-The desktop can schedule local tasks with launchd. These run while you are
-logged in, even after the window closes. The Codex agent and plugin controls
-require the separate Codex CLI. The analysis commands work without it.
+On macOS, scheduled launchd tasks run while you are logged in, even after
+the window closes. The desktop model picker uses your configured connections.
+Remove a provider in **Models and accounts**, or expand **Manage models** to
+remove an individual model. Switch away from a current or default model first.
+Removing an imported connection leaves the original account and CLI files intact.
+
+### Install and use skills
+
+Open **Settings → Plugins & skills → Skills**. Import a skill from the local
+Codex directory or select a folder containing `SKILL.md`. The installer
+copies only that document into the user configuration directory. It does
+not run code or copy scripts, credentials or additional references. An
+existing skill with different contents must be removed or renamed first.
+Bundled skills are read-only. Removing a user skill preserves the original
+source and moves the local copy out of the active catalog.
+
+In any project, use **+ → Use skill**, type `@` to see suggestions, or send
+`/skill NAME TASK`. The selected instructions accompany the task sent to
+the active model. Send `/skills` to list names or `/skills NAME` to inspect
+the local document. A local shortcut, if configured separately, runs only
+when you send a matching request. You can also ask in ordinary language, for
+example `Check the load on HOST`, with a locally configured host label. Each
+check uses a fixed read-only operation. Only the local dispatcher starts it.
+Ambiguous requests show choices, and plan mode previews the check. Leaving
+plan mode does not start a connection by itself. The result is displayed
+locally and stays out of the model conversation.
+
+The MCP tab imports trusted JSON configurations containing a `servers` or
+`mcpServers` object. Import does not launch a process. Invoking a configured
+service may start local programs. Keep credentials outside the file.
+
+### Live model activity
+
+When a connection returns displayable reasoning or a summary, the desktop
+shows it as it arrives. Click the row to collapse or reopen it. A waiting
+message or a tool with no output has no expandable panel. Some connections
+return only an answer or provide a summary only after completion.
+
+For supported ChatGPT models, oggi requests a reasoning summary automatically
+when model activity is enabled. The selected reasoning effort is preserved.
+Summaries may be absent on individual requests. Only the public summary is
+displayed, and prior chats cannot recover summaries that were never returned.
+
+New desktop chats keep this activity in the local conversation record for
+review. The display history retains up to 250 entries and one million
+characters per conversation, with a limit of 131,072 characters per entry.
+It is separate from the transcript used to restore model context and from
+manual workspace exports. Older conversations cannot recover missing events.
+
+### Chat context menu
+
+Right-click a message to copy the selection, rendered text or Markdown.
+Right-click a web link to copy its address or open it. Quoting appends the
+selected text to the current draft without sending it. To revisit a saved
+conversation, right-click its sidebar entry, copy its local chat link, then
+paste it into the oggi composer and press Enter. The link looks up a chat
+in recent local projects. It does not publish, sync or upload a transcript.
+
+### Compacting conversations
+
+Click the context ring beside the model and choose **Compact now**, or send
+`/compact`. The desktop defaults to the current model for summaries. This can
+use tokens. Choose **Local only** to keep excerpts without calling a model.
+Short exchanges and unsuccessful summaries use local excerpts. The transcript
+stays available. A compacted request retains recent dialogue and refreshes the
+current plan and result state. Older tool output may require another lookup.
+
+Automatic compaction runs after a completed turn at the selected history
+threshold, initially 160,000 characters. The indicator reports history size
+before and after compaction. These are character counts, independent of the
+model's token window and previously billed requests.
+
+The context panel estimates message, summary, tool and instruction sizes from
+their encoded lengths. The last reported input comes from the usage log and
+can differ from that estimate. If your connection omits the model capacity,
+the panel shows no occupancy percentage. Use **Set limit** to enter the
+documented context window in tokens for that endpoint and model. The override
+affects the display only. Changing the compaction method applies to the next
+compaction and keeps the previous summary available.
+
+### Research in project chat
+
+For questions about project CSV and TSV files, the agent can check column
+names, filter by exact field values and compute counts or numeric summaries
+by group. The calculations run locally on files up to 32 MiB. Headers,
+group labels, filters and summary values can reach the selected model.
+Do not use this feature on sensitive or identifying data. The tool does
+not send raw rows. A missing numeric observation counts toward the group
+size and missing count, and is omitted from the sum and mean.
+
+Start in a project conversation. For example, with a small CSV in the project,
+send `开始自主研究，比较 sample.csv 中各组的观测值，最多 2 轮。`
+You can also use `/research` followed by a request in English. Name a target
+journal, supply DOIs, or include `search terms: public keywords` on its own line.
+The plus menu offers **Research → Sources and models** for explicit selections.
+The automation view shows live progress and opens the originating conversation.
+
+Use `/discover --through 2024 --batches 3 urban heat island` for question discovery
+without drafting or accessing project materials or conversation history. Repeat
+`--exclude-doi DOI` to mask specific works using DOI and title metadata. The cutoff
+applies to retrieved records. It cannot remove model training knowledge or catch
+every related version. Default limits are 3 batches and 45 minutes (maximum 8
+and 180). The first accepted question ends discovery. A rejection is recorded.
+
+Online research resolves subject names, aliases, field and competing meanings
+from the public topic. If the intended meaning is unclear, add a field or a
+full name and restart. Only candidates with contextual support seed citation
+search. The model must point to both subject and context in the returned title
+or abstract before a paper enters the evidence map. The per-search JSON records
+the retrieved catalogue, screening decisions, search errors and incomplete pages.
+The initial search covers individual subjects, broader concepts and the user's
+question. Missing abstracts in citation chains are retrieved in batches.
+After a rejection the next batch receives the previous independent search
+and up to 16 additional screened records. Related studies can motivate a
+comparison but do not satisfy the direct-source requirement for approval.
+Screening can miss indirect evidence or unknown synonyms. Check the original
+papers before inferring novelty. Explicitly supplied examples are kept separate.
+
+Research starts with a scientific question review. The lead proposes three
+alternatives. The primary reviewer evaluates prior work, scientific significance,
+discriminating evidence, sampling units and feasibility. If none pass, a second
+batch is proposed. If both fail, the study stops before computing or drafting.
+With no reviewer selected this is a separate call to the same model. A missing
+secondary opinion is recorded and never counted as approval.
+
+Use `/web PUBLIC KEYWORDS` for a stand-alone lookup. Research requests can
+specify `search terms: PUBLIC KEYWORDS`, a target journal and a reference DOI
+or PMCID. Scholarly searches use Crossref and Europe PMC. Web leads come
+from Wikipedia or, if configured, Brave Search via `BRAVE_SEARCH_API_KEY`.
+Online research can derive short public keywords from the request. Use
+`offline` to disable literature and web requests. This does not turn remote
+model connections into local models. Use only data appropriate for the selected
+providers. An example from an earlier user message is resolved only when the
+request refers to an example and history is enabled.
+
+A selected visual model can inspect local images, PDF pages and accessible
+open-access figures. Add these using the research source picker or quote their
+project-relative paths. Up to 8 inputs, 96 KB total for text and tables,
+32 MB per image or PDF, 80 pages per PDF. The first compatible reviewer or
+lead receives rendered images. The team shares notes and figure reviews.
+Missing artwork and unverified journal guidelines must be checked manually.
+Published layouts are examples and carry no authority as submission rules.
+
+Each round records analyses and draft-specific figures. Local table measurements
+include summaries, distributions, rank and Pearson associations, rank residuals
+with controls and group effects, and leave-one-group-out checks. Reviewers can
+request follow-up measurements. The designer can write a bounded QuickJS
+function to compute novel marks from tables. It has no filesystem or network
+bindings. Generated views are exploratory and need independent numeric review.
+Raw table rows stay in the local calculation. Aggregates, chart pixels, text
+attachments and optional conversation excerpts can reach the selected models.
+Generated Python notes are not executed.
+
+Open Automation → Research to inspect the versioned manuscripts, figures,
+sources and screening reports. The `manuscripts/` directory contains Markdown,
+LaTeX and vector figures. Tectonic or XeLaTeX on PATH compiles each writing
+round to PDF. The first compile can require a network connection for packages.
+For Chinese use xeCJK and Songti SC, Microsoft YaHei or Noto Serif CJK SC.
+Keep each TeX source alongside its figure PDFs. If compilation fails, the
+source and the error state remain available. PDF input needs pypdfium2.
+
+Use `pause research`, `resume research` or `stop research` in the original
+conversation. The default limits are three rounds and 30 minutes. Specify
+a budget such as `20000 tokens` to check reported usage between calls.
+The last call may exceed a limit. Missing usage stops a token-limited job.
+Private restart records live next to the saved conversation.
 
 ## Command overview
 
@@ -230,7 +405,13 @@ Refine the design in conversation. Use `/workflow` to draft commands from the
 previous reply, or `/workflow TASK` to add requirements. The agent prefers
 existing oggi tools and reports missing inputs. Use `/plan off` to leave
 planning mode without running the draft. The planner can
-list workspace files, look up command arguments and ask for missing inputs.
+list local files, look up command arguments and ask for missing inputs.
+File searches start in the current project. You can also specify an absolute
+directory, a parent directory, `~`, or `$CODEX_HOME/skills` without switching
+projects. The configured model receives matching names and paths. Searches
+return up to 80 files and 40 exact folder names across 8,000 directories.
+For hidden folders, caches and macOS Library, specify the directory directly.
+File contents, execution approvals and result previews have separate controls.
 It draws on the same tool registry as the executor. oggi commands expose their
 own argument parsers, and standalone tools use installed help or built-in
 usage notes. Sessions start without loading skills. The resulting draft lists
@@ -262,6 +443,19 @@ Use `/workspace` to browse folders, `/cd PATH` to switch with Tab completion,
 `/cd -` to go back and `/pwd` to display the current directory.
 Use ↑ and ↓ in the main input to recall commands and questions from this session.
 Use `/skills` for family figures, including pan/core accumulation curves. Ask the assistant to read a configured MCP resource or apply a server prompt, or browse servers with `/mcp`. The MCP client reads `~/.config/oggi/mcp.json` or a JSON, JSONC or TOML configuration selected with `OGGI_MCP_CONFIG` and supports stdio, Streamable HTTP and SSE. Use `/mcp resources SERVER` or `/mcp prompts SERVER` to browse a server in the terminal. Other MCP clients can launch `oggi mcp serve` over stdio. Install optional wheel extras with `pip install "oggi[figures,mcp]"`.
+In **Settings → Plugins & skills → TBtools**, install a trusted local Pure Java `.plugin` or `.zip` archive.
+Keep the original top-level folder containing one main JAR with `Plugin.PluginInject` and any bundled dependencies.
+Installation copies files to `~/.local/share/oggi/tbtools`. Uninstall removes the installed folder.
+Choose **Automations → Plugins**, add plugins in order, optionally include the current design and select **Prepare with AI**.
+The agent inspects the workspace and proposes input and output files. Review the steps before running them.
+Plugins run headlessly with your user permissions. Only install trusted code.
+
+The adapter recognizes one public static `void` or `boolean process(...)` method in a public class named `PluginInject` or ending in `Core`.
+It expects one to four input paths followed by one output path, all of type `File`, `Path` or `String`.
+Check this convention against the plugin documentation. Swing-only panels and ambiguous signatures are unavailable.
+Set `OGGI_TBTOOLS_JAR` and `JAVA_HOME` for nonstandard installations. The local JDK must include `javap` and support Java 11 source launch.
+The three built-in TableTools operations use the local TBtools-II library directly.
+
 For a labeled matrix, `oggi tbtools-heatmap --matrix counts.tsv -o counts.pdf` uses a running local TBtools-II session.
 Completed family analyses can save a testable hypothesis and its supporting observations alongside the run manifest.
 
@@ -1553,7 +1747,7 @@ real BUSCO/MAFFT/IQ-TREE or whole-proteome validation.
 | `oggi/orthology/` | Whole-proteome OrthoFinder inference and conversion of existing results |
 | `oggi/matrices/` | Sequence, assembly and synteny matrices, MCL helpers |
 | `oggi/clustering/` | CD-HIT and MMseqs2 wrappers, target-family clustering, evaluation, reporting and resume |
-| [desktop/macos/](desktop/macos/) | SwiftUI client and native terminal integration |
+| [desktop/macos/](desktop/macos/) | macOS packaging for the shared Electron GUI and Rust TUI |
 | [oggi/agents/](oggi/agents/) | Terminal agent, model planner, local execution and Rust TUI |
 | `orthofinder_hog/` | Bundled OrthoFinder/ETE algorithms, licenses and provenance |
 | `reduce_rs/` / `subcoli_rs/` | Rust preprocessing tools and local synteny kernel |

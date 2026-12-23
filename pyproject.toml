@@ -41,7 +41,7 @@ dependencies = [
 
 [project.optional-dependencies]
 busco = ["pyhmmer==0.12.3"]
-figures = ["matplotlib>=3.7,<4"]
+figures = ["matplotlib>=3.7,<4", "pypdfium2>=4.30,<6"]
 mcp = ["mcp>=1.12,<2", "json5>=0.9,<1"]
 
 [project.urls]
@@ -51,6 +51,9 @@ Issues = "https://github.com/liushuotong/oggi/issues"
 
 [project.scripts]
 oggi = "oggi:main"
+
+[project.gui-scripts]
+oggi-desktop = "oggi.desktop.__main__:main"
 
 [tool.setuptools]
 include-package-data = true
@@ -89,7 +92,7 @@ include = ["oggi", "oggi.*", "oggi_agents*", "cluster_engine*", "orthofinder_hog
 exclude = ["reduce_rs.target*"]
 
 [tool.setuptools.package-data]
-"oggi.plugins" = ["skills/*/SKILL.md"]
+"oggi.plugins" = ["skills/*/SKILL.md", "PluginHost.java"]
 "oggi.agents.llm" = ["*.mjs"]
 "oggi.agents" = ["Cargo.toml", "Cargo.lock", "rust/*.rs"]
 orthofinder_hog = ["LICENSE", "README.md", "PROVENANCE.json"]

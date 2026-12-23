@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import time
 
+from . import usage_log
+
 
 def _env():
     names = {"HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL", "TERM", "CODEX_HOME",
@@ -52,13 +54,41 @@ def _schema():
                                         for action, fields in variants.items()]}})
 
 
+def _event_answer(output):
+    answer = None
+    completed = False
+    lines = output.strip().splitlines()
+    if len(lines) == 1:
+        # Some local wrappers already return the final schema object directly.
+        return json.loads(lines[0])["response"]
+    for line in lines:
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        kind = event.get("type")
+        if kind == "item.completed":
+            item = event.get("item") or {}
+            if item.get("type") == "agent_message":
+                answer = item["text"]
+        elif kind == "turn.completed":
+            completed = True
+            usage = event.get("usage") or {}
+            usage_log.tokens(usage.get("input_tokens"), usage.get("output_tokens"),
+                             usage.get("cached_input_tokens"))
+        elif kind == "turn.failed":
+            raise ValueError("Codex turn failed.")
+    if not completed or not answer:
+        raise ValueError("No final Codex answer.")
+    return json.loads(answer)["response"]
+
+
 def completion(messages, model, cancel):
     status()
     with tempfile.TemporaryDirectory(prefix="oggi-codex-turn-") as temp:
         schema = Path(temp) / "action.json"
         schema.write_text(json.dumps(_schema()))
         cmd = [_binary(), "-a", "never", "exec", "--ignore-user-config", "--ephemeral",
-               "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'model_provider="openai"',
+               "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'model_provider="openai"',
                "-c", 'forced_login_method="chatgpt"', "-c", 'web_search="disabled"',
                "-c", "project_doc_max_bytes=0", "--disable", "apps", "--disable", "shell_tool",
                "--disable", "unified_exec", "--disable", "multi_agent", "--output-schema", str(schema)]
@@ -94,9 +124,9 @@ def completion(messages, model, cancel):
                 raise ValueError("Codex plan usage limit reached. No API fallback.")
             raise ValueError("Codex planning failed. Check 'codex login status', the selected model and CLI version. No API fallback.")
         try:
-            response = json.loads(out)["response"]
+            response = _event_answer(out)
             if not isinstance(response, dict):
                 raise ValueError("Expected a planner action")
             return json.dumps(response, ensure_ascii=False)
-        except (KeyError, ValueError, TypeError) as exc:
+        except (KeyError, ValueError, TypeError, AttributeError) as exc:
             raise ValueError("Codex returned an invalid structured response.") from exc

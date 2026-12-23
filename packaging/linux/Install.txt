@@ -1,0 +1,13 @@
+oggi 3.3.0 · Linux x86-64
+
+解压后运行 ./oggi-desktop 启动图形界面。执行 ./install.sh 可将当前目录注册到应用菜单。
+请保留整个文件夹。用 ./oggi agents 打开终端版，用 ./oggi --help 查看命令。
+桌面需要 X11 或 XWayland。需要模型时在设置里配置 API。
+
+Run ./oggi-desktop from the extracted folder for the GUI, ./oggi agents for
+the terminal, or ./oggi --help for the CLI. Run ./install.sh to add the
+current folder to your user application menu without root access. Keep the
+folder at the same location after registration. Re-run install.sh if moved.
+
+The GUI needs a Linux desktop with X11 or XWayland. Additional programs
+and databases depend on the selected analysis. Git and Codex are optional.

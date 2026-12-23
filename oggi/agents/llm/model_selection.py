@@ -4,7 +4,7 @@ import os
 from urllib import error, request
 
 from . import chatgpt_auth, pi, settings
-from .http_worker import _DirectEndpoint
+from .http_worker import _DirectEndpoint, USER_AGENT
 
 
 def configured(provider):
@@ -55,11 +55,26 @@ def list_models(provider, refresh=False):
     return list(dict.fromkeys([profile["model"], *ids]))
 
 
-def endpoint_models(profile):
+def model_windows(rows):
+    """Only accept explicit context sizes, never infer them from output limits."""
+    windows={}
+    for row in rows:
+        key=row.get("id")
+        if not isinstance(key,str) or not key:
+            continue
+        for field in ("context_window","context_length","max_context_length","max_model_len"):
+            value=row.get(field)
+            if type(value) is int and 0<value<=10**9:
+                windows[key]=value
+                break
+    return windows
+
+
+def endpoint_models(profile, *, windows=None):
     base = profile["base_url"].rstrip("/")
     # Apply the same URL and credential rules to environment-based profiles.
     settings.validate(base, profile["model"], profile["api_key"])
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if profile["api_key"]:
         headers["Authorization"] = "Bearer " + profile["api_key"]
     http = request.Request(base + "/models", headers=headers)
@@ -68,7 +83,13 @@ def endpoint_models(profile):
             raw = response.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
             raise ValueError("Model list exceeds 1 MiB.")
-        return [item["id"] for item in json.loads(raw)["data"] if isinstance(item.get("id"), str)]
+        rows = json.loads(raw)["data"]
+        if not isinstance(rows, list):
+            raise ValueError("Expected a list of models.")
+        rows = [item for item in rows if isinstance(item, dict) and isinstance(item.get("id"), str)]
+        if windows is not None:
+            windows.update(model_windows(rows))
+        return [item["id"] for item in rows]
     except error.HTTPError as exc:
         raise ValueError(f"Model list request failed (HTTP {exc.code}). Check the endpoint and API key.") from exc
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:

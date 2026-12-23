@@ -26,10 +26,86 @@ final class Session: ObservableObject {
     @Published var chats = [JSON]()
     @Published var steps = [JSON]()
     @Published var draft = ""
+    @Published var greeting = Int.random(in:0..<6)
+    @Published var genomes = JSON()
+    @Published var libraryBusy = false
+    @Published var libraryProgress = ""
+    func libraryAction(_ action:String, family:String="", ids:[String]=[]) {
+        guard connected, !libraryBusy || action=="cancel" else {return}
+        libraryBusy=true
+        libraryProgress=tr("处理中…","Working…")
+        send("desktop_genomes",["action":action,"family":family,"ids":ids])
+    }
+    func nextGreeting() {greeting=(greeting+Int.random(in:1...5))%6}
+
     @Published var busy = false
     @Published var queued = 0
     @Published var connected = false
     @Published var failure = ""
+    @Published var allChats = [JSON]()
+    @Published var profiles = [JSON]()
+    @Published var activeProfile = ""
+    @Published var editingProfile = JSON()
+    @Published var modelProfile = ""
+    @Published var toolStatus = [String:String]()
+    @Published var toolReport = JSON()
+    @Published var execution = JSON()
+    @Published var environmentBusy = false
+    @Published var design = JSON()
+    @Published var designBusy = false
+    @Published var designDraft = ""
+    @Published var openDesign = UUID()
+    @Published var cliEvents = [JSON]()
+    private var sentDesign = ""
+    private var designDrafts = [String:String]()
+    private var poller:Timer?
+    private var lastCatalog = Date.distantPast
+    func refreshHistory() {
+        guard connected else {return}
+        lastCatalog = Date()
+        send("desktop_history",["paths":recent])
+    }
+    func chatAction(_ action:String,_ row:JSON,title:String = "") {
+        guard !busy else {return}
+        send("desktop_chat_action",["action":action,"id":row.str("id"),"source":row.str("area"),"path":row.str("path"),"title":title])
+    }
+    func designTurn(_ text:String) {
+        guard connected && !busy else {return}
+        designBusy = true
+        busy = true
+        designDraft = ""
+        sentDesign = text
+        send("desktop_design_turn",["message":text])
+    }
+    func cancelDesign() {send("cancel_current_turn")}
+    func prepareWorkflow(nodes:[JSON]?=nil) {
+        guard !busy, !design.isEmpty || nodes != nil else {return}
+        guard draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            failure = tr("请先处理对话里未发送的草稿。","Finish your unsent chat draft first.")
+            return
+        }
+        var input = design.filter { !["discussion","reply"].contains($0.key) }
+        if let nodes {input["nodes"]=nodes}
+        if let data = try? JSONSerialization.data(withJSONObject:input,options:[.sortedKeys]) {
+            draft = "/workflow " + tr("根据以下方案生成待审核步骤，请先核对文件和缺失信息。","Prepare steps for review, checking files and missing inputs first. ") + String(decoding:data,as:UTF8.self)
+            chatOpened = UUID()
+        }
+    }
+    func providerAction(_ kind:String,_ data:JSON) {
+        guard !savingAPI && !busy && connected else {return}
+        savingAPI = true
+        settingsNotice = ""
+        send("desktop_"+kind+"_profile",data)
+    }
+    func editProfile(_ row:JSON = [:]) {
+        editingProfile = row
+        setting("/api")
+    }
+    func chooseEnvironment(_ mode:String) {
+        guard !busy && connected && !environmentBusy else {return}
+        environmentBusy = true
+        send("desktop_environment",["choice":mode])
+    }
     @Published var panel: Panel?
     @Published var menu = JSON()
     @Published var options = [JSON]()
@@ -40,6 +116,8 @@ final class Session: ObservableObject {
     @Published var recent = UserDefaults.standard.stringArray(forKey:"folders") ?? []
     @Published var inspector = false
     @Published var instructions = JSON()
+    @Published var settingsDetail = false
+    @Published var assignments = ["",""]
     @Published var settingsNotice = ""
     @Published var savingAPI = false
     @Published var changingSetting = false
@@ -50,8 +128,16 @@ final class Session: ObservableObject {
         send("desktop_settings",["command":cmd])
     }
     @Published var info = JSON()
+    @Published var tbPlugins = JSON()
+    @Published var tbLoading = false
+    func tbAction(_ action:String, _ value:String = "") {
+        guard connected && !tbLoading else {return}
+        tbLoading = true
+        send("desktop_tbtools", ["action":action,"value":value])
+    }
     @Published var infoLoading = false
     @Published var chatOpened = UUID()
+    @Published var requestedChat = UUID()
     private var infoRequest = ""
     private var restoring = false
     var gitDrafts = [String:(String,String,String)]()
@@ -100,8 +186,8 @@ final class Session: ObservableObject {
     var path: String { state.obj("session").str("workspace") }
     var current: String { state.obj("session").str("session_id") }
     var title: String { chats.first { $0.str("id") == current }?.str("title") ?? messages.first(where: {$0.role == "user"})?.text ?? tr("新对话","New chat") }
-    private let process = Process()
-    private let input = Pipe()
+    private var process = Process()
+    private var input = Pipe()
     private let writes = DispatchQueue(label:"oggi.input")
     @Published var typing:Typing?
     private var timer:Timer?
@@ -162,20 +248,37 @@ final class Session: ObservableObject {
     }
     private var hideNotice = false
 
+    func retry() {
+        guard !process.isRunning else {return}
+        process = Process()
+        input = Pipe()
+        failure = ""
+        start()
+    }
     func start() {
         guard process.executableURL == nil else { return }
         let root = Bundle.main.resourceURL!
         do {
-            let config = try JSONSerialization.jsonObject(with: Data(contentsOf:root.appendingPathComponent("config.json"))) as! JSON
-            let folders = recent + [config.str("folder")]
-            let folder = folders.first(where: { FileManager.default.isReadableFile(atPath:$0) && URL(fileURLWithPath:$0).hasDirectoryPath }) ?? FileManager.default.homeDirectoryForCurrentUser.path
-            let startup = try JSONSerialization.data(withJSONObject:["workspace":folder])
-            process.executableURL = URL(fileURLWithPath:config.str("python"))
+            let config = try AppRuntime(root)
+            let folders = recent
+            let folder = folders.first(where: { FileManager.default.isReadableFile(atPath:$0) && URL(fileURLWithPath:$0).hasDirectoryPath }) ?? config.folder
+            if config.bundled && folder == config.folder {
+                try FileManager.default.createDirectory(at:URL(fileURLWithPath:folder,isDirectory:true),withIntermediateDirectories:true)
+            }
+            let startup = try JSONSerialization.data(withJSONObject:["workspace":folder,"desktop":true] as JSON)
+            process.executableURL = URL(fileURLWithPath:config.python)
             process.currentDirectoryURL = root
             process.arguments = ["-B","-m","oggi.agents.tui_bridge","--startup-config",String(decoding:startup,as:UTF8.self)]
             var env = ProcessInfo.processInfo.environment
+            if config.bundled {
+                env.removeValue(forKey:"PYTHONHOME")
+                env["PYTHONNOUSERSITE"] = "1"
+                env["PYTHONSAFEPATH"] = "1"
+                env["PYTHONDONTWRITEBYTECODE"] = "1"
+                env["OGGI_AGENT_TUI_BIN"] = root.deletingLastPathComponent().appendingPathComponent("MacOS/oggi-agents-tui").path
+            }
             env["PYTHONPATH"] = root.path
-            env["PATH"] = config.str("bin") + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+            env["PATH"] = config.bin + ":" + (env["PATH"] ?? "/usr/bin:/bin")
             process.environment = env
             let out = Pipe()
             process.standardInput = input
@@ -199,11 +302,24 @@ final class Session: ObservableObject {
                 }
                 DispatchQueue.main.async {
                     self.connected = false
-                    if !self.stopping { self.busy = false; self.changingSetting = false; self.savingAPI = false; self.failure = tr("本地会话已断开，请检查 oggi 环境并重新打开应用。","Session disconnected. Check the oggi environment and reopen the app.") }
+                    if !self.stopping { self.designBusy = false; self.busy = false; self.changingSetting = false; self.savingAPI = false; self.failure = tr("本地会话已断开，请检查 oggi 环境并重新打开应用。","Session disconnected. Check the oggi environment and reopen the app.") }
                 }
             }
             send("refresh_state")
-        } catch { failure = error.localizedDescription }
+            send("desktop_auto_title",["enabled":UserDefaults.standard.bool(forKey:"autoTitle")])
+            send("desktop_profiles")
+            send("desktop_tool_status")
+            poller?.invalidate()
+            poller = Timer.scheduledTimer(withTimeInterval:2,repeats:true) { [weak self] timer in
+                guard let self else {timer.invalidate();return}
+                if self.connected && !self.busy {
+                    self.send("desktop_poll")
+                    if Date().timeIntervalSince(self.lastCatalog) >= 12 {self.refreshHistory()}
+                }
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 
     func send(_ command:String, _ payload:JSON = [:]) {
@@ -214,6 +330,7 @@ final class Session: ObservableObject {
     }
     func stop() {
         clearTyping()
+        poller?.invalidate()
         stopping = true
         send("shutdown")
         writes.sync { try? input.fileHandleForWriting.close() }
@@ -226,15 +343,23 @@ final class Session: ObservableObject {
             return
         }
         if t == "/workspace" || t == "/cd" { browse(); return }
+        if t == "/api" {editProfile();return}
+        if t == "/model" {panel = .models; send("desktop_profiles");return}
         if t == "/resume" { panel = .history; return }
         if t == "/new" { change(path); return }
         send("submit_user_turn",["message":t])
     }
     func change(_ folder:String, _ id:String = "new") {
         guard connected, !busy else {return}
+        if id == "new" {nextGreeting()}
+        if folder == path && !recent.contains(path) {
+            recent.insert(path,at:0)
+            UserDefaults.standard.set(recent,forKey:"folders")
+            refreshHistory()
+        }
         if folder == path && id == current {
             panel = nil
-            chatOpened = UUID()
+            if design.isEmpty {chatOpened = UUID()} else {openDesign = UUID()}
             return
         }
         rememberDraft()
@@ -263,12 +388,64 @@ final class Session: ObservableObject {
         switch event.str("event_type") {
         case "settings_notice":settingsNotice = noticeText(p.str("text"))
         case "settings_finished":changingSetting = false
+        case "genome_progress": libraryProgress=p.str("text")
+        case "genome_library":
+            libraryBusy=false
+            genomes=p
+            libraryProgress=p["cancelled"] as? Bool == true ? tr("已停止","Stopped") : ""
+            if !p.str("error").isEmpty {failure=p.str("error")}
+        case "desktop_tbtools":
+            tbLoading = false
+            if p.str("error").isEmpty {tbPlugins = p} else {failure = p.str("error")}
         case "desktop_info":
             if p.str("request") == infoRequest {
+                if !p.str("error").isEmpty {failure = p.str("error")}
+                if !p.obj("execution").isEmpty {execution = p.obj("execution")}
                 infoLoading = false
                 info = p
                 for key in ["text","error"] where !p.str(key).isEmpty {
                     info[key] = noticeText(p.str(key))
+                }
+            }
+        case "desktop_history": allChats = p.rows("items").filter {recent.contains($0.str("path"))}
+        case "desktop_chat_records":
+            refreshHistory()
+            if ["trash","archive"].contains(p.str("action")) {
+                recentChats.removeValue(forKey:p.str("path"))
+            }
+        case "desktop_tool_status":toolStatus = p as? [String:String] ?? [:]
+        case "desktop_tool_report":
+            toolReport = p
+            if p["appended"] as? Bool == true {inspector = true; chatOpened = UUID()}
+        case "desktop_environment":
+            execution = p
+            environmentBusy = false
+            send("desktop_tool_status")
+            inspect("diagnostics")
+        case "desktop_link_events":
+            cliEvents = Array((cliEvents+p.rows("events")).suffix(64))
+            refreshHistory()
+        case "desktop_design":
+            design = p
+            sentDesign = ""
+        case "desktop_design_done":
+            if designDraft.isEmpty {designDraft = sentDesign}
+            sentDesign = ""
+            busy = false
+            designBusy = false
+        case "desktop_error":
+            environmentBusy = false
+            failure = p.str("message")
+        case "provider_profiles":
+            profiles = p.rows("items")
+            activeProfile = p.str("active")
+            if !p.str("notice").isEmpty {
+                savingAPI = false
+                switch p.str("notice") {
+                case "saved": panel = .models; settingsNotice = tr("已保存。点击启用来切换配置。","Saved. Select Use to switch connections.")
+                case "switched": settingsNotice = tr("已切换连接","Connection switched")
+                case "deleted": settingsNotice = tr("已删除配置","Connection removed")
+                default:break
                 }
             }
         case "instruction_files": instructions = p
@@ -279,21 +456,23 @@ final class Session: ObservableObject {
             state = p
             steps = p.obj("planbox").rows("items")
             if restoring {
+                designDraft = designDrafts[current] ?? ""
                 restoring = false
                 draft = drafts.removeValue(forKey:current) ?? ""
                 if path != previousPath && draft.isEmpty && !messages.contains(where:{$0.role == "user"}) {
                     draft = unsent.removeValue(forKey:path) ?? ""
                 }
-                chatOpened = UUID()
+                if design.isEmpty {chatOpened = UUID()} else {openDesign = UUID()}
             }
             if first {
+                if previousPath != path {cliEvents = []}
                 instructions = [:]
-                recent = [path] + recent.filter { $0 != path }.prefix(9)
+                recent = [path] + recent.filter { URL(fileURLWithPath:$0).resolvingSymlinksInPath().path != path }.prefix(19)
                 UserDefaults.standard.set(recent,forKey:"folders")
                 if !busy { send("list_chats",["path":path]) }
             }
         case "chats_open":
-            if p.str("path") == path { chats = p.rows("chats") }
+            if p.str("path") == path { chats = p.rows("chats"); refreshHistory() }
         case "workspace_open": browse()
         case "turn_started":
             finishActivity()
@@ -314,6 +493,8 @@ final class Session: ObservableObject {
         case "queued_input_update": queued = p["count"] as? Int ?? 0
         case "transcript_reset":
             rememberDraft()
+            designDrafts[current] = designDraft
+            design = [:]
             restoring = true
             clearTyping()
             messages = []
@@ -349,26 +530,31 @@ final class Session: ObservableObject {
         case "error","soft_interrupt_ack":
             discardPartial()
             let role = event.str("event_type") == "error" ? "error" : "progress"
-            if busy && role == "error" {record("error",p)}
+            if role == "error" {failure = noticeText(p.str("message")); if busy {record("error",p)}}
             else {messages.append(Line(role:role,text:noticeText(p.str("message"))))}
         case "markdown_document": messages.append(Line(role:"agent",text:p.str("title")+"\n\n"+p.str("text")))
         case "planbox_update": steps = p.rows("items")
         case "api_open":
             menu = p
             provider = p.str("provider")
-            warning = p.str("notice")
+            warning = ""
             models = []
             if p["model_only"] as? Bool == true {
                 panel = .models
-                loadModels()
+                send("desktop_profiles")
             } else { panel = .api }
         case "api_saved":
             savingAPI = false
             settingsNotice = tr("模型设置已保存","Model settings saved")
             panel = nil
-        case "api_error": savingAPI = false; warning = p.str("message")
+        case "api_error": savingAPI = false; loading = false; failure = p.str("message")
         case "model_choices":
-            if p.str("provider") == provider {
+            if !p.str("profile_id").isEmpty {
+                if p.str("profile_id") == modelProfile {
+                    loading = false
+                    models = p["models"] as? [String] ?? []
+                }
+            } else if p.str("provider") == provider {
                 loading = false
                 if let ids = p["models"] as? [String] {
                     models = ids.reduce(into:models) { if !$0.contains($1) { $0.append($1) } }

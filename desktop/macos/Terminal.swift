@@ -50,7 +50,9 @@ private struct ShellView: NSViewRepresentable {
             let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
             var env = Terminal.getEnvironmentVariables()
             let paths = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-            env += ["SHELL=" + shell, "PATH=/opt/homebrew/bin:/usr/local/bin:" + paths, "TERM_PROGRAM=oggi"]
+            let prefix = Bundle.main.resourceURL.flatMap {try? AppRuntime($0)}?.bin ?? "/opt/homebrew/bin:/usr/local/bin"
+            env.removeAll { $0.hasPrefix("PATH=") || $0.hasPrefix("SHELL=") }
+            env += ["SHELL=" + shell, "PATH=" + prefix + ":" + paths, "TERM_PROGRAM=oggi"]
             view.startProcess(executable: shell, args: command.map { ["-lc", $0] } ?? ["-l"],
                               environment: env, currentDirectory: root)
         }

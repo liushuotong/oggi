@@ -2,6 +2,13 @@
 from pathlib import Path
 
 def native(tool, args, inputs, outputs):
+    if tool == "genome-library":
+        outputs.append(args.output)
+        return
+    if tool == "tbtools-plugin":
+        inputs.extend(args.input)
+        outputs.append(args.output)
+        return
     if tool == "research":
         from ..research.command import validate
         validate(args)

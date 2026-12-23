@@ -69,112 +69,259 @@ struct ConsoleDeck:View {
 }
 
 struct AgentCenter:View {
-    let root:String
-    let tabs:[Console]
-    let open:(String,String)->Void
-    let focus:(UUID)->Void
+    @EnvironmentObject var s:Session
+    let go:(Page)->Void
+    private var questions:[String] {
+        s.assignments.map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty}
+    }
     var body:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
-                Text(tr("在当前工作区启动独立的 Codex 会话。多个会话可并行运行，共享项目文件。","Launch independent Codex sessions in this workspace. Parallel sessions share project files.")).foregroundStyle(.secondary)
-                Text(root).font(.callout.monospaced()).textSelection(.enabled)
-                Button {
-                    open("Agent \(tabs.count+1)","exec codex")
-                } label:{Label(tr("新建 Agent","New agent"),systemImage:"plus")}.buttonStyle(.borderedProminent)
-                ForEach(tabs.filter {$0.root == root && ["exec codex","codex resume","codex fork","codex agents"].contains($0.command ?? "")}) { tab in
-                    Button {focus(tab.id)} label:{
-                        HStack {Image(systemName:"terminal"); Text(tab.name); Spacer(); Image(systemName:"arrow.up.right")}
-                    }.buttonStyle(RowStyle(selected:true))
+                HStack {
+                    Text(tr("独立调查","Independent investigations")).font(.title2.bold())
+                    Spacer()
+                    Button(tr("恢复会话","Resume conversation")) {s.panel = .history}
+                    Button(tr("新建对话","New chat")) {s.change(s.path)}.disabled(s.busy)
                 }
-                Divider()
-                ForEach([
-                    (tr("会话中心","Agent command center"),"codex agents"),
-                    (tr("恢复会话","Resume session"),"codex resume"),
-                    (tr("从会话分支","Fork session"),"codex fork"),
-                    (tr("云端任务","Cloud tasks"),"codex cloud")
-                ],id:\.1) { item in
-                    Button {open(item.0,item.1)} label:{
-                        HStack {Text(item.0); Spacer(); Text(item.1).font(.callout.monospaced()).foregroundStyle(.secondary)}
-                    }.buttonStyle(RowStyle())
+                Text(tr("每个 Agent 独立回答一个问题，可查看当前工作区和公开文献。结果汇总到当前对话，不执行分析命令。","Each agent investigates one question using workspace information and public sources. Reports return to this conversation without running analysis commands."))
+                    .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                ForEach(s.assignments.indices,id:\.self) { index in
+                    VStack(alignment:.leading,spacing:7) {
+                        HStack {
+                            Text("Agent \(index+1)").fontWeight(.semibold)
+                            Spacer()
+                            if s.assignments.count > 1 {
+                                Button(tr("移除","Remove")) {s.assignments.remove(at:index)}.buttonStyle(.plain)
+                            }
+                        }
+                        TextField(tr("输入独立问题和必要背景","Enter a question and the context it needs"),text:$s.assignments[index],axis:.vertical)
+                            .lineLimit(3...6).inputSurface()
+                    }
+                }
+                HStack {
+                    Button(tr("添加 Agent","Add agent")) {s.assignments.append("")}.disabled(s.assignments.count>=3)
+                    Spacer()
+                    Text(s.state.str("model_label")).foregroundStyle(.secondary).lineLimit(1)
+                    Button(tr("开始调查","Start investigation")) {
+                        let tasks=questions
+                        s.assignments=["",""]
+                        go(.chat)
+                        s.send("desktop_agents",["tasks":tasks])
+                    }.buttonStyle(.borderedProminent).disabled(questions.isEmpty || !s.connected || s.busy)
+                }
+                Text(tr("使用当前模型，多个请求会分别计费用量。","Uses your selected model. Each request contributes to usage.")).font(.caption).foregroundStyle(.secondary)
+                if !s.chats.isEmpty {
+                    Divider()
+                    Text(tr("当前项目的会话","Project conversations")).font(.headline)
+                    ForEach(s.chats.indices,id:\.self) {i in
+                        let chat=s.chats[i]
+                        Button {s.change(s.path,chat.str("id"))} label:{
+                            HStack {Text(chat.str("title")).lineLimit(1); Spacer();Text(chat.str("time")).font(.caption).foregroundStyle(.secondary)}
+                        }.buttonStyle(RowStyle()).disabled(s.busy)
+                    }
                 }
             }.padding(24)
         }
     }
 }
 
-private struct PluginInfo:Identifiable {
-    let id:String
+private struct PluginInfo:Identifiable, Decodable {
+    let pluginId:String
     let name:String
-    let description:String
-    let location:URL
-    static func cached()->[PluginInfo] {
-        let fm = FileManager.default
-        let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map{ URL(fileURLWithPath:$0) } ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-        func dirs(_ url:URL)->[URL] {
-            (try? fm.contentsOfDirectory(at:url,includingPropertiesForKeys:nil,options:.skipsHiddenFiles)) ?? []
-        }
-        var entries = [PluginInfo]()
-        for market in dirs(home.appendingPathComponent("plugins/cache")) {
-            for folder in dirs(market) {
-                for version in dirs(folder).sorted(by:{$0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending}) {
-                    guard let data = try? Data(contentsOf:version.appendingPathComponent(".codex-plugin/plugin.json")),
-                        let obj = try? JSONSerialization.jsonObject(with:data) as? JSON else {continue}
-                    entries.append(PluginInfo(id:folder.lastPathComponent+"@"+market.lastPathComponent,name:obj.str("name"),description:obj.str("description"),location:version))
-                    break
-                }
-            }
-        }
-        return entries.sorted {$0.name < $1.name}
+    let version:String?
+    let installed:Bool
+    let enabled:Bool
+    let installPolicy:String?
+    var id:String {pluginId}
+    var selectable:Bool {
+        Self.valid(id) && (installed || installPolicy != "NOT_AVAILABLE")
+    }
+    static func valid(_ id:String) -> Bool {
+        id.range(of:"^[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9_][A-Za-z0-9_.-]*$",options:.regularExpression) != nil
+        && !id.contains("\n")
     }
 }
+
+private struct PluginList:Decodable {
+    let installed:[PluginInfo]
+    let available:[PluginInfo]
+}
+
+private enum PluginAction {
+    case list
+    case install(String)
+    case remove(String)
+
+    var arguments:[String] {
+        switch self {
+        case .list:return ["plugin","list","--available","--json"]
+        case .install(let id):return ["plugin","add",id,"--json"]
+        case .remove(let id):return ["plugin","remove",id,"--json"]
+        }
+    }
+    var confirmation:String {
+        switch self {
+        case .list:return ""
+        case .install(let id):return tr("为当前用户安装 Codex 插件 ","Install the Codex plugin for this user: ") + id
+        case .remove(let id):return tr("卸载当前用户的 Codex 插件 ","Remove this user's Codex plugin: ") + id
+        }
+    }
+
+    enum Failure:Error {case missing, failed, invalid, timeout}
+    // Dispatch arguments directly. Never log or display CLI diagnostics, remote
+    // source URLs, credentials or the original marketplace response.
+    func run() throws -> PluginList? {
+        guard let resources = Bundle.main.resourceURL, let runtime = try? AppRuntime(resources) else {
+            throw Failure.missing
+        }
+        let environment = ProcessInfo.processInfo.environment
+        let search = (runtime.bin + ":" + (environment["PATH"] ?? "/usr/bin:/bin"))
+            .split(separator:":").filter { $0.hasPrefix("/") }
+        let manager = FileManager.default
+        guard let executable = search.map({URL(fileURLWithPath:String($0)).appendingPathComponent("codex")})
+            .first(where:{manager.isExecutableFile(atPath:$0.path)}) else {throw Failure.missing}
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.currentDirectoryURL = manager.homeDirectoryForCurrentUser
+        var env = environment
+        env["PATH"] = search.joined(separator:":")
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        process.environment = env
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let timeout = DispatchWorkItem {
+            if process.isRunning {process.terminate()}
+        }
+        DispatchQueue.global().asyncAfter(deadline:.now()+60,execute:timeout)
+        defer {timeout.cancel()}
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationReason == .exit else {throw Failure.timeout}
+        guard process.terminationStatus == 0 else {throw Failure.failed}
+        if case .list = self {
+            guard let catalog = try? JSONDecoder().decode(PluginList.self,from:output) else {
+                throw Failure.invalid
+            }
+            return catalog
+        }
+        return nil
+    }
+}
+
 struct PluginCenter:View {
-    let open:(String,String)->Void
-    @State private var entries = [PluginInfo]()
+    @State private var catalog:PluginList?
     @State private var query = ""
-    @State private var action = ""
-    @State private var confirm = false
-    @State private var detail:URL?
-    var valid:Bool {query.range(of:"^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$",options:.regularExpression) != nil && !query.hasPrefix("-")}
+    @State private var installedOnly = true
+    @State private var waiting = false
+    @State private var action:PluginAction?
+    @State private var notice = ""
+
+    private var entries:[PluginInfo] {
+        guard let catalog else {return []}
+        let items = installedOnly ? catalog.installed : catalog.available
+        return items.filter {query.isEmpty || $0.id.localizedCaseInsensitiveContains(query) || $0.name.localizedCaseInsensitiveContains(query)}
+            .sorted {$0.name.localizedStandardCompare($1.name) == .orderedAscending}
+    }
+
+    private func request(_ operation:PluginAction) {
+        guard !waiting else {return}
+        action = nil
+        waiting = true
+        notice = ""
+        Task {
+            defer {waiting = false}
+            do {
+                let result = try await Task.detached(priority:.userInitiated) {try operation.run()}.value
+                if let result {
+                    catalog = result
+                } else {
+                    catalog = nil
+                    switch operation {
+                    case .install:installedOnly = true
+                    case .remove:installedOnly = false
+                    case .list:break
+                    }
+                    notice = tr("操作已完成。","Change applied.")
+                    do {
+                        catalog = try await Task.detached {try PluginAction.list.run()}.value
+                    } catch {
+                        notice += tr("目录刷新失败，请重试。"," Could not refresh the catalog. Try again.")
+                    }
+                }
+            } catch PluginAction.Failure.missing {
+                notice = tr("未找到 Codex CLI，请检查本机安装。","Codex CLI was not found. Check your installation.")
+            } catch PluginAction.Failure.invalid {
+                notice = tr("无法读取目录，请检查 Codex CLI 版本。","Could not read the catalog. Check your Codex CLI version.")
+            } catch PluginAction.Failure.timeout {
+                notice = tr("请求中断，请刷新目录核对状态。","Request interrupted. Refresh to verify the current state.")
+            } catch {
+                notice = tr("操作未完成，请检查连接和 Codex 登录状态。","Action failed. Check connectivity and Codex sign-in.")
+            }
+        }
+    }
+
     var body:some View {
-        VStack(alignment:.leading,spacing:15) {
+        VStack(alignment:.leading,spacing:14) {
             HStack {
-                Button(tr("市场","Marketplace")) {open("Marketplace","codex plugin list --available --json")}
-                Button(tr("已安装","Installed")) {open("Plugins","codex plugin list")}
+                Picker("",selection:$installedOnly) {
+                    Text(tr("已安装","Installed")).tag(true)
+                    Text(tr("可安装","Available")).tag(false)
+                }.pickerStyle(.segmented).labelsHidden().frame(width:220)
                 Spacer()
-                Button {entries = PluginInfo.cached()} label:{Image(systemName:"arrow.clockwise")}
+                if waiting {ProgressView().controlSize(.small)}
+                Button(catalog == nil ? tr("读取插件目录","Load catalog") : tr("刷新","Refresh")) {
+                    request(.list)
+                }.disabled(waiting || action != nil)
             }
             HStack {
-                TextField(tr("搜索本地插件或输入 plugin@marketplace","Search cache or enter plugin@marketplace"),text:$query).inputSurface()
-                Button(tr("安装","Install")) {action = "codex plugin add "+query; confirm = true}.disabled(!valid)
-                Button(tr("卸载","Uninstall")) {action = "codex plugin remove "+query; confirm = true}.disabled(!valid)
+                TextField(tr("搜索插件或输入 plugin@marketplace","Search or enter plugin@marketplace"),text:$query).inputSurface()
+                if PluginInfo.valid(query) {
+                    let installed = catalog?.installed.contains(where:{$0.id == query}) == true
+                    Button(installed ? tr("卸载","Remove") : tr("安装","Install")) {
+                        action = installed ? .remove(query) : .install(query)
+                    }.disabled(!installed && catalog?.available.contains(where:{$0.id == query && !$0.selectable}) == true)
+                }
+            }.disabled(waiting || action != nil)
+            if let action {
+                HStack {
+                    Text(verbatim:action.confirmation).fontWeight(.medium).textSelection(.enabled)
+                    Spacer()
+                    Button(tr("取消","Cancel")) {self.action = nil}
+                    Button(tr("确认","Confirm")) {request(action)}.buttonStyle(.borderedProminent)
+                }.padding(12).background(Color.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:10))
             }
-            Text(tr("本地缓存","Local cache")+" · \(entries.count)").foregroundStyle(.secondary)
+            if !notice.isEmpty {Text(notice).foregroundStyle(.secondary)}
+            if !waiting && catalog == nil {
+                Text(tr("读取 Codex 插件目录，查看已安装和可安装的扩展。","Load the Codex catalog to see installed and available plugins."))
+                    .foregroundStyle(.secondary)
+            } else if !waiting && entries.isEmpty {
+                Text(tr("没有匹配的插件","No matching plugins")).foregroundStyle(.secondary)
+            }
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:12) {
-                    ForEach(entries.filter {query.isEmpty || $0.id.localizedCaseInsensitiveContains(query) || $0.description.localizedCaseInsensitiveContains(query)}) { item in
+                    ForEach(entries) { item in
                         HStack {
-                            Button(item.name) { query = item.id }.buttonStyle(.plain).font(.headline)
+                            VStack(alignment:.leading,spacing:5) {
+                                Text(verbatim:item.name).font(.headline)
+                                Text(verbatim:item.id).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
                             Spacer()
-                            Text(item.id).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                            Button {detail = detail == item.location ? nil : item.location} label:{ Image(systemName:"folder") }.buttonStyle(.plain)
-                        }
-                        Text(item.description).lineLimit(3).foregroundStyle(.secondary).textSelection(.enabled)
-                        if detail == item.location {
-                            Text(item.location.path).textSelection(.enabled)
-                            Text((try? FileManager.default.contentsOfDirectory(atPath:item.location.path))?.joined(separator:"   ") ?? "").font(.caption)
+                            if let version = item.version {Text(verbatim:version).foregroundStyle(.secondary)}
+                            if item.installed {
+                                Text(item.enabled ? tr("启用","Enabled") : tr("已停用","Disabled")).font(.caption)
+                            }
+                            Button(item.installed ? tr("卸载","Remove") : tr("安装","Install")) {
+                                action = item.installed ? .remove(item.id) : .install(item.id)
+                            }.disabled(!item.selectable || waiting || action != nil)
                         }
                         Divider()
                     }
                 }
             }
-            if confirm {
-                HStack {
-                    Text(action).font(.body.monospaced()).textSelection(.enabled)
-                    Spacer()
-                    Button(tr("取消","Cancel")) {confirm = false}
-                    Button(tr("执行","Run")) {confirm = false; open("Plugin",action)}
-                }.padding(10)
-            }
-        }.padding(24).onAppear {entries = PluginInfo.cached()}
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).padding(22)
     }
 }

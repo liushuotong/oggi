@@ -15,6 +15,8 @@ import oggi.agents.tui_bridge
 P = pathlib.Path
 root = P(sys.argv[1])
 from oggi.agents.tools.registry import GROUPS
+from oggi.agents.tools.categories import catalog
+(root/"categories.json").write_text(json.dumps(catalog()))
 (root/'tools.json').write_text(json.dumps([dict(name=k,tools=[*native,*external]) for k,(native,external) in GROUPS.items()]))
 bins = [P(sys.executable).parent, P.home()/'.local/bin', P('/opt/homebrew/bin'), P('/usr/local/bin')]
 if sys.argv[2]: bins.append(P(sys.argv[2]).parent)
@@ -50,12 +52,12 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+cargo_target=${OGGI_CARGO_TARGET:-"$PWD/oggi/agents/target"}
 cargo_bin=$(command -v cargo || echo "$HOME/.cargo/bin/cargo")
-"$cargo_bin" build --locked --release --manifest-path oggi/agents/Cargo.toml --target-dir oggi/agents/target --bin oggi-agents-tui
-cp oggi/agents/target/release/oggi-agents-tui "$app/Contents/MacOS/"
+"$cargo_bin" build --locked --release --manifest-path oggi/agents/Cargo.toml --target-dir "$cargo_target" --bin oggi-agents-tui
+cp "$cargo_target/release/oggi-agents-tui" "$app/Contents/MacOS/"
 codesign --force --sign - "$app/Contents/MacOS/oggi-agents-tui"
-source desktop/macos/terminal-build.sh
-swiftc -I "$terminal_lib" -L "$terminal_lib" -lSwiftTerm -target "$(uname -m)-apple-macos14.0" desktop/macos/*.swift -o "$app/Contents/MacOS/oggi"
+"$python_bin" -B desktop/electron/build.py mac "$app"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 mkdir -p "$(dirname "$dest")"

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from oggi.agents.agents.file_search import find_files
+from oggi.agents.agents.file_search import find_files, list_directory
 from oggi.agents.agents.planner import converse
 from oggi.agents.llm.context import ModelContext
 from oggi.agents.llm.settings import DEEPSEEK
@@ -57,8 +57,10 @@ class PlannerToolTests(unittest.TestCase):
             (data / "parent").symlink_to(root.parent, target_is_directory=True)
             cancel = threading.Event()
             self.assertEqual(find_files(root, ".", ["*.gff3"], cancel)["files"], [str(Path("species", "genes.gff3.bgz"))])
-            with self.assertRaises(ValueError):
-                find_files(root, "..", ["*"], cancel)
+            outside = root / "other"
+            outside.mkdir()
+            (outside / "outside.fa").touch()
+            self.assertEqual(find_files(data, "..", ["*.fa"], cancel)["files"], [str(outside / "outside.fa")])
 
     def test_native_calls_preserve_prefix_ids_and_usage_across_turns(self):
         with tempfile.TemporaryDirectory() as folder:

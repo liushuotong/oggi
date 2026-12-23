@@ -1,5 +1,14 @@
 # oggi for Windows x64
 
+Run **oggi-3.3.0-windows-x64-setup.exe** to install for the current user.
+Launch **oggi** from the Start menu. The installation includes Python, Electron
+and the terminal. No WSL or administrator account is required.
+The default folder is `%LOCALAPPDATA%\Programs\oggi`. Run `oggi.exe` there
+for the terminal, or `oggi-desktop.exe` for the GUI. To replace an earlier
+installer build, remove the old application in Windows Settings first.
+
+## Conda and portable CLI
+
 With the local channel available, run
 
 ```powershell
@@ -41,7 +50,7 @@ uses DIAMOND when MMseqs2 is absent and the bundled MCL 14-137 executable when
 MCL is absent from PATH. Its Cygwin DLL is included. Installed command-line tools take precedence. Check the
 run manifest for the commands used.
 For natural-language use, configure the model endpoint as described in the
-[project README](https://github.com/liushuotong/oggi#terminal-agent).
+[project README](../../GUIDE.md#terminal-agent).
 
 [DIAMOND v2.2.9 source](https://github.com/bbuchfink/diamond/tree/v2.2.9) ·
 [OrthoFinder installation](https://orthofinder.github.io/OrthoFinder/download_and_install/)

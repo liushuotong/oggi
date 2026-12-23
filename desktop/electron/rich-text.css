@@ -1,0 +1,44 @@
+.shell.dark{--text:#f5f5f5;--muted:#b7b7b7}
+.shell .msg{font-weight:400;line-height:1.75;min-width:0}
+.msg strong,.msg b{font-weight:700}
+.msg h1,.msg h2,.msg h3,.msg h4{line-height:1.4;margin:1.25em 0 .55em;font-weight:650}
+.msg h1{font-size:1.46em}.msg h2{font-size:1.28em}.msg h3{font-size:1.12em}
+.msg>:first-child{margin-top:0}
+.msg ol,.msg ul{padding-left:1.6em}.msg li+li{margin-top:.3em}
+.msg blockquote{margin:1em 0;border-left:3px solid var(--edge);padding-left:1em}
+.msg code{color:inherit;font-size:.9em}
+.msg :not(pre)>code{background:var(--hi);border-radius:5px;padding:.1em .34em}
+.msg .katex{font-size:1.1em}
+.msg .katex-display{overflow-x:auto;overflow-y:hidden;max-width:100%;padding:.5em 0;margin:.6em 0}
+.msg .katex-display>.katex{display:block;min-width:max-content}
+.msg .katex-error{color:inherit!important;font-family:monospace}
+.msg .dataBlock{margin:1em 0 .6em;max-width:100%;display:flex;flex-direction:column;align-items:flex-end}
+.msg .tableViewport{width:100%;border:1px solid var(--edge);border-radius:12px}
+.msg .dataBlock table{width:100%;border-collapse:collapse;font-size:.94em;text-align:left;font-variant-numeric:tabular-nums}
+.msg .dataBlock :is(th,td){padding:9px 14px;line-height:1.55;white-space:normal;min-width:min-content;overflow-wrap:normal;word-break:normal;vertical-align:top}
+.msg .dataBlock th{background:var(--soft);font-weight:600;color:inherit;white-space:nowrap}
+.msg .dataBlock tr:last-child td{border-bottom:none}
+.msg .dataBlock td:first-child,.msg .dataBlock td:last-child{white-space:nowrap}
+.msg .dataBlock tbody tr:hover{background:color-mix(in srgb,var(--text) 4%,transparent)}
+.msg .dataBlock .tableCopy{font-size:12px;gap:5px;color:var(--muted);padding:5px 6px;margin-top:4px}
+.msg .tableCopy svg,.nextSteps svg{width:14px;height:14px;flex:none}
+.nextSteps{display:flex;align-items:center;gap:8px;width:min(760px,calc(100% - 60px));margin:8px auto 0;color:var(--muted);font-size:13px}
+.nextSteps small{white-space:nowrap;font-size:inherit}
+.nextChips{display:flex;align-items:stretch;gap:7px;flex:1;min-width:0}
+.nextSteps .nextChips button,.nextSteps .resumeChip{border:1px solid var(--edge);border-radius:13px;line-height:1.45;color:var(--text);padding:6px 10px;overflow-wrap:anywhere;max-width:100%}
+.nextSteps .resumeChip{max-width:calc(100% - 48px);color:var(--muted)}
+.nextChips button svg{color:var(--muted);width:12px}
+.nextSteps>button:last-child{padding:6px}
+@media(max-width:960px){.nextSteps{width:calc(100% - 32px)}.nextSteps small,.nextSteps>svg{display:none}}
+
+.msg.user>p{white-space:pre-wrap;margin-block:0}
+.msg.user>p+p{margin-top:.7em}
+.msg.user .dataBlock,.msg.user .codePanel{white-space:normal}
+.msg :not(pre)>code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;border:1px solid var(--edge);border-radius:6px;padding:.06em .34em;white-space:break-spaces}
+.msg .codePanel{border-radius:13px;border:1px solid var(--edge);overflow:hidden;margin:.85em 0;max-width:100%;background:var(--soft)}
+.msg .codePanel:last-child{margin-bottom:0}
+.msg .codePanel .codeHeader{display:flex;align-items:center;justify-content:space-between;background:color-mix(in srgb,var(--text) 4%,transparent);padding:5px 10px 5px 15px;color:var(--muted);font-size:13px}
+.codeHeader button{font-size:12px;padding:5px 8px}
+.codeHeader svg{width:14px;height:14px}
+.msg .codePanel pre{margin:0;border-radius:0;white-space:pre;overflow-wrap:normal;padding:14px 16px;font-size:.93em}
+.msg .codePanel pre code{font-size:inherit}

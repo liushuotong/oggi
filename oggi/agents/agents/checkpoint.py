@@ -68,19 +68,31 @@ def _write(path, record):
 def save(session, *, automatic=False):
     key = getattr(session, "session_id", None) or uuid4().hex
     path = _path(session.workspace, key) if automatic else location(session)
-    if not automatic and path.exists() and not (session.history or session.steps or session.result):
+    if not automatic and path.exists() and not (session.history or session.steps or session.result or getattr(session,"design",None)):
         raise ValueError("This chat is empty. The existing manual checkpoint was left unchanged.")
     record = {"version": 1, "workspace": str(session.workspace.resolve()), "history": session.history,
               "steps": session.steps, "result": session.result, "draft_requests": session.draft_requests,
               "plan_mode": session.plan_mode, "last_reply": session.last_reply, "session_id": key,
               "title": title(session.history), "messages": len(session.history), "draft": len(session.steps)}
+    if automatic and getattr(session,"local_checks",None):
+        record["local_checks"]=session.local_checks[-100:]
+        if not session.history:
+            item=session.local_checks[0]
+            record["title"]=item["label"]+" · "+item["action"]
+    if automatic and getattr(session, "thinking_records", None):
+        record["display_activity"] = list(session.thinking_records)
+    compact = getattr(getattr(session, "model_context", None), "compaction", None)
+    if compact:
+        record["compaction"] = compact
+    if getattr(session, "design", None):
+        record["design"] = session.design
     if getattr(session, "conversation_title", ""):
         record["title"] = session.conversation_title
     return _write(path, record)
 
 
 def autosave(session):
-    if not (session.history or session.steps or session.result or session.last_reply):
+    if not (session.history or session.steps or session.result or session.last_reply or getattr(session, "design", None) or getattr(session,"local_checks",None)):
         return
     try:
         save(session, automatic=True)
@@ -100,6 +112,7 @@ def _summary(path):
 
 
 def choices(workspace, current=""):
+    from .chat_titles import lookup
     workspace = workspace.resolve()
     paths = list(folder(workspace).glob("*.json"))
     manual = _path(workspace, "saved")
@@ -116,11 +129,11 @@ def choices(workspace, current=""):
             if meta["workspace"] != str(workspace):
                 continue
             if key == "saved" and not meta["messages"] and not meta["draft"]:
-                if not json.loads(path.read_text(encoding="utf-8")).get("result"):
+                if not any(json.loads(path.read_text(encoding="utf-8")).get(k) for k in ("result", "design")):
                     continue
             stamp = path.stat().st_mtime
             date = datetime.fromtimestamp(stamp, timezone(timedelta(hours=8)))
-            rows.append({"id": key, "title": " ".join(meta["title"].split())[:100],
+            rows.append({"id": key, "title": lookup(workspace,key," ".join(meta["title"].split())[:100]),
                          "time": date.strftime("%Y-%m-%d %H:%M"), "mtime": stamp,
                          "messages": int(meta["messages"]), "draft": int(meta["draft"]),
                          "current": current == key})
@@ -169,6 +182,18 @@ def read(workspace, key):
                                or not isinstance(result.get("manifest"), str)
                                or not isinstance(result.get("steps"), list)):
         raise ValueError("Invalid saved result.")
+    if "design" in data:
+        from .family_design import validate as validate_design
+        value = data["design"]
+        if not isinstance(value, dict):
+            raise ValueError("Invalid family design.")
+        discussion = value.get("discussion", [])
+        if not isinstance(discussion, list) or len(discussion)>80 or any(
+                not isinstance(m,dict) or m.get("role") not in ("user","agent")
+                or not isinstance(m.get("text"),str) for m in discussion):
+            raise ValueError("Invalid design conversation.")
+        data["design"] = {**validate_design({k:v for k,v in value.items() if k!="discussion"}),
+                          "discussion": discussion}
     return data
 
 
@@ -183,7 +208,9 @@ def switch(session, workspace, key):
     session.reset_context()
     session.session_id = uuid4().hex if key in ("new", "saved") else key
     if isinstance(data.get("title"), str):
-        session.conversation_title = data["title"]
+        from .chat_titles import lookup
+        session.conversation_title = lookup(workspace,key,data["title"])
+    session.design = data.get("design", {})
     session.workspace = workspace
     session.workspace_states.clear()
     session.plan_mode = data.get("plan_mode", False)
@@ -191,15 +218,51 @@ def switch(session, workspace, key):
     session.draft_requests = data.get("draft_requests", [])[-4:]
     session.steps = data.get("steps", [])
     session.history = data.get("history", [])
+    session.model_context.restore_compaction(session.history, data.get("compaction"))
     session.result = data.get("result")
     session.run_steps = []
     session.run_state = ("", "")
     if session.result and session.result.get("manifest"):
         session.run_state = (Path(session.result["manifest"]).parent.name, session.result.get("status", ""))
     session.emit("transcript_reset", {"conversation": True, "new_chat": key == "new"})
-    for msg in session.history:
+    # Activity is display-only. Older checkpoints contain just the dialogue.
+    by_position = {}
+    records = data.get("display_activity")
+    if isinstance(records, list):
+        for row in records[-250:]:
+            if (isinstance(row, dict) and type(row.get("after")) is int
+                    and 0 < row["after"] <= len(session.history)
+                    and isinstance(row.get("text"), str) and 0 < len(row["text"]) <= 131072
+                    and isinstance(row.get("id"), str) and re.fullmatch("thought-[0-9a-f]{32}",row["id"])
+                    and isinstance(row.get("model"),str) and type(row.get("elapsed_ms")) is int
+                    and row.get("status") in ("completed","failed","cancelled")):
+                session.thinking_records.append(row)
+                by_position.setdefault(row["after"],[]).append(row)
+    checks={}
+    local=data.get("local_checks")
+    if isinstance(local,list) and key!="saved":
+        for item in local[-100:]:
+            if (isinstance(item,dict) and type(item.get("after")) is int and 0<=item["after"]<=len(session.history)
+                    and all(isinstance(item.get(k),str) and len(item[k])<=256
+                            for k in ("name","label","action","status","time"))):
+                session.local_checks.append(item)
+                checks.setdefault(item["after"],[]).append(item)
+    def restore_checks(index):
+        for item in checks.get(index,[]):
+            session.notice(f"{item['time']} · {item['label']} · {item['action']} · {item['status']}")
+    restore_checks(0)
+    from ..llm.deltas import split_suggestions
+    for index,msg in enumerate(session.history,1):
+        text=msg["content"]
+        if msg["role"]=="assistant":
+            text,_=split_suggestions(text)
         session.emit("transcript_delta", {"restored": True, "item": {
-            "role": "user" if msg["role"] == "user" else "agent", "text": msg["content"],
+            "role": "user" if msg["role"] == "user" else "agent", "text": text,
             "item_type": "message" if msg["role"] == "user" else "markdown"}})
+        restore_checks(index)
+        if session.desktop_activity:
+            for record in by_position.get(index,[]):
+                session.emit("thinking_end", {**record, "restored":True})
     session.snapshot()
+    session.emit("desktop_design", session.design)
     session.notice("New conversation" if key == "new" else "Resumed · " + title(session.history))

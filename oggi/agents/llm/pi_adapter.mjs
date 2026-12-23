@@ -58,10 +58,15 @@ async function run(request) {
         });
         const context = {systemPrompt: messages[0].content, messages:history};
         if (request.tools?.length) context.tools = request.tools;
-        let cacheReported = false;
+        let cacheReported = false, inputReported = false, outputReported = false;
         function observeEvent(event) {
             const usage = event?.usage ?? event?.message?.usage ?? event?.response?.usage ?? event?.usageMetadata;
-            if (usage && [usage.cache_read_input_tokens, usage.prompt_cache_hit_tokens, usage.cached_tokens,
+            if (!usage) return;
+            inputReported ||= [usage.input_tokens, usage.prompt_tokens, usage.promptTokenCount,
+                usage.inputTokens].some(Number.isFinite);
+            outputReported ||= [usage.output_tokens, usage.completion_tokens, usage.candidatesTokenCount,
+                usage.outputTokens].some(Number.isFinite);
+            if ([usage.cache_read_input_tokens, usage.prompt_cache_hit_tokens, usage.cached_tokens,
                 usage.input_tokens_details?.cached_tokens, usage.prompt_tokens_details?.cached_tokens,
                 usage.cachedContentTokenCount, usage.cacheReadInputTokens].some(Number.isFinite)) cacheReported = true;
         }
@@ -79,7 +84,13 @@ async function run(request) {
             throw new Error("Provider request failed" + (code ? " (HTTP " + code + ")" : "") + ". Check credentials, model access and provider settings.");
         }
         // The SDK also supplies zeroes for omitted metrics. Count an explicit zero or a measured hit/write.
-        const usage = cacheReported || result.usage?.cacheRead || result.usage?.cacheWrite ? result.usage : {};
+        const usage = {};
+        if (inputReported || result.usage?.input) usage.input = result.usage?.input;
+        if (outputReported || result.usage?.output) usage.output = result.usage?.output;
+        if (cacheReported || result.usage?.cacheRead || result.usage?.cacheWrite) {
+            usage.cacheRead = result.usage?.cacheRead;
+            usage.cacheWrite = result.usage?.cacheWrite;
+        }
         const activity = result.content.filter(b => b.type === "thinking" && !b.redacted && b.thinking)
             .map(b => b.thinking);
         if (result.content.some(b => b.type === "toolCall")) {

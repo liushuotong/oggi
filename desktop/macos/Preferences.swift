@@ -4,90 +4,46 @@ func tr(_ zh:String,_ en:String) -> String {
     UserDefaults.standard.string(forKey:"language") == "en" ? en : zh
 }
 
-struct ModelList: View {
-    @EnvironmentObject var s:Session
-    @State private var query = ""
-    var body: some View {
-        VStack(alignment:.leading,spacing:8) {
-            HStack {
-                TextField(tr("搜索模型","Search models"),text:$query).inputSurface()
-                if s.loading { ProgressView().controlSize(.small) }
-                else { Button { s.loadModels() } label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain).disabled(s.provider.isEmpty) }
-            }.padding(7)
-            Divider()
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:2) {
-                    ForEach(s.menu["order"] as? [String] ?? [],id:\.self) { provider in
-                        let profile = s.menu.obj("profiles").obj(provider)
-                        let selected = s.provider == provider
-                        Button {
-                            s.provider = provider
-                            s.loadModels()
-                        } label:{
-                            HStack {
-                                Text(profile.str("label")).fontWeight(.medium)
-                                Spacer()
-                                Image(systemName:selected ? "chevron.down" : "chevron.right").font(.caption)
-                            }.foregroundStyle(.secondary)
-                        }.buttonStyle(RowStyle())
-                        if selected {
-                            ForEach(s.models.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) },id:\.self) { model in
-                                let active = provider == s.menu.str("provider") && model == profile.str("model")
-                                Button {
-                                    if active { s.panel = nil }
-                                    else { s.send("use_model",["provider":provider,"model":model,"desktop":true]) }
-                                } label:{
-                                    HStack {
-                                        Text(model).lineLimit(1).truncationMode(.middle)
-                                        Spacer()
-                                        if active { Image(systemName:"checkmark").foregroundStyle(ink) }
-                                    }
-                                }.buttonStyle(RowStyle(selected:active)).disabled(s.busy || (provider == "chatgpt" && s.loading))
-                            }
-                        }
-                    }
-                }
-            }.frame(height:min(260,CGFloat(max(2,s.models.count + (s.menu["order"] as? [String] ?? []).count))*38))
-            if !s.warning.isEmpty {Text(s.warning).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)}
-            Divider()
-            Button {s.panel = nil; s.setting("/api")} label:{
-                Label(tr("模型设置","Model settings"),systemImage:"slider.horizontal.3")
-            }.buttonStyle(RowStyle())
-        }.padding(10)
-    }
-}
-
 struct SettingsPage:View {
     @EnvironmentObject var s:Session
     @AppStorage("appearance") var appearance = "auto"
     @AppStorage("language") var language = "zh"
     @AppStorage("enterSend") var enterSend = true
+    @AppStorage("interfaceMotion") private var interfaceMotion = true
     @AppStorage("animateAnswers") var animateAnswers = true
-    @AppStorage("showTopics") var showTopics = true
     @AppStorage("fontSize") var fontSize = 15.0
     @State private var editingInstructions = false
-    @State private var accountSection = ""
-    let open:(String,String)->Void
+    @State private var usage = false
+    @State private var diagnosing = false
+    let go:(Page)->Void
+    @AppStorage("autoTitle") private var autoTitle = false
     var body:some View {
+        Group {
         if s.panel == .api {
             ProviderForm()
+        } else if usage && s.panel == nil {
+            UsagePage {usage=false}
+        } else if diagnosing && s.panel == nil {
+            DiagnosticsPage {diagnosing = false}
         } else if s.panel == .models {
             VStack(alignment:.leading,spacing:15) {
-                Button {s.panel = nil} label:{Label(tr("返回设置","Back to settings"),systemImage:"chevron.left")}.buttonStyle(.plain)
-                Text(tr("选择模型","Select model")).font(.title2.bold())
-                ModelList()
-                Spacer()
+                Button {s.panel = nil} label:{Label(tr("返回设置","Back to settings"),systemImage:"chevron.left")}.buttonStyle(.plain).keyboardShortcut("[",modifiers:.command)
+                ProviderManager()
             }.padding(22)
         } else if editingInstructions && s.panel == nil {
             VStack(alignment:.leading,spacing:0) {
                 Button { editingInstructions = false } label: {
                     Label(tr("返回设置","Back to settings"),systemImage:"chevron.left")
-                }.buttonStyle(.plain).padding(.horizontal,22).padding(.top,12)
+                }.buttonStyle(.plain).keyboardShortcut("[",modifiers:.command).padding(.horizontal,22).padding(.top,12)
                 InstructionEditor().id(s.path)
             }
         } else {
             preferences
         }
+        }
+        .interfaceMotion(usage || diagnosing || editingInstructions || s.panel == .models || s.panel == .api)
+        .onChange(of:usage || diagnosing || editingInstructions || s.panel == .models || s.panel == .api,initial:true) { _,value in s.settingsDetail = value }
+        .onDisappear {s.settingsDetail=false}
     }
     private var preferences: some View {
         Form {
@@ -106,13 +62,18 @@ struct SettingsPage:View {
                     Text("\(Int(fontSize)) pt")
                 }
                 Toggle(tr("回车发送，⌘ 回车始终发送","Send with Return, ⌘ Return always sends"),isOn:$enterSend)
+                Toggle(tr("界面动画","Interface animations"),isOn:$interfaceMotion)
                 Toggle(tr("逐字显示回答","Reveal answers progressively"),isOn:$animateAnswers)
-                Toggle(tr("首页显示分析工具","Show analysis shortcuts"),isOn:$showTopics)
+                Toggle(isOn:$autoTitle) {
+                    Text(tr("AI 自动命名","AI chat titles"))
+                    Text(tr("对话后将最近几条消息发给当前模型生成标题，可能产生费用。保留手动命名。","Sends recent messages to the current model after a turn. Usage charges may apply. Manual names take priority."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }.onChange(of:autoTitle) { _,value in s.send("desktop_auto_title",["enabled":value]) }
             }
             Section(tr("自定义指令","Custom instructions")) {
                 Button { editingInstructions = true; s.panel = nil } label:{
                     HStack {
-                        Label("AGENTS.md",systemImage:"doc.text")
+                        Text("AGENTS.md")
                         Spacer()
                         Text(tr("全局和项目指令","Global and project instructions")).foregroundStyle(.secondary)
                         Image(systemName:"chevron.right").foregroundStyle(.secondary)
@@ -120,46 +81,84 @@ struct SettingsPage:View {
                 }.buttonStyle(.plain)
             }
             Section(tr("模型与账户","Models and accounts")) {
-                LabeledContent(tr("当前模型","Active model")) {
-                    Button {accountSection = ""; if s.panel == .models {s.panel = nil} else {s.setting("/model")}} label:{HStack { Text(s.state.str("model_label")); Image(systemName:"chevron.down") }}
-
-                }
-                if s.panel == .effort {
+                Button {
+                    s.settingsNotice = ""
+                    s.panel = .models
+                } label:{
                     HStack {
-                        ForEach(s.options.indices,id:\.self) { i in
-                            let opt = s.options[i]
-                            Button(opt.str("usage").replacingOccurrences(of:"/effort ",with:"")) {s.panel = nil; s.setting(opt.str("insert_text"))}
-                        }
-                        Button(tr("取消","Cancel")) {s.panel = nil}
-                    }
-                }
-                LabeledContent(tr("思考强度","Reasoning effort")) {
-                    Button(s.state.str("thinking_effort").isEmpty ? tr("默认","Default") : s.state.str("thinking_effort")) {accountSection = ""; if s.panel == .effort {s.panel = nil} else {s.setting("/effort")}}
-                }
-                HStack {
-                    Button(tr("配置 API","Configure API")) {accountSection = ""; if s.panel == .api {s.panel = nil} else {s.setting("/api")}}
-                    Button(tr("账户","Accounts")) {s.panel = nil; accountSection = "account"; s.inspect("account")}
-                    Button(tr("使用本机 Codex 账户","Use local Codex account")) {s.panel = nil; accountSection = "codex"; s.inspect("codex")}
-                    Button(tr("用量","Usage")) {s.panel = nil; accountSection = "usage"; s.inspect("usage")}
-                }
-                if s.changingSetting {ProgressView().controlSize(.small)}
-                if !s.settingsNotice.isEmpty {Text(s.settingsNotice).foregroundStyle(.secondary).textSelection(.enabled)}
-                if !accountSection.isEmpty {
-                    HStack(alignment:.top) {
-                        InfoText()
+                        Text(tr("管理连接","Manage connections"))
                         Spacer()
-                        Button(tr("收起","Collapse")) {accountSection = ""}
-                    }
+                        Text(s.state.str("model_label")).foregroundStyle(.secondary).lineLimit(1)
+                        Image(systemName:"chevron.right")
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if !s.state.str("thinking_effort").isEmpty {
+                    EffortSlider().id(s.state.str("active_model_profile_id"))
                 }
+                Button {s.panel=nil;usage=true} label:{
+                    HStack {
+                        Text(tr("会话用量","Session usage"))
+                        Spacer()
+                        Text(tr("查看统计","View statistics")).foregroundStyle(.secondary)
+                        Image(systemName:"chevron.right")
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if s.changingSetting {ProgressView().controlSize(.small)}
+                if !s.settingsNotice.isEmpty {Text(s.settingsNotice).foregroundStyle(.secondary)}
             }.disabled(s.busy || s.changingSetting || !s.connected)
-            Section(tr("工作区与诊断","Workspace and diagnostics")) {
+            Section(tr("工具与扩展","Tools and extensions")) {
+                ForEach([Page.tools,.agents,.plugins],id:\.self) {page in
+                    Button {go(page)} label:{
+                        HStack { Text(page.name); Spacer(); Image(systemName:"chevron.right").foregroundStyle(.secondary) }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+            Section(tr("工作区","Workspace")) {
                 LabeledContent(tr("当前目录","Folder")) {
                     Button(s.path) {s.browse()}.lineLimit(1).truncationMode(.middle).disabled(s.busy)
                 }
-                LabeledContent(tr("本机诊断","Local diagnostics")) {
-                    Button(tr("检查 Codex 环境","Check Codex environment")) {open("Codex","codex doctor")}
-                }
+            }
+            Section(tr("运行环境","Runtime")) {
+                Button {s.panel = nil; diagnosing = true} label:{
+                    HStack {
+                        Text(tr("检查 oggi 环境","Check oggi environment"))
+                        Spacer()
+                        Text(s.execution.str("mode") == "conda" ? "Conda · oggi" : tr("应用环境","App runtime")).foregroundStyle(.secondary)
+                        Image(systemName:"chevron.right")
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }
         }.formStyle(.grouped)
+    }
+}
+
+func effortTitle(_ key:String) -> String {
+        let zh = ["off":"关闭","none":"无","default":"默认","minimal":"最低","low":"低",
+                  "medium":"中","high":"高","xhigh":"极高","max":"最高"]
+        return tr(zh[key] ?? key,key.capitalized)
+    }
+
+private struct EffortSlider: View {
+    @EnvironmentObject var s:Session
+    @State private var preview:Int?
+    var body:some View {
+        let levels = s.info["levels"] as? [String] ?? []
+        let current = s.state.str("thinking_effort")
+        let index = preview ?? levels.firstIndex(of:current) ?? 0
+        LabeledContent(tr("思考强度","Reasoning effort")) {
+            if levels.count > 1 {
+                Slider(value:Binding(get:{Double(index)},set:{preview=Int($0.rounded())}),
+                       in:0...Double(levels.count-1),step:1,onEditingChanged:{ editing in
+                    guard !editing, let next=preview, levels.indices.contains(next) else {return}
+                    preview=nil
+                    if levels[next] != current {s.setting("/effort "+levels[next])}
+                }).frame(maxWidth:260)
+                    .accessibilityLabel(tr("思考强度","Reasoning effort"))
+                    .accessibilityValue(effortTitle(levels[min(index,levels.count-1)]))
+                    .help(levels.map(effortTitle).joined(separator:" → "))
+            }
+            Text(effortTitle(levels.indices.contains(index) ? levels[index] : current))
+                .frame(minWidth:60,alignment:.trailing)
+        }.onAppear {s.inspect("effort_levels")}
     }
 }

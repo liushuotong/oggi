@@ -10,9 +10,10 @@ import threading
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import actions
+from . import actions, usage_log
 from .context import ToolReply
 from .deltas import AnswerStream
+from .http_worker import activity_text
 from .settings import DEEPSEEK, DEEPSEEK_DEFAULT_EFFORT
 
 
@@ -43,12 +44,33 @@ def default_mode():
 
 
 def completion(mode, messages, model, cancel, *, api=None):
+    end = (api or {}).get("activity_end")
+    status = "failed"
+    try:
+        if mode in ("codex", "chatgpt"):
+            with usage_log.attempt(mode, model, api, cancel):
+                answer = _completion(mode, messages, model, cancel, api=api)
+        else:
+            answer = _completion(mode, messages, model, cancel, api=api)
+        status = "completed"
+        return answer
+    finally:
+        if end:
+            end("cancelled" if cancel is not None and cancel.is_set() else status)
+
+
+def _completion(mode, messages, model, cancel, *, api=None):
     if mode == "codex":
         from . import codex_cli
         return codex_cli.completion(messages, model, cancel)
     if mode == "chatgpt":
         from . import chatgpt
         options = {}
+        if api and api.get("fast"):
+            options["fast"] = True
+        if api and api.get("model_activity"):
+            options["activity"] = api["model_activity"]
+            options["summary_supported"] = api.get("summary_supported",True)
         if api and api.get("answer_delta"):
             options["output_delta"] = AnswerStream(api["answer_delta"], api.get("actions", ())).feed
         return chatgpt.completion(messages, model, cancel, **options, effort=(api or {}).get("effort", "default"),
@@ -105,6 +127,9 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
                     continue
                 if envelope is None:
                     raise RuntimeError("Model HTTP request worker exited unexpectedly.")
+                if envelope.get("stream_retry"):
+                    usage_log.retry()
+                    continue
                 if "fragment" in envelope and output_delta:
                     output_delta(envelope["fragment"])
                     continue
@@ -182,6 +207,7 @@ def _anthropic(api, model, messages, fn, report):
                                      timeout_seconds=90, anthropic=True, cancel=api.get("cancel")))
     usage = response.get("usage") or {}
     hit, fresh = usage.get("cache_read_input_tokens"), usage.get("input_tokens")
+    usage_log.separate_tokens(fresh, usage.get("output_tokens"), hit, usage.get("cache_creation_input_tokens"))
     if report:
         report(hit, fresh + (usage.get("cache_creation_input_tokens") or 0) if isinstance(fresh, int) else None)
     blocks = response["content"]
@@ -205,6 +231,7 @@ def _pi(api, model, messages, fn, report):
         for note in result.get("activity", []):
             activity(note)
     usage = result.get("usage") or {}
+    usage_log.separate_tokens(usage.get("input"), usage.get("output"), usage.get("cacheRead"), usage.get("cacheWrite"))
     if report:
         fresh = usage.get("input")
         report(usage.get("cacheRead"),
@@ -240,14 +267,17 @@ def _chat(api, model, messages, fn, report):
         activity(note)
 
     if api.get("answer_delta"):
-        payload["stream"] = True
+        payload.update(stream=True, stream_options={"include_usage": True})
         options["output_delta"] = AnswerStream(api["answer_delta"], api.get("actions", ())).feed
-    if activity and api.get("provider") == DEEPSEEK:
+    if activity:
         payload.update(stream=True, stream_options={"include_usage": True})
         options["activity"] = on_activity
-    raw = _post_json(api["base_url"].rstrip("/") + "/chat/completions", payload, api_key=api["api_key"], timeout_seconds=90, cancel=api.get("cancel"), **options)
+    raw = _post_json(api["base_url"].rstrip("/") + "/chat/completions", payload, api_key=api["api_key"], timeout_seconds=240 if api.get("research_cycle") else 90, cancel=api.get("cancel"), **options)
     response = json.loads(raw)
     usage = response.get("usage") or {}
+    usage_log.tokens(usage.get("prompt_tokens"), usage.get("completion_tokens"),
+                     usage.get("prompt_cache_hit_tokens", (usage.get("prompt_tokens_details") or {}).get("cached_tokens")),
+                     usage.get("prompt_cache_miss_tokens"))
     if report:
         hit = usage.get("prompt_cache_hit_tokens")
         miss = usage.get("prompt_cache_miss_tokens")
@@ -257,8 +287,10 @@ def _chat(api, model, messages, fn, report):
             miss = total - hit if isinstance(total, int) and isinstance(hit, int) else None
         report(hit, miss)
     message = response["choices"][0]["message"]
-    if activity and not received_activity and message.get("reasoning_content"):
-        activity(message["reasoning_content"])
+    if activity and not received_activity:
+        note = activity_text(message)
+        if note.strip():
+            activity(note)
     if message.get("tool_calls"):
         replay = None
         if "reasoning_details" in message:
@@ -269,20 +301,74 @@ def _chat(api, model, messages, fn, report):
     return unwrap_json(message["content"])
 
 
+def _responses(api, model, messages, fn, report):
+    # Independent stateless requests. Replay previous tool results as text to
+    # avoid requiring server-side response IDs from different gateways.
+    payload = {"model": model, "input": _text_history(messages), "store": False}
+    effort = api.get("effort")
+    if effort not in (None,"default","off"):
+        payload["reasoning"] = {"effort": effort}
+    if (api.get("model_activity") and effort not in ("none","off")
+            and api["base_url"].rstrip("/")=="https://api.openai.com/v1"):
+        payload.setdefault("reasoning",{})["summary"]="auto"
+    if fn:
+        payload["tools"] = [{"type": "function", **fn, "strict": False}]
+    raw = _post_json(api["base_url"].rstrip("/") + "/responses", payload,
+                     api_key=api["api_key"], timeout_seconds=240 if api.get("research_cycle") else 90, cancel=api.get("cancel"))
+    response = json.loads(raw)
+    if response.get("status") not in (None, "completed") or response.get("error"):
+        raise ValueError("Responses request did not complete.")
+    usage=response.get("usage") or {}
+    total=usage.get("input_tokens")
+    hit=(usage.get("input_tokens_details") or {}).get("cached_tokens")
+    usage_log.tokens(total, usage.get("output_tokens"), hit)
+    if report:
+        report(hit,total-hit if type(hit) is int and type(total) is int else None)
+    calls=[]
+    text=[]
+    for item in response.get("output", []):
+        if item.get("type")=="reasoning" and api.get("model_activity"):
+            for part in item.get("summary") or []:
+                if part.get("type")=="summary_text" and part.get("text"):
+                    api["model_activity"](part["text"])
+        elif item.get("type")=="function_call":
+            calls.append(_call(item["call_id"],item["name"],json.loads(item["arguments"])))
+        elif item.get("type")=="message":
+            text.extend(c["text"] for c in item["content"] if c.get("type")=="output_text")
+    if calls:
+        return _tool_reply(calls)
+    if not text:
+        raise ValueError("Responses endpoint returned no text.")
+    return unwrap_json("".join(text))
+
+
+def _tool(allowed, suggest):
+    tool = actions.function(allowed)
+    if suggest:
+        tool["function"]["parameters"]["properties"]["next_steps"] = {"type":"array","items":{"type":"string"}}
+    return tool
+
+
+def schema_size(allowed, suggest):
+    return len(json.dumps(_tool(allowed, suggest)).encode())
+
+
 def complete(api, model, messages):
     name = api.get("provider", "openai")
-    transport = _anthropic if name == "anthropic" else _chat
+    transport = {"anthropic": _anthropic, "responses": _responses}.get(name, _chat)
     if name.startswith("pi:") and name != DEEPSEEK:
         transport = _pi
     capabilities = api.setdefault("capabilities", {})
-    fn = actions.function(api["actions"])["function"] if api.get("actions") else None
+    fn = _tool(api["actions"],api.get("suggest_next"))["function"] if api.get("actions") else None
     report = api.get("observe_usage")
     if fn and capabilities.get("tools", True):
         try:
-            return transport(api, model, messages, fn, report)
+            with usage_log.attempt(name, model, api, api.get("cancel")):
+                return transport(api, model, messages, fn, report)
         except ToolsUnsupported:
             capabilities["tools"] = False
-    return transport(api, model, _text_history(messages), None, report)
+    with usage_log.attempt(name, model, api, api.get("cancel")):
+        return transport(api, model, _text_history(messages), None, report)
 
 
 def unwrap_json(text):

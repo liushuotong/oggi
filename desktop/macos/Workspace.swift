@@ -36,7 +36,10 @@ struct FilesPanel: View {
             ScrollView {
                 LazyVStack(spacing:2) {
                     ForEach(entries.filter { query.isEmpty || $0.url.lastPathComponent.localizedCaseInsensitiveContains(query) }) { entry in
-                        fileRow(entry)
+                        HStack(spacing:6) {
+                            fileRow(entry)
+                            if entry.folder {FolderActions(url:entry.url,moved:{revision += 1})}
+                        }
                     }
                 }
             }
@@ -251,7 +254,6 @@ struct GitPanel: View {
     @State private var destination = ""
     @State private var expanded = ""
     let root: String
-    let review:()->Void
     @State private var repo = RepoState()
     @State private var busy = false
     @State private var issue = ""
@@ -270,7 +272,7 @@ struct GitPanel: View {
                 Text(repo.branch.isEmpty ? "Git" : repo.branch).font(.headline).lineLimit(1).help(repo.branch)
                 Spacer()
                 if !repo.folder.isEmpty {
-                    Button(tr("审查改动","Review changes"),action:review).buttonStyle(.bordered).disabled(repo.changes.isEmpty)
+                    Button(tr("审查改动","Review changes")) { if let first = (staged+dirty).first {show(first)} }.buttonStyle(.bordered).disabled(repo.changes.isEmpty)
                 }
                 if busy { ProgressView().controlSize(.small) }
                 Button { refresh() } label:{ Image(systemName:"arrow.clockwise") }.help(tr("刷新","Refresh"))

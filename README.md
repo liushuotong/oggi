@@ -13,18 +13,15 @@
   <a href="oggi/agents/README.md">Agents</a>
 </p>
 
-**3.3.0** adds a native macOS app alongside the terminal and command line.
+**3.3.0** runs on macOS, Windows and Linux with desktop, terminal and command-line interfaces.
 Identify family members, inspect conserved gene order and infer orthogroups
 from gene and species trees.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/home-dark.png">
-  <img src="assets/screenshots/home.png" width="100%" alt="The oggi desktop with a local workspace and three analysis shortcuts">
-</picture>
+<img src="assets/screenshots/home-dark.png" width="100%" alt="oggi desktop in a clean local workspace">
 
-| [Analysis tools](GUIDE.md#command-overview) | [Newick preview](GUIDE.md#macos-desktop) |
+| [Workflow designer](GUIDE.md#macos-desktop) | [Settings](GUIDE.md#macos-desktop) |
 | --- | --- |
-| ![Browse tools by biological task](assets/screenshots/tools.png) | ![Inspect an illustrative tree of 13 grasses](assets/screenshots/phylogeny.png) |
+| ![Review the plant workflow](assets/screenshots/desktop-workflow.png) | ![Adjust appearance and language](assets/screenshots/desktop-settings.png) |
 
 ## Install
 
@@ -37,9 +34,15 @@ python -m pip install --no-deps -e .
 oggi --version
 ```
 
+### Windows and Linux desktops
+
+Open the installed desktop or run `oggi gui` from a workspace. The
+[Windows installer](packaging/windows/README.md) and [Linux packages](packaging/linux/Install.txt)
+include their own Python runtime. Linux requires X11 or XWayland.
+
 ### macOS desktop
 
-On macOS 14 or later, install the Xcode Command Line Tools, then build and open the app.
+Use Python 3.11, Node.js, npm and Cargo on macOS 14 or later. The React desktop shares its Electron interface with Windows and Linux.
 
 ```sh
 OGGI_PYTHON="$(command -v python)" ./desktop/macos/build.sh

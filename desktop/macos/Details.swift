@@ -21,15 +21,7 @@ struct MessageView: View {
                     .foregroundStyle(line.role == "error" ? Color.primary : Color.secondary)
                     .font(.callout)
             default:
-                Mark(size:30)
                 VStack(alignment:.leading,spacing:6) {
-                    HStack {
-                        Text("oggi").fontWeight(.semibold)
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(line.text,forType:.string)
-                        } label:{Image(systemName:"doc.on.doc").font(.caption).foregroundStyle(.secondary)}.buttonStyle(.plain).help(tr("复制","Copy"))
-                    }
                     if line.provisional {
                         Text(verbatim:line.text+"▏").lineSpacing(5).fixedSize(horizontal:false,vertical:true)
                     } else {
@@ -45,6 +37,12 @@ struct MessageView: View {
                         }
                     }
                     }
+                    if !line.provisional {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(line.text,forType:.string)
+                        } label:{Image(systemName:"doc.on.doc").font(.caption).foregroundStyle(.secondary)}.buttonStyle(.plain).help(tr("复制","Copy"))
+                    }
                 }.padding(.top,4)
             }
         }.font(.system(size:fontSize)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
@@ -53,6 +51,7 @@ struct MessageView: View {
 
 struct ProviderForm: View {
     @EnvironmentObject var s:Session
+    @State private var label = ""
     @State private var chooseProvider = false
     @State private var showModels = false
     @State private var model = ""
@@ -60,11 +59,12 @@ struct ProviderForm: View {
     @State private var key = ""
     @State private var filter = ""
     var profile:JSON {s.menu.obj("profiles").obj(s.provider)}
-    var saved:Bool {profile["has_key"] as? Bool == true}
+    var editing:Bool {s.editingProfile["editable"] as? Bool == true}
+    var saved:Bool {editing && s.editingProfile["has_key"] as? Bool == true && s.editingProfile.str("provider") == s.provider}
     var managed:Bool {s.provider.hasPrefix("pi:")}
     var deepseek:Bool {s.provider == "pi:deepseek"}
     var canSave:Bool {
-        !profile.isEmpty && !s.busy && !s.savingAPI &&
+        !label.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && !profile.isEmpty && !s.busy && !s.savingAPI &&
         (managed || !base.trimmingCharacters(in:.whitespaces).isEmpty) &&
         (deepseek || !model.trimmingCharacters(in:.whitespaces).isEmpty) &&
         (!deepseek || saved || !key.trimmingCharacters(in:.whitespaces).isEmpty)
@@ -72,8 +72,9 @@ struct ProviderForm: View {
     private func select(_ id:String) {
         s.provider = id
         let data = s.menu.obj("profiles").obj(id)
-        base = data.str("base_url")
-        model = data.str("model")
+        let original = s.editingProfile.str("provider") == id
+        base = original ? s.editingProfile.str("base_url") : (id == "anthropic" ? "https://api.anthropic.com/v1" : "")
+        model = original ? (s.editingProfile.str("saved_model").isEmpty ? s.editingProfile.str("model") : s.editingProfile.str("saved_model")) : ""
         if id == "pi:deepseek" && model.isEmpty {model = "deepseek-flash"}
         key = ""
         filter = ""
@@ -84,12 +85,15 @@ struct ProviderForm: View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
-            Button {s.panel = nil} label:{
-                Label(tr("返回设置","Back to settings"),systemImage:"chevron.left")
-            }.buttonStyle(.plain).disabled(s.savingAPI)
+            Button {s.panel = .models} label:{
+                Label(tr("返回连接","Back to connections"),systemImage:"chevron.left")
+            }.buttonStyle(.plain).keyboardShortcut("[",modifiers:.command).disabled(s.savingAPI)
             ScrollView {
                 VStack(alignment:.leading,spacing:17) {
-                    Text(tr("配置 API","Configure API")).font(.title2.bold())
+                    Text(editing ? tr("编辑连接","Edit connection") : tr("添加连接","Add connection")).font(.title2.bold())
+                    FieldGroup(title:tr("连接名称","Connection name")) {
+                        TextField(tr("用于区分不同账户或服务","Name this provider or account"),text:$label).inputSurface()
+                    }
                     FieldGroup(title:tr("服务商","Provider")) {
                         Button {
                             chooseProvider.toggle()
@@ -146,12 +150,13 @@ struct ProviderForm: View {
                     HStack {
                         if s.savingAPI {ProgressView().controlSize(.small)}
                         Spacer()
-                        Button(tr("取消","Cancel")) {s.panel = nil}.keyboardShortcut(.cancelAction)
+                        Button(tr("取消","Cancel")) {s.panel = .models}.keyboardShortcut(.cancelAction)
                         Button(tr("保存","Save")) {
                             var data:JSON = ["provider":s.provider,"model":model,"desktop":true,"base_url":base]
                             data["api_key"] = saved && key.isEmpty ? NSNull() as Any : key
-                            s.savingAPI = true
-                            s.send("save_api",data)
+                            data["label"] = label
+                            data["id"] = editing ? s.editingProfile.str("id") : ""
+                            s.providerAction("save",data)
                         }.keyboardShortcut(.defaultAction).disabled(!canSave)
                     }.controlSize(.large)
                 }.disabled(s.savingAPI).frame(maxWidth:560,alignment:.leading).padding(4)
@@ -160,7 +165,9 @@ struct ProviderForm: View {
         }.padding(.horizontal,24).padding(.vertical,14)
         .onAppear {
             let ids = s.menu["order"] as? [String] ?? []
-            select(ids.contains(s.provider) ? s.provider : ids.first ?? "")
+            let original = s.editingProfile.str("provider")
+            label = editing ? s.editingProfile.str("label") : ""
+            select(ids.contains(original) ? original : ids.first ?? "")
         }
     }
 }

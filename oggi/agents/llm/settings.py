@@ -31,11 +31,11 @@ def deepseek_effort():
     return value
 
 
-PROVIDERS = {"openai": "api.json", "anthropic": "api-anthropic.json"}
+PROVIDERS = {"openai": "api.json", "responses": "api-responses.json", "anthropic": "api-anthropic.json"}
 
 
 def provider_label(provider):
-    return {DEEPSEEK: "DeepSeek", "openai": "Custom · Chat Completions",
+    return {DEEPSEEK: "DeepSeek", "openai": "Custom · Chat Completions", "responses": "OpenAI · Responses",
             "anthropic": "Claude · Anthropic Messages"}.get(provider, provider.removeprefix("pi:"))
 
 
@@ -61,7 +61,9 @@ def validate(base, model, key, provider="openai"):
         raise ValueError("Enter an API base URL, such as https://host/v1.")
     if key and url.scheme == "http" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise ValueError("Use HTTPS for an API key, or a localhost endpoint.")
-    if provider == "anthropic":
+    if provider == "responses":
+        base = base.removesuffix("/responses")
+    elif provider == "anthropic":
         base = base.removesuffix("/messages")
         if not urlsplit(base).path:
             base += "/v1"
@@ -88,7 +90,7 @@ def load(provider=None):
     try:
         data = json.loads(config_path().with_name(profile_file(provider)).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        if provider.startswith("pi:"):
+        if provider.startswith("pi:") or provider == "responses":
             return {"provider": provider, "base_url": "", "model": "", "api_key": ""}
         if provider == "anthropic":
             return {"provider": provider, "base_url": os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com/v1",

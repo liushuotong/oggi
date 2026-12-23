@@ -76,3 +76,43 @@ class AnswerStream:
         text = plain_prose("".join(chars))
         if text:
             self.emit(text)
+
+def split_suggestions(text):
+    """Recognize only a trailing suggestions block outside Markdown code."""
+    if not isinstance(text,str) or "next_steps" not in text.lower():
+        return text,[]
+    lines=text.splitlines()
+    marker=None
+    fence=None
+    for i,line in enumerate(lines):
+        tick=re.match(r"^ {0,3}(`{3,}|~{3,})",line)
+        if tick:
+            if not fence:
+                fence=tick[1]
+            elif line.strip()==fence:
+                fence=None
+        if not fence and re.match(r'^\s*(?:\*\*)?next_steps\s*[:：]',line,re.I):
+            marker=i
+    if marker is None or not any(l.strip() for l in lines[:marker]):
+        return text,[]
+    tail=re.sub(r'^\s*(?:\*\*)?next_steps\s*[:：](?:\*\*)?', '',lines[marker],flags=re.I)
+    values="\n".join([tail,*lines[marker+1:]]).strip()
+    if values.startswith("["):
+        try:
+            suggestions=json.loads(values)
+        except ValueError:
+            return text,[]
+        if not isinstance(suggestions,list) or not all(isinstance(x,str) for x in suggestions):
+            return text,[]
+    else:
+        suggestions=[]
+        for line in values.splitlines():
+            if not line.strip():
+                continue
+            item=re.match(r"^\s*(?:[-*+•]|\d+[.)、])\s+(.+)$",line)
+            if not item:
+                return text,[]
+            suggestions.append(item[1])
+    if not 1<=len(suggestions)<=5:
+        return text,[]
+    return "\n".join(lines[:marker]).rstrip(),suggestions

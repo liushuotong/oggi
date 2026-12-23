@@ -2,6 +2,7 @@
 import argparse
 from collections import deque
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -17,6 +18,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--startup-config", required=True)
     config = json.loads(parser.parse_args().startup_config)
+    os.environ["OGGI_AGENT_SESSION"] = "1"
     workspace = Path(config["workspace"]).resolve(strict=True)
     lock = threading.Lock()
     owner = threading.local()
@@ -41,7 +43,73 @@ def main():
     pending = deque()
     turns = threading.Lock()
     worker = None
+    active_input = None
     discoveries = {}
+
+    desktop = None
+
+    def profiles(kind=None, data=None):
+        nonlocal desktop
+        from .llm.desktop_profiles import DesktopProfiles, ProfileError
+        try:
+            if desktop is None:
+                desktop = DesktopProfiles(session, emit)
+            if kind is None:
+                desktop.restore()
+            elif kind == "desktop_profile_preview":
+                threading.Thread(target=desktop.preview,args=(data,),daemon=True).start()
+            elif kind == "desktop_profile_models":
+                key = ("desktop", data["id"])
+                if key not in discoveries or not discoveries[key].is_alive():
+                    discoveries[key] = threading.Thread(target=desktop.discover, args=(data["id"],), daemon=True)
+                    discoveries[key].start()
+            elif worker is not None and (kind != "desktop_profiles" or not desktop.restored):
+                raise ProfileError("Wait for the current turn to finish.")
+            else:
+                desktop.handle(kind, data)
+        except ProfileError as exc:
+            emit("api_error", {"message": str(exc)})
+        except Exception:
+            emit("api_error", {"message": "Could not read or update desktop profiles."})
+
+    from .agents import link
+    from .agents.chat_titles import AutoTitles
+    titles = AutoTitles(emit)
+    gui = bool(config.get("desktop"))
+    session.desktop_activity = gui
+    if gui:
+        from ..plugins import skills, skill_actions
+        session.model_compaction=True
+        from .research import cycle
+        profiles()
+
+    def poll_link():
+        packet = link.poll(session,gui)
+        if "open" in packet:
+            target = packet["open"]
+            try:
+                checkpoint.switch(session, Path(target["path"]), target["id"])
+                link.publish(session,gui)
+            except (ValueError,OSError,RuntimeError) as exc:
+                emit("desktop_error" if gui else "error", {"message":str(exc)})
+        if packet["events"]:
+            emit("desktop_link_events",{"events":packet["events"]})
+
+    if config.get("link"):
+        link.request_desktop(session)
+        poll_link()
+
+
+    from ..plugins.genome_library import serve
+    genomes = serve(emit)
+
+    def desktop_tbtools(data, cwd):
+        from ..plugins.tbtools_plugins import manage
+        try:
+            result = manage(data["action"], data.get("value", ""), cwd)
+        except Exception as exc:
+            result = {"error": str(exc)}
+        emit("desktop_tbtools", result)
 
     def desktop_info(data):
         from .agents.desktop_info import query
@@ -63,22 +131,82 @@ def main():
         except (ValueError, RuntimeError, OSError) as exc:
             emit("model_choices", {"provider": provider, "error": str(exc)})
 
-    def handle(message, turn_id):
+    def design_turn(message):
         nonlocal worker
+        from .agents.desktop_workflow import design_turn as update
+        try:
+            link.before_turn(session)
+            session.cancel.oggi_session_id=session.session_id
+            emit("desktop_design", update(session, message))
+            titles.update(session,design=True)
+        except InterruptedError:
+            pass
+        except (Exception, SystemExit) as exc:
+            emit("desktop_error", {"message": str(exc)})
+        finally:
+            with turns:
+                link.publish(session,gui)
+                worker = None
+                emit("desktop_design_done", {})
+                emit("chats_open", checkpoint.choices(session.workspace, session.session_id))
+
+    def handle(message, turn_id, assignments=None):
+        nonlocal worker,active_input
         allow_run = True
         while True:
             owner.turn_id = turn_id
             try:
-                session.turn(message, allow_run=allow_run)
+                link.before_turn(session)
+                session.cancel.oggi_session_id=session.session_id
+                multi=isinstance(assignments,dict)
+                direct = gui and (assignments is None or isinstance(assignments,dict) and "models" in assignments)
+                if direct and skill_actions.invocation(session,message):
+                    multi=True
+                    assignments=None
+                    session.turn(message,allow_run=False)
+                elif assignments is not None:
+                    from .agents.desktop_workflow import investigations,panel_question
+                    tasks, assignments = assignments, None
+                    if isinstance(tasks,dict) and "compact" in tasks:
+                        if tasks["compact"]!=session.session_id:
+                            raise ValueError("对话已切换，请重试。")
+                        record=session.compact_context(automatic=tasks.get("automatic",False))
+                        if record:
+                            checkpoint.autosave(session)
+                    elif isinstance(tasks,dict) and "research" in tasks:
+                        from .research.desktop import handle as research_task
+                        request=tasks["research"]
+                        if request.get("action")=="auto":
+                            cycle.handle(session,message,request)
+                        else:
+                            research_task(session,request,message)
+                    elif gui and isinstance(tasks,dict) and tasks.get("models") and cycle.intent(message,session.history)=="start":
+                        lead,*others=tasks["models"]
+                        cycle.handle(session,message,dict(action="auto",author=lead,reviewers=others))
+                    elif isinstance(tasks,dict):
+                        panel_question(session,tasks)
+                    else:
+                        investigations(session,tasks)
+                elif gui and cycle.intent(message,session.history) and cycle.handle(session,message,{}):
+                    multi=True
+                elif gui and message.strip().lower() in ("/provider codex","/login codex"):
+                    session.notice("请在设置中选择模型供应商。")
+                else:
+                    session.turn(message, allow_run=allow_run)
+                if not multi and (not message.startswith("/") or message.startswith(("/plan ","/workflow "))):
+                    titles.update(session)
             except (Exception, SystemExit) as exc:
                 # A CLI parser must not kill the worker and strand queued turns.
                 emit("error", {"message": str(exc)})
             with turns:
+                link.publish(session,gui)
                 if not pending:
                     worker = None
+                    active_input = None
                     emit("turn_completed", {})
                     return
                 message, review, turn_id = pending.popleft()
+                active_input=message.strip()
                 allow_run = review is not None and review == session.review_id
                 session.cancel.clear()
                 emit("queued_input_update", {"count": len(pending)})
@@ -92,8 +220,78 @@ def main():
                 break
             if kind == "refresh_state":
                 session.snapshot()
+            elif kind in {"desktop_default_model","desktop_profile_preview","desktop_chat_profile","desktop_profiles", "desktop_save_profile", "desktop_switch_profile",
+                          "desktop_delete_profile", "desktop_restore_profiles", "desktop_remove_model", "desktop_profile_models"}:
+                profiles(kind, data)
+            elif kind == "desktop_threshold" and gui:
+                if data.get("chars") in (40000,80000,120000,160000):
+                    session.model_context.trim_at=data["chars"]
+                if type(data.get("model")) is bool:
+                    session.model_compaction=data["model"]
+            elif kind=="desktop_compact" and gui:
+                with turns:
+                    if worker is not None or data.get("session")!=session.session_id:
+                        emit("desktop_error",{"message":"请等当前任务结束后，在原对话中压缩上下文。"})
+                        continue
+                    session.cancel.clear()
+                    next_turn+=1
+                    emit("turn_started",{"turn_id":next_turn})
+                    worker=threading.Thread(target=handle,args=("",next_turn,{"compact":session.session_id,"automatic":data.get("automatic") is True}),daemon=True)
+                    worker.start()
+            elif kind == "desktop_jobs":
+                try:
+                    from oggi.desktop.extras import jobs
+                    emit("desktop_jobs",jobs(session.workspace,data))
+                except Exception as exc:
+                    emit("desktop_error",{"message":str(exc)})
+            elif kind == "desktop_genomes":
+                genomes(data)
+            elif kind=="desktop_skills" and gui:
+                try:
+                    if worker is not None and data.get("action") not in ("list","codex"):
+                        raise ValueError("请等待当前任务结束。")
+                    emit("desktop_skills",skills.manage(data))
+                except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
+                    emit("desktop_skills",{"error":str(exc) if isinstance(exc,ValueError) and not isinstance(exc,UnicodeError) else "无法读取或安装，请检查文件与权限。"})
+            elif kind == "desktop_tbtools":
+                threading.Thread(target=desktop_tbtools, args=(data, session.workspace), daemon=True).start()
             elif kind == "desktop_info":
                 threading.Thread(target=desktop_info, args=(data,), daemon=True).start()
+            elif kind == "desktop_fast":
+                if session.mode=="chatgpt" and session.chatgpt_catalog.get(session.model,{}).get("fast") and data.get("model")==session.model:
+                    if data.get("enabled"):session.fast_disabled.discard(session.model)
+                    else:session.fast_disabled.add(session.model)
+            elif kind == "desktop_effort":
+                try:
+                    if (worker is not None or data.get("session")!=session.session_id
+                            or data.get("model",session.model)!=session.model):
+                        raise ValueError("会话或模型已切换，请重试。")
+                    key=(session.session_id,session.effort_key())
+                    value=data.get("value")
+                    if value is None:
+                        session.session_efforts.pop(key,None)
+                    elif value in session.effort_choices()[1]:
+                        session.session_efforts[key]=value
+                    else:
+                        raise ValueError("Unavailable reasoning level")
+                except Exception as exc:
+                    emit("desktop_error",{"message":str(exc)})
+                session.snapshot()
+            elif kind == "desktop_plan_mode" and gui:
+                with turns:
+                    if worker is not None or data.get("session")!=session.session_id or type(data.get("enabled")) is not bool:
+                        emit("desktop_error",{"message":"会话已切换或任务仍在运行。"})
+                        continue
+                    try:
+                        link.before_turn(session)
+                        session.plan_mode=data["enabled"]
+                        session.review_id=None
+                        checkpoint.autosave(session)
+                        session.snapshot()
+                    except (OSError,ValueError,RuntimeError) as exc:
+                        emit("desktop_error",{"message":str(exc)})
+                    finally:
+                        link.publish(session,gui)
             elif kind == "desktop_settings":
                 try:
                     command = data.get("command", "")
@@ -125,6 +323,66 @@ def main():
                     emit("instruction_files", describe(session.workspace))
                 except (OSError, ValueError) as exc:
                     emit("instruction_files", {"error": str(exc)})
+            elif kind == "desktop_suggestions":
+                session.suggestions_enabled=gui and data.get("enabled") is True
+            elif kind == "desktop_auto_title":
+                titles.enable(gui and data.get("enabled") is True)
+            elif kind == "desktop_poll":
+                with turns:
+                    if worker is None:
+                        poll_link()
+            elif kind == "desktop_history":
+                from .agents import chat_records
+                emit("desktop_history", {"items":chat_records.catalog(data.get("paths",[str(session.workspace)]))})
+            elif kind == "desktop_design_turn":
+                with turns:
+                    if worker is not None:
+                        emit("desktop_error", {"message":"Finish the active turn first."})
+                        emit("desktop_design_done", {})
+                        continue
+                    session.cancel.clear()
+                    worker = threading.Thread(target=design_turn, args=(data["message"],),
+                                              name="family-design",daemon=True)
+                    worker.start()
+            elif kind == "desktop_workflows":
+                from .agents.desktop_workflow import templates
+                try:
+                    emit("desktop_workflows",templates(data))
+                except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+                    emit("desktop_error",{"message":str(exc)})
+            elif kind == "desktop_tool_status":
+                from .agents.desktop_workflow import status
+                emit("desktop_tool_status", status())
+            elif kind in ("desktop_tool_prepare", "desktop_environment"):
+                try:
+                    if worker is not None:
+                        raise ValueError("Finish the active turn first.")
+                    if kind == "desktop_environment":
+                        from .agents import environment
+                        emit("desktop_environment", environment.apply(session,data["choice"]))
+                        session.snapshot()
+                    else:
+                        from .agents.desktop_workflow import prepare
+                        if data.get("append") is True:
+                            link.before_turn(session)
+                        try:
+                            emit("desktop_tool_report",prepare(session,data,data.get("append") is True))
+                        finally:
+                            if data.get("append") is True:
+                                link.publish(session,gui)
+                except (Exception,SystemExit) as exc:
+                    emit("desktop_error", {"message": str(exc)})
+            elif kind == "desktop_chat_action":
+                from .agents import chat_records
+                with turns:
+                    try:
+                        if worker is not None and data.get("action") != "list":
+                            raise ValueError("Finish the active turn before moving conversations.")
+                        result = chat_records.handle(session, data)
+                        emit("desktop_chat_records", result)
+                        emit("chats_open", checkpoint.choices(session.workspace, session.session_id))
+                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                        emit("error", {"message": str(exc)})
             elif kind in {"list_chats", "switch_chat"}:
                 with turns:
                     if worker is not None:
@@ -145,6 +403,8 @@ def main():
                             emit("workspace_close", {})
                         else:
                             checkpoint.switch(session, target, data["id"])
+                            if desktop:desktop.resume_chat()
+                            link.publish(session,gui)
                     except (OSError, ValueError, TypeError, KeyError, RuntimeError, SystemExit) as exc:
                         emit("workspace_close", {})
                         emit("error", {"message": f"Could not open conversation: {exc}"})
@@ -182,26 +442,79 @@ def main():
             elif kind == "cancel_current_turn":
                 session.cancel.set()
                 emit("soft_interrupt_ack", {"message": "Cancelling the active turn…"})
+            elif kind=="desktop_research" and gui:
+                with turns:
+                    if worker is not None or data.get("session")!=session.session_id or data.get("workspace")!=str(session.workspace):
+                        emit("desktop_error",{"message":"当前项目已切换或正在运行 / Workspace changed or busy"})
+                        continue
+                    message=str(data.get("message") or data.get("question") or "Research")[:4200]
+                    session.cancel.clear()
+                    next_turn+=1
+                    emit("transcript_delta",{"turn_id":next_turn,"item":{"role":"user","text":message}})
+                    emit("turn_started",{"turn_id":next_turn})
+                    worker=threading.Thread(target=handle,args=(message,next_turn,{"research":data}),daemon=True)
+                    worker.start()
+            elif kind == "desktop_agents":
+                with turns:
+                    if worker is not None:
+                        emit("desktop_error", {"message":"Finish the current turn first."})
+                        continue
+                    tasks = data if "models" in data or "research" in data else data["tasks"]
+                    message = data["message"] if isinstance(tasks,dict) else "\n".join(tasks)
+                    session.cancel.clear()
+                    next_turn += 1
+                    emit("transcript_delta", {"turn_id":next_turn,"item":{"role":"user","text":message}})
+                    emit("turn_started", {"turn_id":next_turn})
+                    worker = threading.Thread(target=handle,args=(message,next_turn,tasks),daemon=True)
+                    worker.start()
             elif kind == "submit_user_turn":
                 message = data["message"]
                 with turns:
+                    if worker is not None and worker.name == "family-design":
+                        emit("desktop_error", {"message":"Wait for the design to finish first."})
+                        continue
                     if worker is not None and message.split(maxsplit=1)[:1] in (["/cd"], ["/workspace"], ["/new"], ["/resume"]):
                         emit("error", {"message": "Finish the active turn before switching workspaces."})
+                        continue
+                    if worker is not None and (message.strip()==active_input or any(q[0].strip()==message.strip() for q in pending)):
+                        emit("desktop_error",{"message":"相同的消息正在处理或已排队。"})
                         continue
                     next_turn += 1
                     turn_id = next_turn
                     display = "/api" if message.split(maxsplit=1)[:1] == ["/api"] else message
                     emit("transcript_delta", {"turn_id": turn_id, "item": {"role": "user", "text": display}})
                     if worker is not None:
+                        job=getattr(session,"research_job",None)
+                        if gui and job and job["state"]=="running":
+                            action=cycle.intent(message)
+                            if action in ("pause","stop"):
+                                session.cancel.set()
+                            elif action=="status":
+                                emit("research_progress",cycle._public(job))
+                                session.notice(f"第 {job['round']} 轮 · {job['stage']}")
+                                continue
+                            elif not message.startswith("/") and not action:
+                                try:
+                                    local_request=skill_actions.invocation(session,message)
+                                except (ValueError,OSError) as exc:
+                                    emit("desktop_error",{"message":str(exc)})
+                                    continue
+                                if not local_request:
+                                    cycle.add_instruction(session,job,message)
+                                    continue
+                                emit("desktop_error",{"message":"研究正在运行，未执行技能。请暂停研究后再发送。"})
+                                continue
                         pending.append((message, session.review_id, turn_id))
                         emit("queued_input_update", {"count": len(pending)})
                     else:
                         session.cancel.clear()
                         emit("turn_started", {"turn_id": turn_id})
+                        active_input=message.strip()
                         worker = threading.Thread(target=handle, args=(message, turn_id), daemon=True)
                         worker.start()
     finally:
         with turns:
+            titles.enable(False)
             pending.clear()
             session.cancel.set()
             active = worker

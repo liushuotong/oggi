@@ -1,6 +1,36 @@
 import SwiftUI
+import Combine
+
+enum WorkspaceAction:CaseIterable {
+    case files, tui, git, terminal, plan
+    var name:String {
+        switch self {
+        case .files: return Page.files.name
+        case .tui: return "oggi TUI"
+        case .git: return "Git"
+        case .terminal: return tr("终端","Terminal")
+        case .plan: return tr("分析计划","Analysis plan")
+        }
+    }
+    static let actions = PassthroughSubject<WorkspaceAction,Never>()
+}
 
 let ink = Color.primary
+
+private struct InterfaceMotion<Value:Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("interfaceMotion") private var enabled = true
+    let value:Value
+    func body(content:Content) -> some View {
+        content.animation(enabled && !reduceMotion ? .easeInOut(duration:0.18) : nil,value:value)
+    }
+}
+
+extension View {
+    func interfaceMotion<Value:Equatable>(_ value:Value) -> some View {
+        modifier(InterfaceMotion(value:value))
+    }
+}
 
 @main struct DesktopApp: App {
     @AppStorage("language") private var language = "zh"
@@ -15,6 +45,15 @@ let ink = Color.primary
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width:1150,height:760)
         .commands {
+            CommandMenu(tr("工作区","Workspace")) {
+                ForEach(WorkspaceAction.allCases,id:\.self) { action in
+                    if action == .terminal {
+                        Button(action.name) { WorkspaceAction.actions.send(action) }.keyboardShortcut("\u{60}",modifiers:.command)
+                    } else {
+                        Button(action.name) { WorkspaceAction.actions.send(action) }
+                    }
+                }.disabled(!session.connected)
+            }
             CommandGroup(replacing:.newItem) {
                 let _ = language
                 Button(tr("新对话","New chat")) { session.change(session.path) }.keyboardShortcut("n").disabled(session.busy)
@@ -25,16 +64,6 @@ let ink = Color.primary
     }
 }
 
-struct Mark: View {
-    private static let stencil = NSImage(contentsOf:Bundle.main.url(forResource:"dark",withExtension:"png")!)!
-    var size: CGFloat
-    var body: some View {
-        // Render the mark in the same foreground as the wordmark on any surface.
-        Color.primary.frame(width:size,height:size).mask {
-            Image(nsImage:Self.stencil).resizable().interpolation(.high).luminanceToAlpha()
-        }.accessibilityHidden(true)
-    }
-}
 struct RowStyle: ButtonStyle {
     var selected = false
     @State private var hover = false
@@ -52,14 +81,23 @@ struct Workbench: View {
     @AppStorage("language") private var language = "zh"
     @AppStorage("enterSend") private var enterSend = true
     @AppStorage("fontSize") private var fontSize = 15.0
-    @AppStorage("showTopics") private var showTopics = true
+    @State private var contextVisible = false
     @State private var sidebar = true
+    private var greeting:String {
+        [tr("你好，今天想研究什么？","Hello. What would you like to explore today?"),
+         tr("今天，想从哪个问题开始？","What question shall we start with today?"),
+         tr("欢迎回来，今天有什么新想法？","Welcome back. What’s on your mind?"),
+         tr("有了新发现？一起看看。","Found something interesting? Let’s take a look."),
+         tr("先从一个小问题开始吧。","Let’s start with one small question."),
+         tr("今天的数据里，藏着什么线索？","What clues are in today’s data?")][s.greeting]
+    }
     @State private var page = Page.chat
+    @State private var trail = [Page]()
     @State private var topic:Topic?
     @State private var tabs = [Console]()
     @State private var active:UUID?
     @State private var expanded = false
-    @State private var filter = ""
+    @State private var automationTab = "design"
     @FocusState private var writing:Bool
     var empty:Bool { s.messages.isEmpty }
     var paper:Color { scheme == .dark ? Color(white:0.105) : .white }
@@ -67,13 +105,16 @@ struct Workbench: View {
         HStack(spacing:0) {
             if sidebar {
                 navigation.frame(width:226).background(Color.primary.opacity(0.032))
+                    .transition(.move(edge:.leading).combined(with:.opacity))
                 Divider().ignoresSafeArea(.container, edges:.top)
             }
             VStack(spacing:0) {
-                header
+                if !sidebar || expanded || (!s.settingsDetail && s.panel != .history && s.panel != .folder && s.panel != .attachment && (page != .chat || !empty)) {
+                    header
+                }
                 if !expanded {
                     HStack(spacing:0) {
-                        content
+                        content.interfaceMotion(page).interfaceMotion(automationTab)
                         if s.inspector && s.panel == nil && page == .chat { Divider(); inspector.frame(width:256) }
                     }.frame(maxWidth:.infinity,maxHeight:.infinity)
                 }
@@ -85,20 +126,43 @@ struct Workbench: View {
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
         }
+        .interfaceMotion(sidebar)
+        .overlay { if s.panel == .history {ChatSearch().transition(.scale(scale:0.985).combined(with:.opacity))} }
+        .interfaceMotion(s.panel == .history)
+        .alert(s.connected ? tr("操作未完成","Could not complete the action") : tr("无法启动本地会话","Unable to start local session"),isPresented:Binding(get:{!s.failure.isEmpty},set:{if !$0 {s.failure=""}})) {
+            if !s.connected {
+                Button(tr("重试","Retry")) {s.retry()}
+                Button(tr("选择工作区","Choose workspace")) {s.browse()}
+            }
+            Button(tr("关闭","Close"),role:.cancel){}
+        } message:{Text(verbatim:s.failure)}
         .background(paper).tint(ink).saturation(page == .files ? 1 : 0)
         .preferredColorScheme(appearance == "auto" ? nil : appearance == "dark" ? .dark : .light)
         .environment(\.locale,Locale(identifier:language))
+        .onReceive(WorkspaceAction.actions, perform:performAction)
         .onChange(of:s.panel) { _,panel in
+            if panel == .history {s.refreshHistory()}
             if panel != nil {expanded = false; active = nil; writing = false}
             if panel == .models || panel == .api || panel == .effort {page = .settings}
         }
         .onChange(of:s.connected) { _,ready in writing = ready }
-        .onChange(of:s.chatOpened) { _,_ in go(.chat); filter = "" }
+        .interfaceMotion(contextVisible)
+        .onChange(of:s.current) {_,_ in contextVisible=false}
+        .onChange(of:page) {_,_ in contextVisible=false}
+        .onChange(of:s.requestedChat) { _,_ in go(.chat) }
+        .onChange(of:s.chatOpened) { _,_ in go(.chat) }
+        .onChange(of:s.openDesign) { _,_ in automationTab = "design"; go(.automations) }
     }
     func go(_ target:Page) {
         s.panel = nil
+        s.settingsDetail = false
         expanded = false
         active = nil
+        if target == .chat {trail.removeAll()}
+        else if target != page {
+            if let prior = trail.lastIndex(of:target) {trail.removeSubrange(prior...)}
+            else {trail.append(page)}
+        }
         page = target
         writing = target == .chat
     }
@@ -111,48 +175,50 @@ struct Workbench: View {
     }
     @ViewBuilder var content:some View {
         if s.panel == .folder || s.panel == .attachment {
-            InlineBrowser(root:s.path,foldersOnly:s.panel == .folder,select:{ url in
-                if s.panel == .folder {s.change(url.path)}
+            InlineBrowser(root:s.path.isEmpty ? NSHomeDirectory() : s.path,foldersOnly:s.panel == .folder,workspacePicker:s.panel == .folder,select:{ url in
+                if !s.connected {
+                    s.recent = [url.path] + s.recent.filter {$0 != url.path}
+                    s.panel = nil
+                    s.retry()
+                } else if s.panel == .folder {s.change(url.path)}
                 else {s.draft += " \"" + url.path + "\""; go(.chat)}
             },cancel:{s.panel = nil})
-        } else if s.panel == .history {
-            VStack(alignment:.leading,spacing:14) {
-                HStack {
-                    Text(tr("历史对话","History")).font(.title2.bold())
-                    Spacer()
-                    Button(tr("返回","Back")) {s.panel = nil}.keyboardShortcut(.cancelAction)
-                }
-                TextField(tr("搜索对话","Search chats"),text:$filter).inputSurface()
-                ScrollView { history(sidebarList:false) }
-            }.padding(24)
         } else { mainPage }
     }
     @ViewBuilder var mainPage:some View {
         switch page {
         case .chat: chat
-        case .settings: SettingsPage(open:{launch($0,$1)})
+        case .settings: SettingsPage(go:go)
         case .tools: BioTools(root:s.path,topic:$topic).id(s.path)
         case .files:
             FilesPanel(root:s.path) { path in
                 s.draft += " \"" + path + "\""
                 go(.chat)
             }.id(s.path).padding(16)
-        case .git: GitPanel(root:s.path,review:{launch("Git review","codex review --uncommitted")}).id(s.path).padding(16)
-        case .automations: AutomationsPanel(root:s.path).id(s.path).padding(16)
-        case .plugins: LibraryPage(open:{launch($0,$1)})
+        case .git: GitPanel(root:s.path).id(s.path).padding(16)
+        case .automations:
+            VStack(alignment:.leading,spacing:18) {
+                Picker("",selection:$automationTab) {
+                    Text(tr("流程设计","Workflow designer")).tag("design")
+                    Text(tr("插件调用","Plugins")).tag("plugins")
+                    Text(tr("定时任务","Scheduled tasks")).tag("schedule")
+                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth:420,alignment:.leading)
+                if automationTab == "schedule" {AutomationsPanel(root:s.path).id(s.path)}
+                else if automationTab == "plugins" {TBtoolsPage(automation:true, go:go).id(s.current)}
+                else {FamilyDesign().id(s.current).frame(maxWidth:.infinity,maxHeight:.infinity)}
+            }.padding(.horizontal,24).padding(.top,6).padding(.bottom,22)
+        case .plugins: LibraryPage(go:go)
         case .agents:
-            AgentCenter(root:s.path,tabs:tabs,open:{launch($0,$1)},focus:{active = $0; expanded = true})
+            AgentCenter(go:go)
         }
     }
     var chat:some View {
             VStack(spacing:0) {
-                if !s.failure.isEmpty { Text(s.failure).foregroundStyle(.primary).bold().padding() }
                 if empty {
-                    Spacer()
-                    HStack(spacing:7) {
-                        Mark(size:62)
-                        Text("oggi").font(.custom("Arial-BoldMT",fixedSize:46)).offset(y:-3)
-                    }.opacity(s.draft.isEmpty ? 1 : 0).padding(.bottom,25)
+                    Text(greeting).font(.system(size:26,weight:.medium))
+                        .multilineTextAlignment(.center).padding(.horizontal,30)
+                        .id(s.greeting).transition(.opacity).interfaceMotion(s.greeting)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity)
                 } else { transcript }
                 if s.typing?.final == true {
                     Button(tr("显示全文","Show full answer")) {s.reveal()}.buttonStyle(.plain).foregroundStyle(.secondary).padding(5)
@@ -164,22 +230,8 @@ struct Workbench: View {
                         Button(tr("停止","Stop")) { s.send("cancel_current_turn") }
                     }.padding(6)
                 }
-                composer.frame(maxWidth:720).padding(.horizontal,32)
-                if empty {
-                    if showTopics { HStack(spacing:12) {
-                        ForEach(Topic.allCases) { item in
-                            Button { topic = item; go(.tools) } label:{
-                                HStack(spacing:7) {
-                                    BioMark(topic:item).frame(width:34,height:23)
-                                    Text(item.name).foregroundStyle(.secondary)
-                                }.padding(.horizontal,11).padding(.vertical,7)
-                                 .overlay(Capsule().stroke(Color.primary.opacity(0.11)))
-                            }.buttonStyle(.plain)
-                        }
-                    }.padding(.top,20).opacity(s.draft.isEmpty ? 1 : 0).allowsHitTesting(s.draft.isEmpty) }
-                    Spacer()
-                    Spacer().frame(height:44)
-                } else { Spacer().frame(height:21) }
+                if contextVisible {ContextDetails(close:{contextVisible=false}).frame(maxWidth:520).padding(.horizontal,24).padding(.bottom,10)}
+                composer.frame(maxWidth:760).padding(.horizontal,28).padding(.bottom,22)
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
 
     }
@@ -192,97 +244,57 @@ struct Workbench: View {
                 Spacer()
                 Button { sidebar = false } label:{Image(systemName:"sidebar.left")}.help(tr("隐藏侧栏","Hide sidebar"))
             }.padding(.trailing,10).frame(height:38)
-            Button { if !empty || !s.draft.isEmpty {s.change(s.path)}; go(.chat) } label:{ Label(tr("新对话","New chat"),systemImage:"square.and.pencil") }
+            Button { if !empty || !s.draft.isEmpty || !s.design.isEmpty {s.change(s.path)} else {s.nextGreeting()}; go(.chat) } label:{ Label(tr("新建对话","New chat"),systemImage:"square.and.pencil") }
                 .buttonStyle(RowStyle(selected:page == .chat && empty && !expanded && s.panel == nil)).disabled(s.busy)
-            Button { filter = ""; s.panel = .history } label:{Label(tr("搜索对话","Search chats"),systemImage:"magnifyingglass")}.buttonStyle(RowStyle(selected:s.panel == .history)).keyboardShortcut("f")
-            nav(.tools,"square.grid.2x2")
-            nav(.agents,"person.2")
             nav(.automations,"clock.arrow.circlepath")
-            nav(.plugins,"puzzlepiece.extension")
-            HStack {
-                Text(tr("工作区","Workspaces"))
-                Spacer()
-                Button { s.browse() } label:{Image(systemName:"folder.badge.plus")}.help(tr("打开工作区","Open workspace")).disabled(s.busy)
-            }.foregroundStyle(.secondary).padding(.horizontal,10).padding(.top,23).padding(.bottom,5)
-            ScrollView {
-                VStack(alignment:.leading,spacing:2) {
-                    ForEach(s.recent,id:\.self) { path in
-                        Button {
-                            if path == s.path { go(.chat) }
-                            else { s.resumeWorkspace(path) }
-                        } label:{
-                            Label(URL(fileURLWithPath:path).lastPathComponent,systemImage:path == s.path ? "folder.fill" : "folder").lineLimit(1)
-                        }.buttonStyle(RowStyle()).help(path).disabled(s.busy)
-                        if path == s.path { history(sidebarList:true).padding(.leading,15) }
-                    }
-                }
-            }
+            Button { s.panel = .history } label:{Label(tr("搜索","Search"),systemImage:"magnifyingglass")}.buttonStyle(RowStyle(selected:s.panel == .history)).keyboardShortcut("f")
+            ProjectSidebar().frame(maxHeight:.infinity,alignment:.top)
             Divider()
             Button {sidebar = true; go(.settings)} label:{
                 Label(Page.settings.name,systemImage:"gearshape")
             }.buttonStyle(RowStyle(selected:page == .settings)).keyboardShortcut(",",modifiers:.command)
         }.buttonStyle(.plain).padding(.horizontal,11).padding(.bottom,11)
     }
-    func history(sidebarList:Bool) -> some View {
-        LazyVStack(alignment:.leading,spacing:1) {
-            if let draft = s.unsent[s.path], sidebarList {
-                Button {
-                    go(.chat)
-                    if !s.draft.isEmpty { s.draft += "\n" }
-                    s.draft += draft
-                    s.unsent.removeValue(forKey:s.path)
-                } label:{Label(tr("恢复草稿","Restore draft"),systemImage:"doc").lineLimit(1)}
-                .buttonStyle(RowStyle()).help(String(draft.prefix(72)))
-            }
-            if !sidebarList && !filter.isEmpty && !s.chats.contains(where:{$0.str("title").localizedCaseInsensitiveContains(filter)}) {
-                Text(tr("没有匹配的对话","No matching chats")).foregroundStyle(.secondary)
-            } else if s.chats.isEmpty { Text(tr("暂无历史对话","No conversations yet")).font(.caption).foregroundStyle(.tertiary).padding(10) }
-            ForEach(s.chats.indices,id:\.self) { i in
-                let chat = s.chats[i]
-                if filter.isEmpty || s.panel != .history || sidebarList || chat.str("title").localizedCaseInsensitiveContains(filter) {
-                    Button { go(.chat); s.change(s.path,chat.str("id")) } label: {
-                        Text(chat.str("title")).lineLimit(1).foregroundStyle(.secondary)
-                    }.buttonStyle(RowStyle(selected:chat.str("id") == s.current && page == .chat && s.panel == nil && !expanded)).help(chat.str("time")+"  "+chat.str("title")).disabled(s.busy)
-                }
-            }
-        }
-    }
     var header: some View {
         HStack(spacing:15) {
             if !sidebar { Button {sidebar = true} label:{Image(systemName:"sidebar.left")}.padding(.leading,72) }
             if expanded, let tab = tabs.first(where:{$0.id == active}) {
+                Button {active = nil; expanded = false} label:{Label(tr("返回","Back"),systemImage:"chevron.left")}
+                    .keyboardShortcut("[",modifiers:.command)
                 Text(tab.name).fontWeight(.medium)
-            } else if s.panel == .history || s.panel == .folder || s.panel == .attachment {
-                EmptyView()
-            } else if page != .chat || !empty {
-                Text(page == .chat ? s.title : page.name).fontWeight(.medium).lineLimit(1)
+            } else if s.panel == nil && !s.settingsDetail {
+                if page != .chat {
+                    let previous = trail.last ?? .chat
+                    Button {go(previous)} label:{
+                        Label(tr("返回","Back to ")+previous.name,systemImage:"chevron.left")
+                    }.keyboardShortcut("[",modifiers:.command)
+                    Text(page.name).fontWeight(.medium)
+                } else if !empty { Text(s.title).fontWeight(.medium).lineLimit(1) }
             }
             Spacer()
-            if expanded {
-                Button {active = nil; expanded = false} label:{Label(tr("返回","Back"),systemImage:"chevron.left")}
-            } else if page != .chat && s.panel == nil {
-                Button {go(.chat)} label:{Label(tr("返回对话","Chat"),systemImage:"bubble.left")}
-            }
-            Button { go(page == .files ? .chat : .files) } label:{Image(systemName:"folder")}.help(Page.files.name)
-            Button {
-                if let tab = tabs.first(where:{$0.root == s.path && $0.name == "oggi TUI"}) {
-                    if active == tab.id && expanded {active = nil; expanded = false}
-                    else {active = tab.id; expanded = true}
-                    return
-                }
-                let path = Bundle.main.resourceURL!.appendingPathComponent("oggi-tui").path
-                launch("oggi TUI","exec " + "'" + path.replacingOccurrences(of:"'",with:"'\\''") + "'")
-            } label:{Text("TUI")}.help(tr("在当前工作区打开终端版","Open terminal interface in this workspace"))
-            Button { go(page == .git ? .chat : .git) } label:{Image(systemName:"arrow.triangle.branch")}.help("Git")
-            Button {
-                if active != nil { active = nil; expanded = false }
-                else if let tab = tabs.last(where:{$0.root == s.path && $0.command == nil}) { active = tab.id }
-                else {launch("Shell",nil)}
-            } label:{Image(systemName:"terminal")}.help(tr("终端","Terminal")).keyboardShortcut("\u{60}",modifiers:.command)
-            Button { let show = page != .chat || !s.inspector; go(.chat); s.inspector = show } label:{
-                HStack { Image(systemName:"list.bullet.rectangle"); Text(s.steps.isEmpty ? tr("分析计划","Plan") : tr("分析计划","Plan")+" · \(s.steps.count)") }
-            }.help(tr("查看分析步骤和结果","View steps and results"))
         }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.horizontal,21).frame(height:46)
+    }
+    private func performAction(_ action:WorkspaceAction) {
+        switch action {
+        case .files: go(page == .files ? .chat : .files)
+        case .git: go(page == .git ? .chat : .git)
+        case .plan:
+            let show = page != .chat || s.panel != nil || !s.inspector
+            go(.chat)
+            s.inspector = show
+        case .terminal:
+            if active != nil {active = nil; expanded = false}
+            else if let tab = tabs.last(where:{$0.root == s.path && $0.command == nil}) {active = tab.id}
+            else {launch("Shell",nil)}
+        case .tui:
+            if let tab = tabs.first(where:{$0.root == s.path && $0.name == "oggi TUI"}) {
+                if active == tab.id && expanded {active = nil; expanded = false}
+                else {active = tab.id; expanded = true}
+                return
+            }
+            let path = Bundle.main.resourceURL!.appendingPathComponent("oggi-tui").path
+            launch("oggi TUI","exec " + "'" + path.replacingOccurrences(of:"'",with:"'\\''") + "' --link")
+        }
     }
     var inspector: some View {
         VStack(alignment:.leading,spacing:16) {
@@ -293,6 +305,14 @@ struct Workbench: View {
             }
             ScrollView {
                 VStack(alignment:.leading,spacing:12) {
+                    if !s.cliEvents.isEmpty {
+                        Text(tr("命令行活动","CLI activity")).font(.headline)
+                        ForEach(s.cliEvents.indices.reversed(),id:\.self) { i in
+                            let event = s.cliEvents[i]
+                            Text(event.str("tool")+" · "+event.str("status")+"  "+event.str("time")).font(.caption)
+                        }
+                        Divider()
+                    }
                     if s.steps.isEmpty { Text(tr("输入 /workflow 和分析目标以生成步骤。","Enter /workflow followed by your goal to draft a plan.")).foregroundStyle(.secondary) }
                     ForEach(s.steps.indices,id:\.self) { i in
                         let step = s.steps[i]
@@ -359,13 +379,23 @@ struct Workbench: View {
                     Text(tr("规划","Plan")).foregroundStyle(s.state["plan_mode"] as? Bool == true ? ink : Color.secondary)
                 }.disabled(s.busy)
                 Spacer(minLength:0)
+                Button {
+                    contextVisible.toggle()
+                } label: {
+                    Label(tr("上下文","Context"),systemImage:"chart.pie").fixedSize()
+                }.help(tr("查看上下文用量","View context usage"))
+                Text(s.state.str("model_label").components(separatedBy:" · ").last ?? "")
+                    .lineLimit(1).truncationMode(.middle).help(s.state.str("model_label"))
+                if !s.state.str("thinking_effort").isEmpty {
+                    Text(effortTitle(s.state.str("thinking_effort"))).fixedSize()
+                }
                 Button {deliver()} label:{
                     Image(systemName:"arrow.up").font(.system(size:16,weight:.semibold)).foregroundStyle(paper)
                         .frame(width:33,height:33).background(Color.primary.opacity(s.draft.isEmpty ? 0.3 : 1),in:Circle())
                 }.keyboardShortcut(.return,modifiers:.command).disabled(!s.connected || s.draft.isEmpty).help(tr("发送 ↩","Send ↩"))
             }.foregroundStyle(.secondary).buttonStyle(.plain)
         }.padding(14)
-        .background(paper,in:RoundedRectangle(cornerRadius:22))
+        .background(Color.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:22))
         .overlay(RoundedRectangle(cornerRadius:22).stroke(Color.primary.opacity(writing ? 0.42 : 0.22)))
         .shadow(color:.black.opacity(0.07),radius:12,y:4)
     }

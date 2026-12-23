@@ -6,11 +6,35 @@ import time
 import urllib.error
 import urllib.request
 
+USER_AGENT = "oggi"
+
 
 class _DirectEndpoint(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # An authenticated prompt belongs to the configured endpoint.
         return None
+
+
+def activity_text(message):
+    """Take one displayable stream only, ignoring signatures and encrypted blocks."""
+    for name in ("reasoning_content", "reasoning", "reasoning_text", "thinking"):
+        value = message.get(name)
+        if isinstance(value, str) and value:
+            return value
+    details = message.get("reasoning_details")
+    if isinstance(details, list):
+        parts = []
+        for part in details:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type")
+            if kind not in ("reasoning.summary", "reasoning.text", "summary_text"):
+                continue
+            text = part.get("summary") or part.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+        return "".join(parts)
+    return ""
 
 
 def read_chat_stream(response, progress, fragment=None):
@@ -39,17 +63,19 @@ def read_chat_stream(response, progress, fragment=None):
                 continue
             finished |= bool(choice.get("finish_reason"))
             delta = choice.get("delta") or {}
-            for key in ("content", "reasoning_content"):
-                if value := delta.get(key):
-                    message[key] = message.get(key, "") + value
+            if isinstance(delta.get("content"), str):
+                message["content"] += delta["content"]
+            if isinstance(delta.get("reasoning_content"), str):
+                message["reasoning_content"] = message.get("reasoning_content", "") + delta["reasoning_content"]
+            pending += activity_text(delta)
+            # Flush before the first answer/tool fragment, even on a short response.
+            if pending and (delta.get("content") or delta.get("tool_calls") or
+                            time.monotonic() - last_update >= .08) and pending.strip():
+                progress(pending)
+                pending = ""
+                last_update = time.monotonic()
             if fragment and not calls and not delta.get("tool_calls") and delta.get("content"):
                 fragment(delta["content"])
-            if note := delta.get("reasoning_content"):
-                pending += note
-                if time.monotonic() - last_update >= 1 and pending.strip():
-                    progress(pending)
-                    pending = ""
-                    last_update = time.monotonic()
             for part in delta.get("tool_calls") or []:
                 call = calls.setdefault(part["index"], {"id": "", "type": "function",
                                                         "function": {"name": "", "arguments": ""}})
@@ -72,7 +98,7 @@ def read_chat_stream(response, progress, fragment=None):
 
 
 def request_headers(body, *, messages=False):
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
     if body.get("anthropic"):
         messages = True
     if messages:
@@ -84,7 +110,7 @@ def request_headers(body, *, messages=False):
     return headers
 
 
-def request(body):
+def request(body, on_retry=None):
     req = urllib.request.Request(body["endpoint"], headers=request_headers(body),
                                  data=json.dumps(body["payload"], ensure_ascii=False).encode())
     try:
@@ -101,11 +127,13 @@ def request(body):
             if exc.code in {400, 404, 422}:
                 detail = exc.read(16_384).decode("utf-8", errors="replace").lower()
                 # Retry once without SSE only for an explicit capability rejection.
-                if (body["payload"].get("stream") and body.get("deltas")
+                if (body["payload"].get("stream")
                         and re.search(r"\bstream(?:ing|_options)?\b", detail)
                         and re.search(r"not support|unsupported|not allowed|unknown (field|parameter)|unrecognized", detail)):
                     plain = {**body["payload"], "stream": False}
                     plain.pop("stream_options", None)
+                    if on_retry:
+                        on_retry()
                     return request({**body, "payload": plain, "deltas": False})
                 if ("tools" in body["payload"] and re.search(r"\btools?\b|function.calling", detail)
                         and re.search(r"not support|unsupported|not allowed|unknown (field|parameter)|unrecognized", detail)):
@@ -116,4 +144,6 @@ def request(body):
 
 
 if __name__ == "__main__":
-    json.dump(request(json.load(sys.stdin)), sys.stdout)
+    def retry():
+        print(json.dumps({"stream_retry": True}), flush=True)
+    json.dump(request(json.load(sys.stdin), retry), sys.stdout)

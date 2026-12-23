@@ -29,3 +29,4 @@ conda-bld/
 # Local macOS metadata and private source archive
 .DS_Store
 /*-Agent-dev.zip
+/desktop/electron/node_modules/

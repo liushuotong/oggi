@@ -79,8 +79,7 @@ private enum TreeReader {
     """
 
     static func read(_ url: URL, resources: URL) throws -> TreeShape {
-        struct Config: Decodable { let python: String }
-        let config = try JSONDecoder().decode(Config.self,from:Data(contentsOf:resources.appendingPathComponent("config.json")))
+        let config = try AppRuntime(resources)
         let attrs = try url.resourceValues(forKeys:[.isRegularFileKey])
         guard attrs.isRegularFile == true else { throw TreeProblem(message:tr("请选择普通文件","Select a regular file")) }
         let task = Process(), out = Pipe()

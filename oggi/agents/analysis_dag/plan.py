@@ -59,6 +59,13 @@ def validate(steps):
                     outputs.extend(str(Path(args.output) / name) for name in plant_reference.OUTPUTS)
                     if args.reference:
                         outputs.append(str(Path(args.output) / "reference.faa"))
+            elif tool in ("fasta-stats", "fasta-select", "table-join"):
+                inputs.append(args.input)
+                if tool == "fasta-select":
+                    inputs.append(args.ids)
+                elif tool == "table-join":
+                    inputs.append(args.right)
+                outputs.append(args.output)
             elif tool == "reduce":
                 inputs.extend([args.gff_dir, args.genome_dir])
                 outputs.append(str(Path(args.output) / "assembly_manifest.tsv"))

@@ -102,9 +102,10 @@ sys.exit(result.returncode)
             return
         }
         let resources = Bundle.main.resourceURL!
-        let config = try JSONDecoder().decode([String:String].self,from:Data(contentsOf:resources.appendingPathComponent("config.json")))
-        let path = (config["bin"] ?? "") + ":/usr/bin:/bin:/usr/sbin:/sbin"
-        guard let python = config["python"], fm.isExecutableFile(atPath:python), !enabled,
+        let config = try AppRuntime(resources)
+        let path = config.bin + ":/usr/bin:/bin:/usr/sbin:/sbin"
+        let python = config.python
+        guard !enabled,
               fm.isReadableFile(atPath:root) else { throw CocoaError(.fileReadNoSuchFile) }
         if codex && !path.split(separator:":").contains(where:{ fm.isExecutableFile(atPath:String($0)+"/codex") }) {
             throw NSError(domain:"oggi",code:1,userInfo:[NSLocalizedDescriptionKey:"Codex CLI unavailable"])

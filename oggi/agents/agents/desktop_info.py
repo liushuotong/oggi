@@ -4,6 +4,60 @@ from ..tools import registry
 
 
 def query(session, section, name=""):
+    if section == "research_models":
+        from ..llm import antigravity
+        return {"models":antigravity.models()}
+    if section == "research":
+        from ..research.desktop import library
+        from ..research.cycle import history
+        root=session.workspace
+        return {**library(root),"cycles":history(root)}
+    if section == "installed":
+        from oggi.desktop.extras import _installed
+        return {"items":_installed()}
+    if section == "context_summary":
+        record=session.model_context.compaction or {}
+        return {"session":session.session_id, "text":record.get("summary","")}
+    if section == "context":
+        from . import instruction_files, planner
+        from ..llm import provider, usage_log
+        from ...plugins.mcp_tools import servers
+        ctx=session.model_context
+        suggest=getattr(session,"suggestions_enabled",False) and session.mode!="codex"
+        prompt, actions, _ = planner.prompt_spec(session.workspace,
+            plan_only=session.plan_mode and session.review_id is None, suggest=suggest)
+        schema=provider.schema_size(actions, suggest) if session.mode=="api" and ctx.capabilities.get("tools",True) else 0
+        data=ctx.details(session.history, prompt=prompt, schema_bytes=schema)
+        from hashlib import sha256
+        endpoint = session.api.get("base_url","") if session.mode=="api" else ""
+        kind = session.api.get("provider","openai") if session.mode=="api" else session.mode
+        meter_key=sha256(repr((kind,endpoint,session.model)).encode()).hexdigest()[:32]
+        data.update(session=session.session_id,workspace=str(session.workspace),model=session.model,meter_key=meter_key)
+        last=usage_log.last_input(session.session_id, session.model, kind)
+        if last is not None:
+            data["latest_input"]=last
+        if session.mode=="api" and session.api.get("provider")=="pi:deepseek" and session.model in ("deepseek-flash","deepseek-v4-pro"):
+            data["limit"]=1000000
+        if session.mode=="chatgpt":
+            window=session.chatgpt_catalog.get(session.model,{}).get("window")
+            if type(window) is int and window>0:data["limit"]=window
+        data["files"]=[f["path"] for f in instruction_files.describe(session.workspace)["files"] if not f["blocked"]]
+        data["skills"]=sorted(skills.catalog())
+        data["tools"]=registry.names()
+        try:data["mcp"]=sorted(servers())
+        except (ValueError,OSError):data["mcp"]=[]
+        return data
+    if section == "effort_levels":
+        if name=="refresh" and session.mode=="chatgpt":
+            session.chatgpt_models(refresh=True)
+        _, levels, _ = session.effort_choices()
+        fast=session.mode=="chatgpt" and session.chatgpt_catalog.get(session.model,{}).get("fast",False)
+        return {"session":session.session_id, "mode":session.mode,
+                "levels":list(levels), "current":session.effort, "fast_supported":fast,
+                "fast":fast and session.model not in session.fast_disabled, "model":session.model}
+    if section == "diagnostics":
+        from .diagnostics import report
+        return report(session.workspace)
     if section == "tools" and name in registry.names():
         return {"text": registry.describe(name)}
     if section == "skills":
@@ -11,6 +65,9 @@ def query(session, section, name=""):
     if section == "mcp":
         from ...plugins.mcp_tools import servers
         return {"items": sorted(servers())}
+    if section == "usage_stats":
+        from ..llm.usage_log import report
+        return report(session,name)
     if section == "usage":
         return {"text": session.model_context.usage_text()}
     if section == "account":

@@ -4,6 +4,7 @@ import importlib
 import sys
 
 from . import __version__
+from .plugins import utilities, tbtools_plugins, genome_library
 from .plugins import family_counts, figures, mcp_tools, paper_tables, plant_reference, tbtools
 from .family.command import add_identify_parser
 from .preprocessing import add_reduce_parser
@@ -33,11 +34,16 @@ def add_research_parser(sub):
 
 
 NATIVE_PARSERS = {
+    "fasta-stats": utilities.add_stats,
+    "fasta-select": utilities.add_select,
+    "table-join": utilities.add_join,
     "research": add_research_parser,
     "paper-tables": paper_tables.add_tables,
     "compare-loci": paper_tables.add_compare,
     "figure": figures.add_parser,
     "family-counts": family_counts.add_parser,
+    "genome-library": genome_library.add_parser,
+    "tbtools-plugin": tbtools_plugins.add_parser,
     "tbtools-heatmap": tbtools.add_parser,
     "mcp": mcp_tools.add_parser,
     plant_reference.COMMAND: plant_reference.add_parser,
@@ -60,6 +66,26 @@ def command_parser(command):
 
 def main():
     argv = sys.argv[1:]
+    if argv and argv[0] == "gui":
+        from pathlib import Path
+        from subprocess import CalledProcessError
+        from .agents.agents.link import open_gui
+        gui = argparse.ArgumentParser(prog="oggi gui", description="Open this workspace in the desktop app.")
+        gui.add_argument("--workspace", type=Path, default=Path.cwd())
+        args = gui.parse_args(argv[1:])
+        try:
+            open_gui(args.workspace)
+        except (OSError, ValueError, CalledProcessError) as exc:
+            gui.exit(2, f"oggi gui: {exc}\n")
+        return
+    if argv and argv[0] in (*NATIVE_PARSERS, *TOOL_CLIS) and not any(arg in ("-h", "--help") for arg in argv):
+        from .agents.agents.link import observe
+        with observe(argv[0]):
+            return _dispatch(argv)
+    return _dispatch(argv)
+
+
+def _dispatch(argv):
     if argv and argv[0] == "agents":
         from .agents.entrypoints.tui import main as agents_main
         raise SystemExit(agents_main(argv[1:]))
@@ -82,6 +108,7 @@ def main():
 
     for build in NATIVE_PARSERS.values():
         build(sp)
+    sp.add_parser("gui", help="open this workspace in the desktop app")
     sp.add_parser("agents", help="open the oggi agents terminal workbench")
 
     if len(argv) == 0:

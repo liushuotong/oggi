@@ -15,6 +15,8 @@ def main(argv=None):
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     parser.add_argument("--provider", choices=MODES,
                         help="model source (otherwise use OGGI_AGENT_PROVIDER, the configured API, or a saved OGGI login)")
+    parser.add_argument("--link", action="store_true",
+                        help="resume the saved desktop conversation for this workspace")
     parser.add_argument("--smoke", action="store_true", help="verify the TUI/backend connection without a terminal")
     args = parser.parse_args(argv)
     mode = args.provider or default_mode()
@@ -26,7 +28,7 @@ def main(argv=None):
         parser.error("interactive mode requires a terminal; use --smoke to check the installation")
     try:
         cmd = [binary(), "--python", sys.executable, "--startup-config",
-               json.dumps({"workspace": str(args.workspace.resolve()), "provider": mode})]
+               json.dumps({"workspace": str(args.workspace.resolve()), "provider": mode, "link": args.link and not args.smoke})]
         if args.smoke:
             cmd.append("--smoke")
         env = os.environ.copy()

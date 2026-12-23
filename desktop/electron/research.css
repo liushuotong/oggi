@@ -1,0 +1,96 @@
+.composerActions{bottom:calc(100% + 7px);left:0;padding:5px;min-width:168px;color:var(--text)}
+.composerActions button{width:100%;padding:10px 12px}
+.modal.researchModal{display:flex;width:min(1000px,94vw);max-height:91vh;padding:12px 8px 0 24px;border-radius:22px}
+.research{flex:1;padding:0 14px 24px 0;container-type:inline-size}
+.researchTitle{padding:10px 0 14px;border-bottom:1px solid var(--edge);margin-bottom:14px}
+.researchTitle small{display:flex;align-items:center;gap:7px;max-width:44%}
+.researchTitle small svg{width:15px}
+.researchGrid{display:grid;grid-template-columns:minmax(0,1.16fr) minmax(0,1fr);gap:16px}
+.researchModes,.researchSegments{display:inline-flex;gap:3px;background:var(--sub);border:1px solid var(--edge);padding:3px;border-radius:11px}
+.researchModes{margin-bottom:14px;flex-wrap:wrap}
+.researchModes button,.researchSegments button{font-size:.92em;flex:auto;justify-content:center;padding:6px 12px;color:var(--muted);border-radius:8px}
+.researchSegments button{padding:4px 10px;min-width:60px;font-size:.88em}
+.researchModes button[aria-pressed=true],.researchSegments button[aria-pressed=true]{background:var(--hi);color:var(--text);box-shadow:0 1px 3px #0002}
+.research .card{margin:0;padding:18px;gap:14px}
+.research .card small{line-height:1.6;overflow-wrap:anywhere}
+.research .card textarea{min-height:105px;resize:vertical;line-height:1.65;padding:12px 14px}
+.researchNote{border-top:1px solid var(--edge);padding-top:12px}
+.researchForm .primary{padding-block:11px}
+.researchList .flex button.clip{display:block;padding:6px 0}
+.researchRow{display:grid;overflow-wrap:anywhere;gap:5px}
+.researchForm label,.researchList label{font-size:.92em}
+.researchTeam{container-type:inline-size}
+.researchPick{display:grid;grid-template-columns:3.5em minmax(0,1fr) minmax(0,1.55fr) 26px 26px;align-items:center;gap:6px}
+.researchSelect{display:flex;align-items:center;gap:6px;position:relative;min-width:0;padding:8px 10px;background:var(--bg);border-radius:9px;border:1px solid var(--edge);font-size:.92em}
+.researchSelect:focus-within,.researchSelect:hover{border-color:var(--muted)}
+.researchSelect span{flex:1;min-width:0;overflow-wrap:anywhere}
+.researchSelect svg{width:14px;height:14px;color:var(--muted)}
+.researchPick select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.researchPick .icon{padding:3px;width:26px;height:28px}
+.researchPick .icon svg{width:15px}
+.researchForm [role=alert]{color:#df9356}
+.paperView{padding:0 16px 22px}
+@keyframes researchSpin{to{transform:rotate(1turn)}
+}
+.loadingModels{animation:researchSpin 1s linear infinite}
+@container (max-width:790px){.researchGrid{grid-template-columns:1fr}
+.researchGrid>div:first-child{display:contents}
+.researchForm{grid-row:2}
+.researchGrid>div:last-child{display:contents}
+.researchTeam{grid-row:1}
+}
+@container (max-width:470px){.researchPick .researchSelect:nth-of-type(2){grid-column:2;grid-row:2}
+.researchModes{display:grid;grid-template-columns:1fr 1fr}
+}
+.researchPick+.researchPick{padding-top:12px;border-top:1px solid var(--edge)}
+.researchTeam>.flex:first-child,.researchForm>.flex:first-child{min-height:34px;flex-wrap:wrap}
+.researchTeam>.flex:first-child button{padding-inline:4px}
+@container (max-width:470px){.researchPick{grid-template-columns:3.8em minmax(0,1fr) 26px}
+.researchPick>.icon:nth-child(4){grid-row:2;grid-column:3}
+.researchPick>.icon:nth-child(5){grid-row:1;grid-column:3}
+.researchPick>span{display:none}
+}
+.monitor{padding-bottom:32px}
+.monitor .researchGrid{align-items:start;grid-template-columns:minmax(0,1.42fr) minmax(0,1fr)}
+.monitor .overview{margin-bottom:16px;padding:16px 21px 20px}
+.overview p{font-size:1.12em;line-height:1.6;margin:12px 0 18px;white-space:pre-wrap;max-height:8em;overflow:auto}
+.jobState{font-size:.88em;padding:4px 10px;border-radius:24px;background:var(--hi)}
+.jobState.running,.jobState.completed{background:#36b9891c;color:#29966e}
+.dark .jobState.running,.dark .jobState.completed{color:#73ddbc}
+.jobStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--edge);padding-top:16px;gap:12px}
+.jobStats b{display:block;font-size:1.4em;font-weight:500;font-variant-numeric:tabular-nums;margin-top:4px;overflow-wrap:anywhere}
+.monitor .timeline{gap:0}
+.timeline>b{margin-bottom:20px}
+.event{margin-left:6px;padding:0 0 21px 18px;position:relative;border-left:1px solid var(--edge)}
+.event:before{content:"";position:absolute;left:-5px;top:6px;width:9px;height:9px;background:var(--muted);border-radius:50%;box-shadow:0 0 0 4px var(--soft)}
+.event:first-of-type:before{background:#50bc98}
+.event:last-child{border-color:transparent;padding-bottom:0}
+.event p{color:var(--muted);margin:5px 0 0;line-height:1.65;white-space:pre-wrap}
+.event small,.actor small{font-variant-numeric:tabular-nums}
+.actor{display:grid;grid-template-columns:4.4em 1fr;gap:4px 8px;overflow-wrap:anywhere}
+.actor small:last-child{grid-column:2}
+.actor+.actor{padding-top:12px;border-top:1px solid var(--edge)}
+.researchBlank{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:46vh;color:var(--muted)}
+.researchBlank>svg{width:36px;height:36px;margin-bottom:18px;stroke-width:1.4}
+.researchBlank h2{color:var(--text);margin:0}
+.researchBlank p{max-width:34em;margin:10px 0 22px}
+.researchBlank button,.jobSwitch button{color:var(--text);background:var(--soft)}
+.jobSwitch{margin-bottom:14px}
+.jobSwitch button{max-width:230px}
+.jobSwitch small{white-space:nowrap}
+.monitor .studyProgress{margin-top:16px}
+.researchLink{max-width:100%;display:flex;align-items:center;gap:6px;font-size:.9em;margin-bottom:6px;color:var(--muted)}
+.researchLink svg{height:15px;width:15px}
+@container (max-width:790px){.monitor .researchGrid{grid-template-columns:1fr}
+.monitor .timeline{display:flex;grid-row:auto}
+.monitor .researchGrid>div:last-child{display:flex}
+}
+@container (max-width:500px){.jobStats{grid-template-columns:1fr 1fr}
+}
+.researchPrompt{flex-wrap:wrap;background:var(--sub);border-radius:12px;padding:5px 10px;margin-bottom:9px;font-size:.94em}
+.researchPrompt small{min-width:115px}
+.researchPrompt>button{padding:6px}
+
+.monitor .plateVersion{margin:0 0 16px;flex-wrap:wrap}.plateVersion select{max-width:12em}.plateVersion .primary{flex-shrink:0}
+
+.studyPapers{margin:10px 0 16px;gap:6px}.studyPapers button{font-size:.9em;padding:5px 9px}

@@ -1,0 +1,208 @@
+"""Non-executing design and tool preparation for desktop sessions."""
+import os
+import json
+from uuid import uuid4
+from pathlib import Path
+import shutil
+import shlex
+
+from . import checkpoint
+from ..tools import registry
+from ..analysis_dag.plan import step, validate, display
+from ..analysis_dag.readiness import inspect_plan
+
+
+def design_turn(session, text):
+    from . import family_design
+    previous = getattr(session, "design", {})
+    new = family_design.turn(session, text, {k:v for k,v in previous.items() if k!="discussion"})
+    new["discussion"] = [*previous.get("discussion", [])[-78:],
+                         {"role":"user","text":text},{"role":"agent","text":new["reply"]}]
+    if session.cancel.is_set():
+        raise InterruptedError("Cancelled")
+    session.design = new
+    session.review_id = None
+    if not session.history:
+        session.conversation_title = (new["family"] or new["goal"] or text)[:100]
+    checkpoint.autosave(session)
+    return new
+
+
+def status():
+    external = registry.EXTERNAL
+    return {name: "native" if name not in external else "available" if shutil.which(name) else "missing"
+            for name in registry.names()}
+
+
+def workflow_nodes(raw):
+    """Validate and topologically order a version 1 workflow, without running tools."""
+    from .family_design import validate as validate_graph
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 32:
+        raise ValueError("A workflow needs 1–32 steps.")
+    graph, actions = [], {}
+    for node in raw:
+        if not isinstance(node, dict):
+            raise ValueError("Invalid workflow step.")
+        row = {k:node.get(k) for k in ("id", "parents", "title", "detail")}
+        tool = node.get("tool", "")
+        args = node.get("args", "")
+        if not isinstance(tool, str) or (tool and tool not in registry.names()):
+            raise ValueError("Unknown workflow tool.")
+        if not isinstance(args, str) or len(args)>8000 or "\0" in args or (args and not tool):
+            raise ValueError("Invalid arguments for workflow step.")
+        graph.append(row)
+        if not isinstance(row["id"],str) or row["id"]!=row["id"].strip():
+            raise ValueError("Invalid step ID.")
+        actions[row["id"]] = dict(tool=tool,args=args)
+    ordered=validate_graph(dict(nodes=graph,goal="",family="",species=[],inputs=[],
+                                questions=[],reply="template"))["nodes"]
+    return [{**row,**actions[row["id"]]} for row in ordered]
+
+
+def templates(data):
+    """Local JSON interface for reusable templates, independent of chat history."""
+    from ..llm.settings import config_path, write_private
+    path=config_path().with_name("desktop-workflows.json")
+    try:
+        store=json.loads(path.read_text(encoding="utf8"))
+    except FileNotFoundError:
+        store={}
+    if not isinstance(store,dict):
+        raise ValueError("Invalid workflow library.")
+    action=data.get("action","list")
+    identifier=data.get("id","")
+    if identifier and identifier not in store:
+        raise ValueError("Workflow not found.")
+    result={"action":action}
+    if action=="save":
+        name=data.get("name","").strip()
+        if not name or not name.isprintable() or len(name)>100 or data.get("version",1)!=1:
+            raise ValueError("Invalid workflow name or version.")
+        if any(k!=identifier and v["name"].casefold()==name.casefold() for k,v in store.items()):
+            raise ValueError("工作流名称已存在 / Workflow name already exists")
+        identifier=identifier or uuid4().hex
+        store[identifier]=dict(id=identifier,version=1,name=name,nodes=workflow_nodes(data["nodes"]))
+        result["saved_id"]=identifier
+    elif action=="delete":
+        del store[identifier]
+        result["deleted_id"]=identifier
+    elif action!="list":
+        raise ValueError("Unknown workflow action.")
+    if action!="list":
+        write_private(path,store)
+    return {**result,"items":list(store.values())}
+
+
+def split_args(text):
+    if os.name=="nt":
+        from ..entrypoints.windows import split_command
+        return split_command(text) if text else []
+    return shlex.split(text)
+
+
+def prepare(session, data, append=False):
+    tool=data["tool"]
+    workflow=tool.startswith("workflow:")
+    if not workflow and tool not in registry.names():
+        raise ValueError("Unknown analysis tool.")
+    output=data.get("stdout","").strip()
+    if workflow and output:
+        raise ValueError("Workflow steps manage their own outputs.")
+    if tool=="workflow:custom":
+        nodes=workflow_nodes(data["nodes"])
+        if any(not node["tool"] for node in nodes):
+            raise ValueError("Choose a tool for each step or ask AI to prepare a plan.")
+        candidates=[step(node["tool"],split_args(node["args"])) for node in nodes]
+    elif workflow:
+        from ..analysis_dag.recipes import recipe
+        candidates=recipe([tool.split(":",1)[1], *split_args(data["args"])])
+    else:
+        candidates=[step(tool,split_args(data["args"]),stdout=output or None)]
+    steps = validate([*session.steps, *candidates])
+    report = inspect_plan(steps, session.workspace)
+    if workflow and append and report["issues"]:
+        raise ValueError(report["issues"][0]["message"])
+    if append:
+        session.review_id = None
+        session.plan_mode = True
+        session.steps = steps
+        session.last_reply = ""
+        checkpoint.autosave(session)
+        session.snapshot()
+    return {"request":data.get("request"),"command":"\n".join(display(item) for item in steps[-len(candidates):]),"issues":[str(x["message"]) for x in report["issues"]],
+            "appended":append, "tool":tool}
+
+
+def investigations(session, tasks):
+    from .planner import converse
+    from .subagents import collect_reports
+    if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3 or any(
+            not isinstance(q, str) or not q.strip() or len(q) > 8000 for q in tasks):
+        raise ValueError("Enter one to three independent questions.")
+    if session.mode == "api" and not session.model:
+        raise ValueError("Configure a model in Settings before starting an investigation.")
+    session.review_id = None
+    session.say("\n".join(tasks), "user")
+
+    def ask(task, usage):
+        api = dict(session.api) if session.mode == "api" else {}
+        api.update(effort=session.effort, observe_usage=usage)
+        answer, _ = converse(task, [], [], session.workspace, session.model, session.result,
+                             session.cancel, api=api, mode=session.mode, _subagent=True)
+        return answer
+
+    def progress(text, phase):
+        session.emit("progress_delta", {"message":text, "phase":phase})
+
+    reports = collect_reports(tasks, ask, progress, session.cancel, session.model_context.observe_usage)
+    for i, item in enumerate(reports,1):
+        session.say(f"**Agent {i} · {item['task']}**\n\n"+item.get("report", item.get("error","")), markdown=True)
+    checkpoint.autosave(session)
+
+
+def panel_question(session, request):
+    """Send one explicit question to selected profiles without switching the main one."""
+    from ..llm import desktop_profiles, provider
+    from .subagents import collect_reports
+    prompt = request["message"].strip()
+    picks = request["models"]
+    if not prompt or len(prompt)>32000 or not isinstance(picks,list) or not 1<=len(picks)<=3:
+        raise ValueError("Select one to three models and enter a question.")
+    catalog=desktop_profiles._catalog(desktop_profiles._read(),session)
+    slots={}
+    for i,pick in enumerate(picks,1):
+        connection=desktop_profiles._resolve(catalog,pick["id"])
+        mode=connection["provider"] if connection["provider"] in ("chatgpt","codex") else "api"
+        model=desktop_profiles._line(pick.get("model") or connection["model"])
+        if not model and mode!="codex":
+            raise ValueError("Choose a model for each connection.")
+        if (pick["id"],model) in [(s[0],s[2]) for s in slots.values()]:
+            raise ValueError("Duplicate model selection.")
+        title=f"{i} · {connection['label']} · {model or 'Codex'}"
+        slots[title]=(pick["id"],mode,model,connection)
+    session.review_id=None
+    session.say(prompt,"user")
+
+    def ask(title,usage):
+        _,mode,model,profile=slots[title]
+        api=dict(profile) if mode=="api" else {}
+        api.update(session_id=session.session_id,observe_usage=usage)
+        if getattr(session,"desktop_activity",False):
+            session.attach_activity(api,model,mode)
+        instructions="Answer the question in its language. Give an independent assessment. No local actions."
+        if mode=="codex":instructions+=' Return {"action":"reply","text":"..."} only.'
+        response=provider.completion(mode,[{"role":"system","content":instructions},
+                          {"role":"user","content":prompt}],model,session.cancel,api=api)
+        if mode=="codex":
+            import json
+            response=json.loads(provider.unwrap_json(response)).get("text","")
+        if not isinstance(response,str) or not response.strip():
+            raise ValueError("No text returned.")
+        return response
+
+    def progress(message,phase):
+        session.emit("progress_delta",{"message":message,"phase":phase})
+    result=collect_reports(list(slots),ask,progress,session.cancel,session.model_context.observe_usage)
+    for row in result:
+        session.say("**"+row["task"]+"**\n\n"+row.get("report",row.get("error","")),markdown=True)
+    checkpoint.autosave(session)

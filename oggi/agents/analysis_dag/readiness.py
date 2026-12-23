@@ -48,7 +48,10 @@ def inspect_plan(steps, workspace):
         errors = []
         try:
             tools.command(item["tool"], item["args"])
-            if item["tool"] in ("identify", "subcoli"):
+            if item["tool"] == "tbtools-plugin":
+                from oggi.plugins.tbtools_plugins import prepare
+                prepare(parse(oggi.command_parser("tbtools-plugin"), item["args"]), workspace)
+            elif item["tool"] in ("identify", "subcoli"):
                 _check_family(item, workspace, produced, upstream, errors)
             elif item["tool"] == "busco":
                 from oggi.phylogeny import busco
@@ -101,7 +104,7 @@ def inspect_plan(steps, workspace):
                 errors.append(f"Output already exists or is produced by an earlier step: {stdout}")
         for name in item["outputs"] + ([stdout] if stdout else []):
             path = (workspace / name).resolve()
-            if name != stdout and item["tool"] in ("figure", "family-counts", "compare-loci"):
+            if name != stdout and item["tool"] in ("figure", "family-counts", "compare-loci", "genome-library"):
                 if path.exists() or path in produced:
                     errors.append(f"Output already exists or is produced by an earlier step: {name}")
             produced[path] = number

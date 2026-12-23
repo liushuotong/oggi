@@ -6,10 +6,10 @@ STRINGS = {"type": "array", "items": TEXT}
 STEP = {"type": "object", "properties": {"tool": TEXT, "args": STRINGS, "inputs": STRINGS,
         "outputs": STRINGS, "stdout": TEXT}, "required": ["tool", "args"]}
 MAX_SUBAGENTS = 3
-FIELDS = {"focus": TEXT, "query": TEXT, "text": TEXT, "tool": TEXT, "path": TEXT, "patterns": STRINGS, "args": STRINGS, "review_id": TEXT,
+FIELDS = {"column":TEXT,"group_by":STRINGS,"filters":STRINGS,"focus": TEXT, "query": TEXT, "text": TEXT, "tool": TEXT, "path": TEXT, "patterns": STRINGS, "args": STRINGS, "review_id": TEXT,
           "tasks": STRINGS,
           "steps": {"type": "array", "items": STEP}, "source": TEXT, "target": TEXT}
-REQUIRED = {"sources": ("source", "query"), "reply": ("text",), "ask": ("text",), "explain": ("text",), "approve": ("review_id",),
+REQUIRED = {"table": ("path",), "offer_check": ("target",), "sources": ("source", "query"), "reply": ("text",), "ask": ("text",), "explain": ("text",), "approve": ("review_id",),
             "hold": (), "decline": (), "list": (), "find": ("patterns",), "result": ("path",),
             "plan": ("steps",), "workflow": ("args",), "check": ("steps",), "help": ("tool",), "mcp": ("args",),
             "delegate": ("tasks",), "select": ("source",), "target": ("target",), "recheck": ()}

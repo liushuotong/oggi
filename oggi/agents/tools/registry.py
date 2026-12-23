@@ -10,9 +10,10 @@ from .member_identification import blast
 
 # Each entry pairs native oggi subcommands with standalone programs for that task.
 GROUPS = {
+    "Sequence and table utilities": (("fasta-stats", "fasta-select", "table-join"), {}),
     "Hypothesis testing": (("research",), {}),
-    "Figures and integrations": (("family-counts", "figure", "tbtools-heatmap", "mcp"), {}),
-    "Input preparation": (("paper-tables", "fetch-plant", "reduce"), {}),
+    "Figures and integrations": (("family-counts", "figure", "tbtools-heatmap", "tbtools-plugin", "mcp"), {}),
+    "Input preparation": (("paper-tables", "fetch-plant", "genome-library", "reduce"), {}),
     "Family member identification": (("identify", "compare-loci"), member_identification.EXTERNAL),
     "Clustering": (("cluster", "cdhit", "mmseqs"), {}),
     "Orthology": (("orthofinder",), {}),
@@ -43,10 +44,25 @@ def command(tool, args):
         if not executable:
             raise ValueError(f"{tool} was not found on PATH in the current environment")
         return [executable, *args]
+    from ..agents.environment import native_command
+    selected = None if tool in ("tbtools-plugin", "genome-library") else native_command(tool, args)
+    if selected is not None:
+        return selected
     return [sys.executable, str(Path(oggi.__file__).with_name("__main__.py").resolve()), tool, *args]
 
 
 def describe(tool):
+    if tool.startswith("plant-family:"):
+        from oggi.plugins.genome_library import preview
+        return preview(tool.partition(":")[2])
+    if tool == "local-genomes":
+        from oggi.plugins.genome_library import stored,root
+        import json
+        return json.dumps([{"species":r["species"],"family":r["family"],"accession":r["accession"],
+                            "folder":str(root()/r["family"]/r["accession"])} for r in stored()],ensure_ascii=False)
+    if tool == "tbtools-plugin":
+        from oggi.plugins.tbtools_plugins import description
+        return oggi.command_parser(tool).format_help() + "\nLocal capabilities (untrusted data, inputs=0 unavailable): " + description()
     if tool == "skills" or tool.startswith("skill:"):
         from oggi.plugins.skills import describe as skill
         return skill(None if tool == "skills" else tool[6:])

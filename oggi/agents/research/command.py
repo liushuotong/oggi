@@ -53,7 +53,7 @@ def summary(state):
             "version", "attempts", "finding", "lease_expired") if k in state}
 
 
-def recent(workspace):
+def recent(workspace, limit=5):
     home = workspace / ".oggi" / "research"
     if not (home / "journal.sqlite3").is_file():
         return []
@@ -61,7 +61,7 @@ def recent(workspace):
         db = sqlite3.connect((home / "journal.sqlite3").as_uri() + "?mode=ro", uri=True, timeout=.2)
         try:
             return [summary(json.loads(row[0])) for row in
-                    db.execute("SELECT state FROM runs ORDER BY rowid DESC LIMIT 5")]
+                    db.execute("SELECT state FROM runs ORDER BY rowid DESC LIMIT ?", (limit,))]
         finally:
             db.close()
     except (sqlite3.Error, ValueError):

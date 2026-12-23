@@ -1,0 +1,59 @@
+"""Overlay a verified Electron distribution onto a staged oggi payload."""
+from pathlib import Path
+import json,plistlib,shutil,sys,os,subprocess
+HERE=Path(__file__).resolve().parent
+ROOT=HERE.parents[1]
+
+def copy(src,dst):
+    dst.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(src,dst)
+
+def stage(platform,source,bundle):
+    if platform=="mac":
+        contents=bundle/"Contents"
+        mac=source/"Electron.app/Contents"
+        res=contents/"Resources"
+        subprocess.run(["ditto", mac/"Frameworks", contents/"Frameworks"],check=True)
+        shutil.copytree(mac/"Resources",res,dirs_exist_ok=True,ignore=shutil.ignore_patterns("default_app.asar","electron.icns"))
+        copy(mac/"MacOS/Electron",contents/"MacOS/oggi")
+        for name in ["LICENSE","LICENSES.chromium.html"]:copy(source/name,res/"Licenses"/("Electron-"+name))
+        plist=plistlib.loads((mac/"Info.plist").read_bytes())
+        plist.pop("ElectronAsarIntegrity",None)
+        plist.update(CFBundleName="oggi",CFBundleDisplayName="oggi",CFBundleIdentifier="org.oggi.desktop",
+                     CFBundleExecutable="oggi",CFBundleIconFile="oggi.icns",CFBundleVersion="3.3.0",
+                     CFBundleShortVersionString="3.3.0",LSMinimumSystemVersion="14.0")
+        (contents/"Info.plist").write_bytes(plistlib.dumps(plist))
+        site=res
+        runtime=res/"runtime"
+    else:
+        win=platform=="windows"
+        target=bundle if win else bundle/"desktop"
+        shutil.copytree(source,target,dirs_exist_ok=True,symlinks=True,
+            ignore=shutil.ignore_patterns("default_app.asar","electron.exe","LICENSE"))
+        copy(source/"LICENSE",target/"LICENSE.electron")
+        if win:copy(source/"electron.exe",bundle/"oggi-desktop.exe")
+        else:
+            copy(ROOT/"packaging/linux/oggi-desktop",bundle/"oggi-desktop")
+            (target/"electron").chmod(0o755)
+        res=target/"resources"
+        runtime=bundle/"runtime"
+        site=runtime/("Lib" if win else "lib/python3.11")/"site-packages"
+    for f in ["package.json","main.cjs","preload.cjs","index.html","build/ui.js","build/ui.css","build/catalog.json"]:
+        copy(HERE/f,res/"app"/f)
+    for f in ["cli.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/desktop.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/provider.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
+        copy(ROOT/"oggi"/f,site/"oggi"/f)
+    desk=site/"oggi/desktop"
+    for name in ["app.py","canvas.py","design.py","panels.py","widgets.py","mark.png"]:
+        (desk/name).unlink(missing_ok=True)
+    for name in ["__init__.py","__main__.py","extras.py","presets.py"]:
+        copy(ROOT/"oggi/desktop"/name,desk/name)
+    for pattern in ("lib/tcl8*","lib/tk8*","lib/tcl9*","lib/tk9*","lib/libtk*.dylib","lib/libtcl*.dylib","lib/python3.11/tkinter","lib/python3.11/lib-dynload/_tkinter*","Lib/tkinter","DLLs/_tkinter.pyd","DLLs/tk*.dll","DLLs/tcl*.dll","tcl"):
+        for path in runtime.glob(pattern):
+            if path.is_dir() and not path.is_symlink():shutil.rmtree(path)
+            else:path.unlink()
+    if platform=="mac":
+        subprocess.run(["codesign","--force","--deep","--sign","-","--timestamp=none",str(bundle)],check=True)
+        subprocess.run(["codesign","--verify","--deep","--strict",str(bundle)],check=True)
+
+if __name__=="__main__":
+    stage(sys.argv[1],Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve())

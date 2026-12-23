@@ -76,3 +76,43 @@ def http_headers(spec, workspace=None):
     if variable := spec.get("bearer_token_env_var"):
         headers["Authorization"] = "Bearer " + os.environ[variable]
     return headers
+
+
+def import_servers(source):
+    """Add explicit local JSON definitions without running or overwriting servers."""
+    from oggi.agents.llm.settings import config_path, write_private
+    from oggi.agents.agents.instructions import _PRIVATE
+    from urllib.parse import urlsplit
+    path = Path(os.environ.get("OGGI_MCP_CONFIG") or config_path().with_name("mcp.json")).expanduser()
+    if path.suffix.lower() != ".json" or path.is_symlink():
+        raise ValueError("当前配置不是普通 JSON 文件，请使用原配置工具管理。")
+    src = Path(source).expanduser()
+    if src.suffix.lower()!=".json" or not src.is_file() or src.stat().st_size>1048576:
+        raise ValueError("请选择不超过 1 MB 的 MCP JSON 配置。")
+    try:
+        data=json.loads(src.read_text(encoding="utf-8-sig"))
+        saved=json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    except ValueError:
+        raise ValueError("无法解析 JSON，原配置未改动。") from None
+    if not isinstance(saved,dict) or not isinstance(data,dict):
+        raise ValueError("需要 mcpServers 或 servers 字段。")
+    entries=data.get("mcpServers",data.get("servers"))
+    target=saved.setdefault("mcpServers" if "mcpServers" in saved or "servers" not in saved else "servers",{})
+    if not isinstance(target,dict) or not isinstance(entries,dict) or not entries:
+        raise ValueError("未找到 MCP 服务。")
+    for name,spec in entries.items():
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,96}",name) or not isinstance(spec,dict) or name in target:
+            raise ValueError("服务名称无效或重复，未覆盖已有配置。")
+        if spec.get("env") or spec.get("headers") or spec.get("http_headers") or _PRIVATE.search(json.dumps(spec)):
+            raise ValueError("请移除内联凭据，改为引用本机环境变量。")
+        url=spec.get("url") or spec.get("httpUrl")
+        if url:
+            link=urlsplit(url)
+            if link.username or link.password or link.query or not link.hostname or (
+                    link.scheme!="https" and not (link.scheme=="http" and link.hostname in ("localhost","127.0.0.1","::1"))):
+                raise ValueError("请使用无凭据的 HTTPS 地址或本机地址。")
+        elif not isinstance(spec.get("command"),str) or not spec["command"].strip():
+            raise ValueError("请提供服务命令或地址。")
+    target.update(entries)
+    write_private(path,saved)
+    return sorted(entries)
