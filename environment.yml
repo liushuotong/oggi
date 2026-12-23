@@ -30,7 +30,7 @@ dependencies:
   - numpy
   - scipy
   - pandas
-  - matplotlib
+  - matplotlib-base>=3.7,<4  # headless scientific plotting
   - biopython
   - pyjwt>=2.10.1,<3
   - cryptography

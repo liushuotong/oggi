@@ -35,6 +35,7 @@ tests:
         - oggi
         - orthofinder_hog
   - script: oggi --version
+  - script: python -c "import importlib.util; assert importlib.util.find_spec('oggi.desktop') is None"
 
 about:
   homepage: https://github.com/liushuotong/oggi

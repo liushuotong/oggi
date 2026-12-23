@@ -13,7 +13,7 @@ CORE = {"oggi": "oggi", "numpy": "numpy", "scipy": "scipy", "pandas": "pandas",
         "biopython": "Bio", "quickjs": "quickjs", "scikit-learn": "sklearn",
         "networkx": "networkx", "hdbscan": "hdbscan"}
 OPTIONAL = {"pyhmmer": "pyhmmer", "matplotlib": "matplotlib", "mcp": "mcp",
-            "json5": "json5", "tkinter": "tkinter"}
+            "json5": "json5"}
 if sys.platform == "win32":
     CORE["pyhmmer"] = OPTIONAL.pop("pyhmmer")
 else:
@@ -28,7 +28,7 @@ def _package(name, module):
     result = dict(name=name, optional=name in OPTIONAL, status="ok", version="")
     try:
         loaded = importlib.import_module(module)
-        version = getattr(loaded, "__version__", None) or getattr(loaded, "TkVersion", None)
+        version = getattr(loaded, "__version__", None)
         if version is None:
             try:
                 version = importlib.metadata.version(name)

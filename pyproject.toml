@@ -52,9 +52,6 @@ Issues = "https://github.com/liushuotong/oggi/issues"
 [project.scripts]
 oggi = "oggi:main"
 
-[project.gui-scripts]
-oggi-desktop = "oggi.desktop.__main__:main"
-
 [tool.setuptools]
 include-package-data = true
 py-modules = [
@@ -89,7 +86,7 @@ reduce_rs = "reduce_rs"
 where = [".", "legacy_imports"]
 namespaces = false
 include = ["oggi", "oggi.*", "oggi_agents*", "cluster_engine*", "orthofinder_hog*", "reduce_rs*"]
-exclude = ["reduce_rs.target*"]
+exclude = ["oggi.desktop", "oggi.desktop.*", "reduce_rs.target*"]
 
 [tool.setuptools.package-data]
 "oggi.plugins" = ["skills/*/SKILL.md", "PluginHost.java"]

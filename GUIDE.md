@@ -139,7 +139,7 @@ rattler-build build -r conda-recipe/core/recipe.yaml -c conda-forge --output-dir
 rattler-build build -r conda-recipe/recipe.yaml -c conda-forge -c bioconda --output-dir dist/conda
 ```
 
-For Windows, first run `python packaging/windows/build.py --output dist/oggi-3.3.0-windows-x64.zip`
+For Windows, first run `python packaging/windows/build.py --output dist/oggi-3.3.0-windows-x64-cli.zip`
 on Windows. The platform recipe packages that archive. For a cross-build, pass
 `--target-platform win-64` to the last command.
 
@@ -151,7 +151,8 @@ conda activate oggi
 oggi --version
 ```
 
-Windows x64 includes a private Python runtime, DIAMOND, PyHMMER and MCL.
+Conda packages contain the CLI and terminal agent. The graphical desktop is
+installed separately. Windows x64 includes a private Python runtime, DIAMOND, PyHMMER and MCL.
 Mac and Linux include the compiled terminal and fast GFF tools. They use native Conda dependencies, including OrthoFinder and
 MMseqs2. On Intel Mac the ASTRAL-IV step requires a separately supplied
 `astral4` executable. See the [Windows guide](packaging/windows/README.md).

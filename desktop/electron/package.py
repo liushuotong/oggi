@@ -43,9 +43,9 @@ def stage(platform,source,bundle):
     for f in ["cli.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/desktop.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/provider.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
         copy(ROOT/"oggi"/f,site/"oggi"/f)
     desk=site/"oggi/desktop"
-    for name in ["app.py","canvas.py","design.py","panels.py","widgets.py","mark.png"]:
+    for name in ["__main__.py","app.py","canvas.py","design.py","panels.py","widgets.py","mark.png"]:
         (desk/name).unlink(missing_ok=True)
-    for name in ["__init__.py","__main__.py","extras.py","presets.py"]:
+    for name in ["__init__.py","extras.py","presets.py"]:
         copy(ROOT/"oggi/desktop"/name,desk/name)
     for pattern in ("lib/tcl8*","lib/tk8*","lib/tcl9*","lib/tk9*","lib/libtk*.dylib","lib/libtcl*.dylib","lib/python3.11/tkinter","lib/python3.11/lib-dynload/_tkinter*","Lib/tkinter","DLLs/_tkinter.pyd","DLLs/tk*.dll","DLLs/tcl*.dll","tcl"):
         for path in runtime.glob(pattern):

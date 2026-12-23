@@ -5,6 +5,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import zipfile
 
@@ -27,12 +28,6 @@ def package_code(bundle,site):
         dest=Path(name)
         if dest.parts[0]=="legacy_imports":dest=dest.relative_to("legacy_imports")
         copy(ROOT/name,site/dest)
-    for f in ["agents/agents/"+name+".py" for name in ("table_inspect","chat_records","chat_titles","desktop_info","desktop_workflow","diagnostics","environment","family_design","link")] + [
-            "agents/research/cycle.py","agents/research/desktop.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/llm/usage_log.py","agents/tools/categories.py","plugins/utilities.py","plugins/skill_actions.py",
-            "plugins/tbtools_plugins.py", "plugins/genome_library.py", "plugins/PluginHost.java"]:
-        copy(ROOT/"oggi"/f,site/"oggi"/f)
-    for f in (ROOT/"oggi/desktop").iterdir():
-        if f.suffix==".py" or f.name=="mark.png":copy(f,site/"oggi/desktop"/f.name)
     for name in ["LICENSE","THIRD_PARTY_NOTICES.md"]:copy(ROOT/name,bundle/name)
 
 

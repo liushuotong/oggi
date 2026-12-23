@@ -269,9 +269,13 @@ def open_gui(workspace):
             target = [str(installed)] if installed.is_dir() else ["-b", "org.oggi.desktop"]
             subprocess.run(["/usr/bin/open", *target], check=True)
         else:
-            subprocess.Popen([sys.executable, "-m", "oggi.desktop", "--workspace", str(workspace)],
+            command = "oggi-desktop.exe" if os.name == "nt" else "oggi-desktop"
+            executable = Path(sys.prefix).parent / command
+            if not executable.is_file():
+                raise ValueError("Install the oggi desktop package to launch the GUI.")
+            subprocess.Popen([str(executable), "--workspace", str(workspace)],
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, ValueError, subprocess.CalledProcessError):
         try:
             if _read(path) == request:
                 path.unlink()

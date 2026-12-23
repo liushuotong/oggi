@@ -1,8 +1,13 @@
 """Compatibility of the reorganized oggi Python distribution."""
 from importlib import import_module
+import os
 from pathlib import Path
 import re
+import runpy
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
 
 import oggi
 
@@ -24,3 +29,32 @@ class PackageLayoutTests(unittest.TestCase):
                 module = import_module(path.stem)
                 self.assertTrue(module.__name__.startswith("oggi."))
                 self.assertIs(module, import_module(module.__name__))
+
+    def test_windows_conda_rejects_desktop_bundle(self):
+        installer = Path(__file__).resolve().parents[1] / "conda-recipe/install_windows.py"
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "dist").mkdir()
+            recipe = root / "conda-recipe"
+            recipe.mkdir()
+            prefix = root / "prefix"
+            version = oggi.__version__
+            bundle = root / "dist" / f"oggi-{version}-windows-x64-cli.zip"
+            required = ["oggi/oggi.exe", "oggi/bin/mcl/mcl.exe", "oggi/bin/mcl/cygwin1.dll",
+                        f"oggi/runtime/Lib/site-packages/oggi-{version}.dist-info/METADATA"]
+            with patch.dict(os.environ, PKG_VERSION=version, PREFIX=str(prefix), RECIPE_DIR=str(recipe)):
+                for desktop_file in ("oggi/oggi-desktop.exe", "oggi/resources/app/main.cjs",
+                                     "oggi/runtime/Lib/site-packages/oggi/desktop/extras.py"):
+                    with ZipFile(bundle, "w") as archive:
+                        for path in required + [desktop_file]:
+                            archive.writestr(path, "")
+                    with self.subTest(desktop_file=desktop_file):
+                        with self.assertRaisesRegex(ValueError, "Desktop files found"):
+                            runpy.run_path(str(installer))
+                        self.assertFalse(prefix.exists())
+                with ZipFile(bundle, "w") as archive:
+                    for path in required:
+                        archive.writestr(path, "")
+                runpy.run_path(str(installer))
+                self.assertTrue((prefix / "Scripts/oggi.bat").exists())
+                self.assertTrue((prefix / "Library/libexec/oggi/oggi.exe").exists())

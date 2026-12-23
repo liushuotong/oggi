@@ -51,6 +51,18 @@ class LinkTests(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(link._root().stat().st_mode & 0o077, 0)
 
+    def test_cli_launches_separately_packaged_desktop(self):
+        runtime = self.root / "runtime"
+        desktop = self.root / ("oggi-desktop.exe" if os.name == "nt" else "oggi-desktop")
+        with patch.object(sys, "platform", "win32" if os.name == "nt" else "linux"), \
+                patch.object(sys, "prefix", str(runtime)), patch.object(link.subprocess, "Popen") as launch:
+            with self.assertRaisesRegex(ValueError, "Install the oggi desktop package"):
+                link.open_gui(self.root)
+            self.assertFalse((link._root() / "open.json").exists())
+            desktop.touch()
+            link.open_gui(self.root)
+            self.assertEqual(launch.call_args.args[0], [str(desktop), "--workspace", str(self.root)])
+
     def test_expired_untrusted_and_archived(self):
         self.save(self.terminal, False)
         with patch.object(sys, "platform", "darwin"), patch.object(link.subprocess, "run"):

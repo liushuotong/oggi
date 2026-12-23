@@ -34,6 +34,8 @@ python -m pip install --no-deps -e .
 oggi --version
 ```
 
+Conda and pip install the CLI and terminal agent. Install the desktop application separately.
+
 ### Windows and Linux desktops
 
 Open the installed desktop or run `oggi gui` from a workspace. The
