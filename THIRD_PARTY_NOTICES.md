@@ -26,8 +26,8 @@ See the [MCL source distribution](https://micans.org/mcl/src/mcl-14-137.tar.gz)
 and [Cygwin sources](https://github.com/cygwin/cygwin/tree/cygwin-1_7_30-release).
 The portable bundle includes the GPL text in `bin/mcl/COPYING`.
 
-## macOS terminal
+## Desktop application
 
-The desktop build links [SwiftTerm v1.99.6](https://github.com/migueldeicaza/SwiftTerm/tree/v1.99.6).
-The build copies the upstream MIT license and copyright notices into the
-application bundle as SwiftTerm-LICENSE.
+The desktop build uses [Electron](https://github.com/electron/electron).
+The packaged application includes Electron's license and Chromium third-party
+license notices.
