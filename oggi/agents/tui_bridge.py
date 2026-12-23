@@ -224,8 +224,18 @@ def main():
                           "desktop_delete_profile", "desktop_restore_profiles", "desktop_remove_model", "desktop_profile_models"}:
                 profiles(kind, data)
             elif kind == "desktop_threshold" and gui:
-                if data.get("chars") in (40000,80000,120000,160000):
-                    session.model_context.trim_at=data["chars"]
+                if data.get("session", session.session_id) != session.session_id or data.get("model_id", session.model) != session.model:
+                    continue
+                from .agents.desktop_info import meter_key
+                if "meter_key" in data and data["meter_key"] != meter_key(session):
+                    continue
+                session.model_context.switch_identity(session.context_identity(),session.history)
+                chars=data.get("chars")
+                if type(chars) is int and 256 <= chars <= 50000000:
+                    session.model_context.trim_at=chars
+                if "window_tokens" in data:
+                    tokens=data["window_tokens"]
+                    session.model_context.window_tokens=tokens if type(tokens) is int and 0<tokens<=10**9 else None
                 if type(data.get("model")) is bool:
                     session.model_compaction=data["model"]
             elif kind=="desktop_compact" and gui:

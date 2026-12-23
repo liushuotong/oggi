@@ -1,6 +1,13 @@
 """Read-only desktop panels. These queries must never become conversation turns."""
 from ...plugins import skills
 from ..tools import registry
+from hashlib import sha256
+
+
+def meter_key(session):
+    endpoint = session.api.get("base_url", "") if session.mode == "api" else ""
+    kind = session.api.get("provider", "openai") if session.mode == "api" else session.mode
+    return sha256(repr((kind, endpoint, session.model)).encode()).hexdigest()[:32]
 
 
 def query(session, section, name=""):
@@ -18,6 +25,11 @@ def query(session, section, name=""):
     if section == "context_summary":
         record=session.model_context.compaction or {}
         return {"session":session.session_id, "text":record.get("summary","")}
+    if section == "trajectory":
+        ctx=session.model_context
+        return {"session":session.session_id, "workspace":str(session.workspace),
+                "records":session.trajectory_records(), "usage":session.request_usage(), "turns":session.trace_turn,
+                "chars":ctx.history_chars(session.history), "threshold":ctx.trim_at}
     if section == "context":
         from . import instruction_files, planner
         from ..llm import provider, usage_log
@@ -28,11 +40,9 @@ def query(session, section, name=""):
             plan_only=session.plan_mode and session.review_id is None, suggest=suggest)
         schema=provider.schema_size(actions, suggest) if session.mode=="api" and ctx.capabilities.get("tools",True) else 0
         data=ctx.details(session.history, prompt=prompt, schema_bytes=schema)
-        from hashlib import sha256
-        endpoint = session.api.get("base_url","") if session.mode=="api" else ""
         kind = session.api.get("provider","openai") if session.mode=="api" else session.mode
-        meter_key=sha256(repr((kind,endpoint,session.model)).encode()).hexdigest()[:32]
-        data.update(session=session.session_id,workspace=str(session.workspace),model=session.model,meter_key=meter_key)
+        data.update(session=session.session_id,workspace=str(session.workspace),model=session.model,
+                    meter_key=meter_key(session),schema_tokens=(schema+2)//3)
         last=usage_log.last_input(session.session_id, session.model, kind)
         if last is not None:
             data["latest_input"]=last

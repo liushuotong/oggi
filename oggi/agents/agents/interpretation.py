@@ -141,7 +141,7 @@ def evidence(result, workspace):
                 data[name] = {**tree_summary(path), "producing_tool": producers[name].get("tool")}
             elif path.name in {"selection.json", "run_summary.json"}:
                 data[name] = preview(result, workspace, name)[:3000]
-        except (ValueError, OSError, TypeError, RecursionError, csv.Error) as exc:
+        except (ValueError, KeyError, OSError, TypeError, RecursionError, csv.Error) as exc:
             data[name] = {"unavailable": str(exc)}
     return data
 
@@ -176,7 +176,7 @@ def interpret(session):
                                                        "outputs": data}, ensure_ascii=False)}]
     profile = session.api if session.mode == "api" else {}
     api = {**profile, "effort": session.effort, "observe_usage": session.model_context.observe_usage,
-           "model_activity": session.model_context.model_activity}
+           "model_activity": session.model_context.model_activity, "purpose": "interpretation"}
     answer = provider.completion(session.mode, payload, session.model, session.cancel, api=api)
     text = provider.unwrap_json(answer)
     if text.startswith("{"):

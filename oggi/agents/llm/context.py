@@ -49,6 +49,14 @@ def _recent(history):
     return [{"role": m["role"], "content": m["content"][:4000]} for m in history[-12:]]
 
 
+def _after_compaction(history):
+    """Keep the whole dialogue written since the compaction boundary.
+
+    Resuming must not silently drop everything except the last 12 messages.
+    """
+    return [{"role": m["role"], "content": m["content"][:4000]} for m in history]
+
+
 def _excerpt(content, limit):
     if len(content) <= limit:
         return content
@@ -101,6 +109,7 @@ class ModelContext:
         self.hit = self.miss = self.measured = 0
         self.prompt_bytes = 0
         self.trim_at = 160000
+        self.window_tokens = None
         self.compaction = None
         self.visible_start = 0
         self.guidance_bytes = 0
@@ -121,8 +130,14 @@ class ModelContext:
         if previous.get("summary"):
             end = previous.get("summary_end", previous["through"])
             return self.turns[0][1][:1] + _compact_rows(history[end:])
-        start = self.visible_start if self.turns else max(0, len(history)-12)
-        return _compact_rows(history[start:])
+        return _compact_rows(history[self._window_start(history):])
+
+    def _window_start(self, history):
+        # A model identity switch clears turns. Do not reuse the old window:
+        # the next request only carries the last 12 visible messages.
+        if self.turns and self.visible_start is not None:
+            return self.visible_start
+        return max(0, len(history)-12)
 
     def compactable(self, history):
         if not history or self.compaction and self.compaction["through"] == len(history):
@@ -133,7 +148,7 @@ class ModelContext:
         if not self.compactable(history):
             return None
         before = self.history_chars(history)
-        start = self.visible_start if self.turns else max(0, len(history)-12)
+        start = self._window_start(history)
         previous = self.compaction or {}
         prior = previous.get("summary")
         end = previous.get("summary_end", previous.get("through",start)) if prior else start
@@ -178,7 +193,7 @@ class ModelContext:
         else:
             summary_end=None
         self.turns = [(_size(rows), rows)]
-        self.pending = _recent(history[end:])
+        self.pending = _after_compaction(history[end:])
         self.visible_start = start
         self.compaction = {k:record[k] for k in fields}
         self.compaction["automatic"] = bool(record.get("automatic"))
@@ -190,21 +205,17 @@ class ModelContext:
 
     def begin(self, identity, system, history, user):
         # Keep full call/result pairs together when dropping old turns.
-        if identity != self.identity and self.identity is not None:
-            self.compaction = None
-            self.turns.clear()
-            self.capabilities.clear()
-            self.committed_state = {}
-            self.pending.clear()
-        self.identity = identity
+        self.switch_identity(identity, history)
         self.prompt_bytes = len(system['content'].encode('utf8'))
         self.guidance_bytes = len(system['content'].partition('\nApply the following AGENTS.md')[2].encode('utf8'))
-        sizes = sum(size for size, _ in self.turns)
+        sizes = sum(size for size, _ in self.turns) + _size(self.pending)
         if sizes > self.trim_at:
             self.committed_state = {}
             # Leave room for follow-ups before changing the cached prefix again.
-            while self.turns and sizes > self.trim_at * 3 // 4:
-                size, _ = self.turns.pop(0)
+            # A model summary is the compacted prefix, so its turn must stay.
+            protected = 1 if self.compaction and self.compaction.get("summary") else 0
+            while len(self.turns) > protected and sizes > self.trim_at * 3 // 4:
+                size, _ = self.turns.pop(1 if protected else 0)
                 sizes -= size
         prior = [msg for _, turn in self.turns for msg in turn]
         state = json.loads(user["content"])
@@ -222,7 +233,55 @@ class ModelContext:
                 prior = [{"role": "user", "content": "Earlier terminal output:\n" + prior[0]["content"]}, *prior[1:]]
         user = {"role": "user", "content": json.dumps(state, ensure_ascii=False, separators=(",", ":"))}
         messages = [system, *prior, user]
+        if not self.request_fits(messages, self.schema_bytes):
+            # Rebuild from portable dialogue when the actual request would exceed
+            # the known window. Never shorten the current request or its plan state.
+            summary = self.turns[0][1][:1] if self.compaction and self.compaction.get("summary") and self.turns else []
+            prior = [*summary, *_compact_rows(history)]
+            state = {**self.next_state, "request": json.loads(user["content"])["request"]}
+            user = {"role": "user", "content": json.dumps(state, ensure_ascii=False, separators=(",", ":"))}
+            messages = [system, *prior, user]
+            while len(prior) > len(summary) and not self.request_fits(messages, self.schema_bytes):
+                prior.pop(len(summary))
+                messages = [system, *prior, user]
+            self.check_request(messages, self.schema_bytes)
+            self.turns = [(_size(prior), prior)] if prior else []
+            self.pending.clear()
+            self.committed_state = {}
         return messages, len(messages) - 1 if self.turns else 1
+
+    def switch_identity(self, identity, history):
+        if self.identity is not None and identity != self.identity:
+            record = self.compaction
+            summary_row = self.turns[0][1][0] if record and record.get("summary") and self.turns else None
+            self.compaction = None
+            self.turns.clear()
+            self.capabilities.clear()
+            self.committed_state = {}
+            self.pending.clear()
+            self.window_tokens = None
+            self.visible_start = max(0, len(history)-12)
+            if record:
+                self.restore_compaction(history, record)
+                if self.compaction is None and summary_row:
+                    # Direct callers may only supply a recent excerpt. Keep the portable
+                    # summary but discard provider-specific replay data.
+                    rows = [summary_row, *_recent(history)]
+                    self.turns = [(_size(rows), rows)]
+                    self.compaction = record
+        self.identity = identity
+
+    def request_fits(self, messages, schema_bytes=0):
+        if self.window_tokens is None:
+            return True
+        # Reserve a fifth of the known context for output and tokenizer uncertainty.
+        wire_bytes = len(json.dumps([m.get("_replay", m) for m in messages], ensure_ascii=False).encode("utf-8"))
+        return wire_bytes + schema_bytes <= int(self.window_tokens * 3 * .8)
+
+    def check_request(self, messages, schema_bytes=0):
+        if not self.request_fits(messages, schema_bytes):
+            raise ValueError("The estimated request exceeds the model context budget. Compact the conversation, "
+                             "shorten the input, or choose a model with a larger context window.")
 
     def remember(self, messages, start):
         self.committed_state = self.next_state

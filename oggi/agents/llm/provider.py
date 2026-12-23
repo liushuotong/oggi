@@ -244,6 +244,29 @@ def _pi(api, model, messages, fn, report):
     return unwrap_json(result["text"])
 
 
+def _chat_cache(usage):
+    """Normalize Chat Completions cache counters without inventing measurements.
+
+    DeepSeek may send only one side (hit or miss). When the total is known,
+    derive the other side so the request still counts in the cache meter.
+    """
+    total = usage.get("prompt_tokens")
+    hit = usage.get("prompt_cache_hit_tokens")
+    if hit is None:
+        hit = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    miss = usage.get("prompt_cache_miss_tokens")
+    if type(total) is int and 0 <= total <= 10**12:
+        if hit is None and type(miss) is int and 0 <= miss <= total:
+            hit = total - miss
+        elif miss is None and type(hit) is int and 0 <= hit <= total:
+            miss = total - hit
+        if type(hit) is int and type(miss) is int and hit + miss != total:
+            return None, None
+    if any(value is not None and (type(value) is not int or not 0 <= value <= 10**12) for value in (hit, miss)):
+        return None, None
+    return hit, miss
+
+
 def _chat(api, model, messages, fn, report):
     payload = {"model": model, "messages": [m.get("_replay", m) for m in messages], "stream": False}
     effort = api.get("effort")
@@ -275,16 +298,9 @@ def _chat(api, model, messages, fn, report):
     raw = _post_json(api["base_url"].rstrip("/") + "/chat/completions", payload, api_key=api["api_key"], timeout_seconds=240 if api.get("research_cycle") else 90, cancel=api.get("cancel"), **options)
     response = json.loads(raw)
     usage = response.get("usage") or {}
-    usage_log.tokens(usage.get("prompt_tokens"), usage.get("completion_tokens"),
-                     usage.get("prompt_cache_hit_tokens", (usage.get("prompt_tokens_details") or {}).get("cached_tokens")),
-                     usage.get("prompt_cache_miss_tokens"))
+    hit, miss = _chat_cache(usage)
+    usage_log.tokens(usage.get("prompt_tokens"), usage.get("completion_tokens"), hit, miss)
     if report:
-        hit = usage.get("prompt_cache_hit_tokens")
-        miss = usage.get("prompt_cache_miss_tokens")
-        if hit is None:
-            hit = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
-            total = usage.get("prompt_tokens")
-            miss = total - hit if isinstance(total, int) and isinstance(hit, int) else None
         report(hit, miss)
     message = response["choices"][0]["message"]
     if activity and not received_activity:

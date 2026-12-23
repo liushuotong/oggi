@@ -217,6 +217,54 @@ class DesktopProfileTests(unittest.TestCase):
                     self.assertNotIn("secret-A",json.dumps(event))
                     opener.return_value.open.assert_called_once()
 
+    def test_discovered_windows_persist_for_automatic_context_limits(self):
+        def fake(profile, windows=None):
+            if windows is not None:
+                windows.update({"id1": 8192})
+            return ["id1"]
+
+        with patch.object(dp.model_selection, "endpoint_models", side_effect=fake):
+            identifier = self.call("save_profile", **self.first, models=["id1"])["saved_id"]
+            self.call("switch_profile", id=identifier)
+            self.manager.discover(identifier)
+        row = next(x for x in self.call("profiles")["items"] if x["id"] == identifier)
+        self.assertEqual(row["windows"], {"id1": 8192})
+        self.assertEqual(dp._read()["windows"][identifier], {"id1": 8192})
+
+    def test_discovery_window_invalidated_when_endpoint_changes(self):
+        identifier=self.call("save_profile", **self.first)["saved_id"]
+        def discover(profile, windows=None):
+            windows.update({"new-model":8192})
+            return ["new-model"]
+        with patch.object(dp.model_selection,"endpoint_models",side_effect=discover):
+            self.manager.discover(identifier)
+        self.assertEqual(dp._read()["windows"][identifier], {"new-model":8192})
+        self.call("save_profile",**dict(self.first,id=identifier,base_url="https://new.test/v1",api_key="new-secret"))
+        self.assertNotIn(identifier,dp._read().get("windows",{}))
+
+    def test_stale_discovery_cannot_restore_previous_endpoint_windows(self):
+        identifier=self.call("save_profile", **self.first)["saved_id"]
+        def discover(profile, windows=None):
+            self.call("save_profile",**dict(self.first,id=identifier,base_url="https://new.test/v1",api_key="new-secret"))
+            windows.update({"stale":8192})
+            return ["stale"]
+        with patch.object(dp.model_selection,"endpoint_models",side_effect=discover):
+            self.manager.discover(identifier)
+        self.assertNotIn(identifier,dp._read().get("windows",{}))
+        self.assertTrue(self.events[-1][1]["stale"])
+
+    def test_chat_profile_switch_keeps_portable_compaction_summary(self):
+        first=self.call("save_profile",**self.first)["saved_id"]
+        second=self.call("save_profile",**dict(self.first,base_url="https://b.test/v1",api_key="secret-B"))["saved_id"]
+        self.call("switch_profile",id=first)
+        self.session.history=[{"role":"user" if n%2==0 else "assistant","content":"test "*800} for n in range(16)]
+        context=self.session.model_context
+        context.compact(self.session.history,summarize=lambda *_:"Keep the study constraints")
+        context.turns.append((20,[{"role":"assistant","content":"previous","_replay":"provider replay"}]))
+        self.call("switch_profile",id=second)
+        self.assertEqual(context.compaction["summary"],"Keep the study constraints")
+        self.assertNotIn("provider replay",json.dumps(context.turns))
+
     def test_discovery_skips_malformed_rows(self):
         with patch.object(dp.request,"build_opener") as opener:
             opener.return_value.open.return_value=io.BytesIO(b'{"data":[null,{},{"id":"demo","context_length":8192}]}')

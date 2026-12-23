@@ -172,7 +172,7 @@ def _ask(session, route, prompt, data):
             kwargs={"timeout":120} if api.get("secondary_review") else {}
             answer = antigravity.completion(messages, model, session.cancel, session.session_id, **kwargs)
         else:
-            options=dict(api,session_id=session.session_id)
+            options=dict(api,session_id=session.session_id,purpose="research")
             if getattr(session,"desktop_activity", False) and not (api.get("research_cycle") and api.get("provider")=="openai"):
                 session.attach_activity(options,model,mode)
             answer = provider.completion(mode, messages, model, session.cancel, api=options)

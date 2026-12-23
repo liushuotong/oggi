@@ -4,12 +4,20 @@ import os
 import re
 import socket
 import ssl
+from threading import RLock
+from hashlib import sha256
 from urllib import error, request
 from time import monotonic
 from uuid import uuid4
 
 from . import chatgpt, chatgpt_auth, model_selection, pi, settings
 from .http_worker import _DirectEndpoint, USER_AGENT
+
+_STORE_LOCK = RLock()
+
+
+def _window_source(profile):
+    return sha256(json.dumps([profile.get(key, "") for key in ("provider", "base_url", "api_key")]).encode()).hexdigest()
 
 
 class ProfileError(ValueError):
@@ -197,15 +205,19 @@ class DesktopProfiles:
         return (self.active,s.mode,s.model,dict(s.api))
 
     def _apply_chat(self,connection):
-        from .context import ModelContext
         s=self.session
+        previous=self._connection()
         self.active,s.mode,model,s.api=connection
         s.models[s.mode]=model
         old=s.model_context
-        s.model_context=ModelContext(old.progress,old.usage_changed,old.thinking_changed,old.stage_changed)
-        s.model_context.trim_at=old.trim_at
-        if old.identity is None and old.compaction:
-            s.model_context.restore_compaction(s.history,old.compaction)
+        identity=s.context_identity()
+        if previous != connection:
+            old.window_tokens=None
+            # A different credential/profile can invalidate provider replay even
+            # if its public endpoint and model name happen to be identical.
+            if old.identity == identity and previous[3].get("api_key") != s.api.get("api_key"):
+                old.switch_identity(("changed", "", "", ""), s.history)
+        old.switch_identity(identity, s.history)
         s.review_id=None
         s.snapshot()
 
@@ -225,6 +237,10 @@ class DesktopProfiles:
         return legacy if legacy in entries else ""
 
     def handle(self, kind, data):
+        with _STORE_LOCK:
+            return self._handle(kind, data)
+
+    def _handle(self, kind, data):
         self.restore()
         store = _read()
         identifier = data.get("id", "")
@@ -276,6 +292,9 @@ class DesktopProfiles:
                 raise ProfileError("Enter a profile name.")
             identifier = identifier or "profile:" + uuid4().hex
             profile = _api(data, previous)
+            if previous and any(previous.get(field) != profile.get(field) for field in ("provider", "base_url", "api_key")):
+                store.get("windows", {}).pop(identifier, None)
+                store.get("window_sources", {}).pop(identifier, None)
             key = profile["api_key"]
             if len(key) >= 6 and any(key in field for field in (label, profile["base_url"], profile["model"])):
                 raise ProfileError("Keep the API key in the private key field only.")
@@ -316,6 +335,8 @@ class DesktopProfiles:
                 store.setdefault("removed", []).append(identifier)
             store.get("defaults",{}).pop(identifier,None)
             store.get("removed_models",{}).pop(identifier,None)
+            store.get("windows",{}).pop(identifier,None)
+            store.get("window_sources",{}).pop(identifier,None)
             if identifier == default:
                 store.update(active="",model="",disconnected=True)
             settings.write_private(_path(), store)
@@ -361,6 +382,8 @@ class DesktopProfiles:
             row = {field: profile[field] for field in ("provider", "label", "model", "base_url")}
             row["saved_model"] = row["model"]
             row["removed_models"] = store.get("removed_models",{}).get(key,[])
+            row["windows"] = (store.get("windows",{}).get(key,{})
+                              if store.get("window_sources",{}).get(key)==_window_source(profile) else {})
             row["models"] = [m for m in profile.get("models", []) if m not in row["removed_models"]]
             row["is_default"] = key == default_id
             row["default_model"] = (store.get("defaults",{}).get(key)
@@ -409,6 +432,18 @@ class DesktopProfiles:
             event["models"] = list(dict.fromkeys(m for m in models if isinstance(m, str)
                 and m and m.isprintable() and len(m) <= 256 and (not key or key not in m)))
             event["windows"] = {m:windows[m] for m in event["models"] if m in windows}
+            try:
+                with _STORE_LOCK:
+                    store = _read()
+                    latest = _catalog(store, self.session).get(identifier)
+                    if not latest or any(latest.get(field) != profile.get(field) for field in ("provider", "base_url", "api_key")):
+                        self.emit("model_choices", {"profile_id": identifier, "models": [], "stale": True})
+                        return
+                    store.setdefault("windows", {})[identifier] = event["windows"]
+                    store.setdefault("window_sources", {})[identifier] = _window_source(profile)
+                    settings.write_private(_path(), store)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         except Exception as exc:
             event.update(_discovery_failure(exc))
             event["error"] = "Could not list models for this connection."

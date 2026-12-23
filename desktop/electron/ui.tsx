@@ -18,6 +18,14 @@ const num=(n)=>n==null?'—':n.toLocaleString('en-US')
 const short=(n)=>n==null?'—':new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(n)
 let store:any={page:'chat',panel:'',prefs:{},q:{},stream:[],threads:[],projects:[],info:{},s:{},gen:{},plugins:{},design:{},boards:{},drafts:{},activity:[],terminal:'',ready:false}
 let notify,unsub,counter=0,requests={},afterPick,timeout
+const typedAnswers=new Set<string>()
+function AnswerBody({a,r,i}){
+ const key=a.sid+':'+r.turn+':'+i
+ const [animate]=state(()=>!r.notice&&r.role==='agent'&&r.turn>0&&!r.streaming&&!r.wasStreaming&&
+  i===a.stream.length-1&&a.prefs.typing!==false&&!typedAnswers.has(key))
+ effect(()=>{if(animate){typedAnswers.add(key);if(typedAnswers.size>4000)typedAnswers.delete(typedAnswers.values().next().value)}},[animate,key])
+ return <RichText text={r.streaming?r.text.replace(/\n[ \t]*(?:\*\*)?next_steps\s*[:：][\s\S]*$/i,''):r.text} typing={animate&&a.prefs.typing!==false} language={a.prefs.language}/>
+}
 const set=(patch)=>{store={...store,...patch};notify?.(store)}
 const t=(zh,en)=>store.prefs.language==='en'?en:zh
 const pref=(patch)=>{set({prefs:{...store.prefs,...patch}});call('save',patch).catch(err)}
@@ -167,22 +175,25 @@ function receive({event_type:k,payload:p}){
   const cwd=p.session.workspace,sid=p.session.session_id,projects=[cwd,...a.projects.filter(x=>x!==cwd)].slice(0,20)
   p.commands=p.commands?.map(c=>c.name==='discover'?{...c,description:t('独立选题与查新 · 可用 --through 限定年份','Discover questions · use --through for a year cutoff')}:c.name==='web'?{...c,description:t('联网检索公开网页和论文','Search the web and literature')}:c.name==='compact'?{...c,description:t('压缩上下文，保留原始聊天记录','Compact context locally')}:c.name==='login'?{...c,description:t('登录 ChatGPT','Sign in to ChatGPT')}:c)
   set({s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[]})
-  if(cwd!==a.cwd||sid!==a.sid||!a.ready){pref({folder:cwd,projects});send('desktop_history',{paths:projects});send('desktop_threshold',{chars:a.prefs.threshold||160000,model:a.prefs.modelCompact!==false})}
+  if(!a.ready)set({stream:[],checkChoices:[],nextSteps:[],design:{},popup:'',researchMode:null,plan:false,queued:0})
+  if(cwd!==a.cwd||sid!==a.sid||!a.ready){pref({folder:cwd,projects});send('desktop_history',{paths:projects})}
   if(sid!==a.sid||a.s.active_model_profile_id!==p.active_model_profile_id||a.s.thinking_effort!==p.thinking_effort){if(p.thinking_effort||p.active_model_profile_id?.startsWith('chatgpt/'))info('effort_levels')}
   if(!a.ready||sid!==a.sid||cwd!==a.cwd||a.s.active_model_profile_id!==p.active_model_profile_id)info('context')
   if(!a.ready||sid!==a.sid){info('research');if(a.sid&&a.sid!==sid)set({picks:[]})}
  }
  if(k==='research_progress')set({liveResearch:p})
  if(k==='context_compacting'&&p.session===a.sid)set({compacting:p.active})
- if(k==='context_compacted'&&p.session===a.sid)set({stream:[...a.stream,{role:'compacted',summary:p.summary,automatic:p.automatic}]})
+ if(k==='context_compacted'&&p.session===a.sid)set({stream:[...a.stream,{role:'compacted',summary:p.summary,automatic:p.automatic,method:p.method||'local'}]})
+ if(k==='cache_usage'&&(!p.session||p.session===a.sid))set({s:{...a.s,cache_usage:p}})
+ if(k==='trajectory_changed'&&p.session===a.sid&&a.page==='trajectory')info('trajectory')
  if(k==='skill_choices'&&p.session===a.sid)set({checkChoices:p.choices})
  if(k==='desktop_history')set({threads:p.items||[]})
  if(['desktop_chat_records','chats_open'].includes(k))send('desktop_history',{paths:a.projects})
  if(k==='next_steps'&&p.session===a.sid)set({nextSteps:p.items})
- if(k==='transcript_reset')set({checkChoices:[],nextSteps:[],stream:[],design:{},popup:'',steps:[]})
+ if(k==='transcript_reset')set({checkChoices:[],nextSteps:[],stream:[],design:{},popup:'',steps:[],researchMode:null,plan:false,queued:0})
  if(k==='turn_started')set({checkChoices:[],nextSteps:[],stage:null,busy:true,begin:Date.now()})
  if(k==='progress_delta')set({stage:{...p,start:Date.now()}})
- if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(a.page==='auto'||a.researchChat)info('research')}
+ if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(a.page==='trajectory')info('trajectory');if(a.page==='auto'||a.researchChat)info('research')}
  if(k==='queued_input_update')set({queued:p.count})
  if(k==='planbox_update')set({steps:p.items||[],plan:true})
  if(k==='desktop_design')set({design:p,designBusy:false})
@@ -212,12 +223,14 @@ function receive({event_type:k,payload:p}){
  if(k==='profile_preview')set({profilePreview:p})
  if(k==='provider_profiles'){const available={...a.available};const discovery={...a.discovery};const changed=p.saved_id||p.deleted_id;if(changed){delete available[changed];delete discovery[changed]}
   const picks=(a.picks||[]).filter(v=>p.items.some(x=>x.id===v.id&&!x.removed_models?.includes(v.model)))
-  set({profiles:p,available,discovery,picks});if(p.notice){send('refresh_state');info('context')}}
+  set({profiles:p,available,discovery,picks,...(p.notice?{info:{...a.info,context:null}}:{})});if(p.notice){send('refresh_state');info('context')}}
  if(k==='model_choices'&&p.profile_id){
+  if(p.stale){set({discovery:{...a.discovery}});return}
   if(!p.error&&p.profile_id==='chatgpt'&&a.s.model_mode==='chatgpt')info('effort_levels')
   const available={...a.available}
   if(!p.error)available[p.profile_id]=p.models||[]
   set({available,discovery:{...a.discovery,[p.profile_id]:p}})
+  if(p.profile_id===a.profiles?.active)info('context')
  }
  if(k==='instruction_files')set({instructions:p})
  if(k==='desktop_jobs')set(p.log!=null?{jobLog:p.log}:{jobs:p.items})
@@ -237,7 +250,7 @@ function receive({event_type:k,payload:p}){
  if(k==='settings_finished')send('refresh_state')
  if(k==='settings_notice'&&!p.text.startsWith('Thinking effort:'))err(p.text)
  if(k==='error'||k==='answer_reset')set({nextSteps:[]})
- if(k==='offline')set({ready:false,busy:false,compacting:false,stage:null,stream:a.stream.map(row=>row.status==='running'?{...row,status:'cancelled',ms:Date.now()-row.start}:row)})
+ if(k==='offline')set({ready:false,busy:false,compacting:false,stage:null,queued:0,stream:a.stream.map(row=>row.streaming?{...row,streaming:false}:row.status==='running'?{...row,status:'cancelled',ms:Date.now()-row.start}:row)})
  if(k==='api_error')set({connectionError:{message:p.message}})
  if(['desktop_error','error','api_error','profile_error'].includes(k)){err(p.message||p.text||p.error);set({pluginBusy:false})}
  if(k==='terminal')document.dispatchEvent(new CustomEvent('tty',{detail:p.text}))
@@ -252,7 +265,7 @@ function receive({event_type:k,payload:p}){
   if(['answer_delta','transcript_delta','markdown_document'].includes(k)){
    const index=rows.findIndex(x=>x.turn===turn&&x.streaming)
    const live=k==='answer_delta',role=msg.role||'agent'
-   const row={role,text:(live&&index>=0?rows[index].text:'')+(msg.text||''),streaming:live,notice:msg.item_type==='notice',turn}
+   const row={role,text:(live&&index>=0?rows[index].text:'')+(msg.text||''),streaming:live,wasStreaming:live||index>=0,notice:msg.item_type==='notice',turn}
    if(role==='user'&&rows.at(-1)?.role==='user'&&rows.at(-1).text===row.text)return
    if(index>=0&&role==='agent')rows[index]=row;else rows.push(row)
   }else{
@@ -343,14 +356,27 @@ function Picker({a}){
  <div className="flex end"><button onClick={()=>set({picker:null})}>{t('取消','Cancel')}</button>{a.picker.mode!=='file'&&<button className="primary" onClick={()=>select(dir.path)}> {a.picker.mode==='skill'?t('安装此文件夹中的技能','Install from folder'):t('使用此目录','Use folder')}</button>}</div></Modal>
 }
 function contextUsage(a){
- const v=a.sid&&a.info.context?.session===a.sid&&a.info.context?.workspace===a.cwd?a.info.context:{}
+ const v=a.sid&&a.info.context?.session===a.sid&&a.info.context?.workspace===a.cwd&&a.info.context?.model===a.s.model_id?a.info.context:{}
  const counts=v.estimated||{}
  const total=Object.values(counts).reduce((n,x)=>n+Number(x),0) as number
  const active=a.profiles?.active
+ const profile=a.profiles?.items?.find(x=>x.id===active)
  const manual=a.prefs.contextWindows?.[v.meter_key]
- const reported=v.limit||a.discovery?.[active]?.windows?.[v.model]
- const limit=reported||manual
- return {v,counts,total,limit:Number.isSafeInteger(limit)&&limit>0?limit:null,manual,reported}
+ const model=a.s.model_id
+ const reported=v.limit||(profile?.active&&profile.model===model?(a.discovery?.[active]?.windows?.[model]??profile?.windows?.[model]):null)
+ const assumed=reported?0:AUTO_LIMIT
+ const limit=manual||reported||assumed
+ return {v,counts,total,limit:Number.isSafeInteger(limit)&&limit>0?limit:null,manual,reported,assumed}
+}
+const AUTO_LIMIT=1000000
+function compactThreshold(a){
+ const value=a.prefs.threshold
+ const {manual,reported,counts,v}=contextUsage(a)
+ const known=manual||reported
+ const overhead=(counts.system||0)+(counts.files||0)+(counts.skills||0)+(v.schema_tokens||0)
+ const budget=known?Math.max(256,Math.floor((known*.8-overhead)*3)):160000
+ const selected=value!=='auto'&&value!=null&&Number(value)>0?Number(value):budget
+ return Math.max(256,Math.min(50000000,selected,budget))
 }
 function WindowLimit({a,v,manual,reported}){
  const [edit,E]=state(false),[value,V]=state('')
@@ -363,21 +389,22 @@ function WindowLimit({a,v,manual,reported}){
   else return
   pref({contextWindows});E(false)
  }
- if(reported||!v.model||!v.meter_key)return null
+ if(!v.model||!v.meter_key)return null
  return edit?<form className="limitEdit" onSubmit={e=>{e.preventDefault();save()}}>
   <div className="flex"><input autoFocus className="grow" aria-label={t('模型上下文上限','Model context limit')} placeholder={t('输入 Token 上限','Token limit')} value={value} inputMode="numeric" onChange={e=>V(e.target.value.trim())}/>
    <button type="button" onClick={()=>E(false)}>{t('取消','Cancel')}</button>
    <button className="primary" disabled={!valid}>{t('保存','Save')}</button></div>
-  <div className="flex"><small className="grow break">{v.model} · {t('仅用于估算占用比例','For usage estimates only')}</small>
+  <div className="flex"><small className="grow break">{v.model} · {t('用于占用估算与压缩预算','Used for usage and compaction budgets')}</small>
    {manual&&<button type="button" onClick={()=>save(true)}>{t('清除','Clear')}</button>}</div>
- </form>:<button className="editLimit" onClick={()=>{E(true);V(manual?String(manual):'')}}>{manual?t('手动上限','Manual limit'):t('设置上限','Set limit')}<Pencil/></button>
+ </form>:<button className="editLimit" onClick={()=>{E(true);V(String(manual||reported||AUTO_LIMIT))}}>{manual?t('手动上限','Manual limit'):reported?t('模型上限','Model limit')+' · '+num(reported):t('估算上限','Estimated limit')+' · '+num(AUTO_LIMIT)}<Pencil/></button>
 }
 function Meter({a}){
  const {v,counts,total,limit,manual,reported}=contextUsage(a)
  const fields=[['messages',t('对话消息','Messages')],['summary',t('上下文摘要','Summary')],['tools',t('工具定义与调用','Tools and calls')],['files',t('指令文件','Instructions')],['system',t('系统提示','System prompt')],['mcp',t('MCP 调用','MCP calls')],['skills',t('技能','Skills')]]
  const pct=(n,max)=>n===0?'0%':n/max<0.001?'<0.1%':(100*n/max).toFixed(1)+'%'
  const colors=['#659dda','#b398e7','#d69060','#56aa9d','#d2aa59','#979797','#777']
- const threshold=a.prefs.threshold||160000
+ const thresholdChoice=a.prefs.threshold||'auto'
+ const threshold=compactThreshold(a)
  const model=a.prefs.modelCompact!==false
  const compact=v.compaction
  const saving=compact?Math.round(100*(compact.before-compact.after)/compact.before):0
@@ -385,6 +412,7 @@ function Meter({a}){
  const usage=limit&&total/limit
  const local=Number(v.chars||0)
  const method=x=>x?t('模型摘要','Model summary'):t('本地精简','Local only')
+ const cache=a.s.cache_usage||{},cacheTotal=(cache.hit||0)+(cache.miss||0)
  return <div className="pop meter scroll">
  <div className="flex"><b className="grow">{t('上下文','Context')}</b><small className="clip">{v.model}</small><Icon i={X} label={t('关闭','Close')} click={()=>set({popup:''})}/></div>
  <section className="meterTop">
@@ -401,18 +429,17 @@ function Meter({a}){
  <section className="compactPanel">
   <div className="flex"><span className="grow">{t('下次压缩方式','Next compaction')}</span>
    <select disabled={a.busy} aria-label={t('压缩方式','Method')} value={model?'model':'local'} onChange={e=>{
-    const useModel=e.target.value==='model';pref({modelCompact:useModel});send('desktop_threshold',{chars:threshold,model:useModel})
+    pref({modelCompact:e.target.value==='model'})
    }}><option value="model">{method(true)}</option><option value="local">{method(false)}</option></select>
   </div>
   <div className="flex"><span className="grow">{t('自动压缩阈值','Auto-compact at')}</span>
-    <select disabled={a.busy} aria-label={t('自动压缩阈值','Compaction threshold')} value={threshold} onChange={e=>{
-      const chars=+e.target.value;pref({threshold:chars});send('desktop_threshold',{chars,model})
-      if(v.chars>=chars&&!locked)send('desktop_compact',{session:a.sid,automatic:true})
-      info('context')
-    }}>{[40000,80000,120000,160000].map(n=><option key={n} value={n}>{num(n)+t(' 字符',' chars')}</option>)}</select>
+    <select disabled={a.busy} aria-label={t('自动压缩阈值','Compaction threshold')} value={thresholdChoice} onChange={e=>{
+      const choice=e.target.value
+      pref({threshold:choice==='auto'?'auto':+choice})
+    }}><option value="auto">{t('自动','Auto')} · {t('上下文的 80%','80% of context')}</option>{[40000,80000,120000,160000].map(n=><option key={n} value={n}>{num(n)+t(' 字符',' chars')}</option>)}</select>
   </div>
   <div className="flex compactHistory"><div className="grow">
-    <div className="flex"><span className="grow">{t('本地历史','History')}</span><small>{v.estimated?num(local):'—'} {t('字符','chars')}</small></div>
+    <div className="flex"><span className="grow">{t('本地历史','History')}</span><small className="historyThreshold">{v.estimated?num(local):'—'} / {num(v.threshold??threshold)} {t('字符','chars')}</small></div>
     <div className="meterbar historyBar" title={pct(local,threshold)}><i style={{width:Math.min(100,local/threshold*100)+'%',background:'#659dda'}}/></div>
   </div>
   <button className="primary compactNow" disabled={locked} onClick={()=>send('desktop_compact',{session:a.sid})}>{a.compacting?t('压缩中…','Compacting…'):compact&&!v.can_compact?t('已压缩','Compacted'):t('立即压缩','Compact now')}</button></div>
@@ -431,6 +458,9 @@ function Meter({a}){
  {fields.map(([k,label],i)=>counts[k]>0&&<div className="flex" key={k}><i style={{background:colors[i]}}/><span className="grow">{label}</span><span>{num(counts[k])}</span></div>)}
  </div>
  {v.latest_input!=null&&<div className="flex lastInput"><small className="grow">{t('上次请求报告的输入','Last reported input')}</small>{num(v.latest_input)} Tokens</div>}
+ <div className="cacheUsage"><div className="flex"><small className="grow">{t('输入缓存命中','Input cache hit')}</small><b>{cacheTotal?pct(cache.hit||0,cacheTotal):'—'}</b></div>
+  <div className="meterbar"><i style={{width:(cacheTotal?100*(cache.hit||0)/cacheTotal:0)+'%',background:'#56aa9d'}}/></div>
+  <div className="flex"><small className="grow">{t('已命中','Hit')} {num(cache.measured?cache.hit:null)} · {t('未命中','Miss')} {num(cache.measured?cache.miss:null)}</small><small>{num(cache.measured||0)}/{num(cache.requests||0)} {t('次有缓存数据','with cache data')}</small></div></div>
  <hr/>{[['tools',t('可用工具','Available tools')],['files',t('指令文件','Instruction files')],['skills',t('可用技能','Skills')],['mcp',t('MCP 服务','MCP servers')]].map(([k,label])=><details key={k}><summary>{label}<span>{v[k]?.length||0}</span></summary>{v[k]?.map(x=><div className="break muted" key={x}>{x}</div>)}</details>)}
  </div>
 }
@@ -531,8 +561,8 @@ function Chat({a}){
   ...(a.s.commands||[]).filter(x=>x.name!=='plan'&&x.name!=='discover')].filter(x=>x.usage.startsWith(d)&&x.usage!==d):[]
  return <div className="chat">
  {entries.length?<div className="scroll grow" ref={feed} onScroll={e=>{let el=e.currentTarget;pinned.current=el.scrollHeight-el.scrollTop-el.clientHeight<75}}><div className="transcript">{entries.map((r,i)=>r.role==='compacted'?<div key={i} className="compactMark"><button onClick={()=>{info('context');set({popup:'meter'})}}>
-  <AlignLeft/>{r.automatic?t('已自动压缩上下文','Context auto-compacted'):t('上下文已压缩','Context compacted')}<ChevronRight/></button></div>:r.role==='detail'?<ActivityRow key={r.key} row={r}/>:<div key={i} className={'msg '+r.role} onContextMenu={e=>messageMenu(e,r)}>
- <div className="messageBody"><RichText text={r.streaming?r.text.replace(/\n[ \t]*(?:\*\*)?next_steps\s*[:：][\s\S]*$/i,''):r.text} typing={!r.notice&&r.role!=='user'&&a.prefs.typing!==false&&!r.streaming&&i===entries.length-1&&r.turn>0} language={a.prefs.language}/></div>
+  <AlignLeft/>{r.method==='model'?(r.automatic?t('已自动压缩上下文','Context auto-compacted'):t('上下文已压缩','Context compacted')):(r.automatic?t('已自动精简上下文','Context auto-simplified'):t('上下文已本地精简','Context simplified locally'))}<ChevronRight/></button></div>:r.role==='detail'?<ActivityRow key={r.key} row={r}/>:<div key={i} className={'msg '+r.role} onContextMenu={e=>messageMenu(e,r)}>
+ <div className="messageBody"><AnswerBody a={a} r={r} i={i}/></div>
  <Icon i={Copy} label={t('复制','Copy')} click={()=>copyText(r.text,a.prefs.language)}/></div>)}{pending&&<Pending a={a}/>}</div></div>:<div key={a.hello} className="welcome">{greet[a.hello]}</div>}
  {a.checkChoices?.length&&!a.busy&&!d&&!a.popup?
   <div className="serverChecks"><div className="flex"><small className="grow">{a.s.plan_mode?t('退出规划后可执行只读检查','Exit plan mode to run a check'):t('本机只读检查 · 点击执行','Local read-only checks · Click to run')}</small>
@@ -578,6 +608,99 @@ function Chat({a}){
 function Plan({a}){
  return <div className="plan col"><div className="flex"><b className="grow">{t('分析计划','Plan')}</b><Icon i={X} label={t('关闭','Close')} click={()=>set({plan:false})}/></div><div className="scroll grow">{(a.steps||[]).map(x=><div className="card break" key={x.ordinal}><small>{x.ordinal} · {x.status}</small><pre>{x.label}</pre></div>)}</div>
  <div className="flex"><button onClick={()=>ask('/check')}>{t('检查','Check')}</button><button onClick={()=>ask('/results')}>{t('结果','Results')}</button><button className="primary" disabled={!a.steps?.length||a.busy} onClick={()=>compose('/run')}>{t('准备执行','Review run')}</button></div></div>
+}
+function traceKind(k){return k==='user'?t('用户','User'):k==='assistant'?t('回答','Answer'):k==='thinking'?t('思考','Thinking'):k==='tool'?t('工具','Tool'):k==='compaction'?t('压缩','Compaction'):t('请求','Request')}
+const traceKey=r=>`${r.turn}:${r.id}`
+function tracePreview(r){
+ if(r.kind==='tool')return r.title||t('工具调用','Tool call')
+ if(r.kind==='compaction')return `${num(r.before)} → ${num(r.after)} ${t('字符','chars')} · ${r.method==='model'?t('模型摘要','Model summary'):t('本地精简','Local only')}`
+ if(r.kind==='request'){const total=r.hit!=null&&r.miss!=null?r.hit+r.miss:null;return `${num(r.input??total)} ${t('输入 Tokens','input tokens')} · ${t('命中','hit')} ${total?Math.round(100*r.hit/total)+'%':'—'}`}
+ return String(r.text||'').replace(/\s+/g,' ').trim()
+}
+function traceSub(r){
+ if(r.kind==='tool'||r.kind==='thinking')return [r.status||'',r.kind==='thinking'?r.model||'':''].filter(Boolean).join(' · ')
+ if(r.kind==='request')return [r.model,r.status].filter(Boolean).join(' · ')
+ if(r.kind==='compaction')return r.automatic?t('自动','Auto'):t('手动','Manual')
+ return ''
+}
+function Trajectory({a}){
+ const data=a.info.trajectory&&a.info.trajectory.session===a.sid&&a.info.trajectory.workspace===a.cwd?a.info.trajectory:null
+ const [query,Q]=state(''),[chosen,S]=state('')
+ effect(()=>{if(!data)info('trajectory')},[a.sid,a.cwd])
+ const rows=data?.records||[]
+ const search=query.trim().toLowerCase()
+ const visible=rows.filter(r=>!search||JSON.stringify(r).toLowerCase().includes(search))
+ const grouped=new Map<number,any[]>()
+ for(const r of visible){
+  const turn=typeof r.turn==='number'?r.turn:0
+  if(!grouped.has(turn))grouped.set(turn,[])
+  grouped.get(turn).push(r)
+ }
+ const groups=Array.from(grouped,([turn,rows])=>({turn,rows})).sort((a,b)=>a.turn-b.turn)
+ const chosenRow=rows.find(r=>traceKey(r)===chosen)
+ const usage=data?.usage||a.s.cache_usage||{hit:0,miss:0,requests:0}
+ const tokens=(usage.hit||0)+(usage.miss||0)
+ const toolCount=new Set(rows.filter(r=>r.kind==='tool').map(traceKey)).size
+ const turnCount=data?.turns??new Set(rows.filter(r=>r.turn>0).map(r=>r.turn)).size
+ const fields:any[]=chosenRow?[
+  [t('轮次','Turn'),String(chosenRow.turn)],
+  ...(chosenRow.at?[[t('时间','Time'),traceTime(chosenRow.at)]]:[]),
+  ...(chosenRow.model?[[t('模型','Model'),chosenRow.model]]:[]),
+  ...(chosenRow.status?[[t('状态','Status'),chosenRow.status]]:[]),
+  ...(chosenRow.elapsed_ms!=null?[[t('耗时','Elapsed'),(chosenRow.elapsed_ms/1000).toFixed(1)+t(' 秒',' s')]]:[]),
+  ...(chosenRow.kind==='request'?[[t('供应商','Provider'),chosenRow.provider||'—'],[t('用途','Purpose'),chosenRow.purpose||'—'],[t('输入','Input'),num(chosenRow.input)],[t('输出','Output'),num(chosenRow.output_tokens)],[t('命中','Hit'),num(chosenRow.hit)],[t('未命中','Miss'),num(chosenRow.miss)],[t('命中率','Hit rate'),chosenRow.hit!=null&&chosenRow.miss!=null&&chosenRow.hit+chosenRow.miss?Math.round(100*chosenRow.hit/(chosenRow.hit+chosenRow.miss))+'%':'—']]:[]),
+  ...(chosenRow.kind==='compaction'?[[t('压缩前','Before'),num(chosenRow.before)],[t('压缩后','After'),num(chosenRow.after)],[t('方式','Method'),chosenRow.method==='model'?t('模型摘要','Model summary'):t('本地精简','Local only')],[t('触发','Trigger'),chosenRow.automatic?t('自动','Automatic'):t('手动','Manual')],[t('摘要','Summary'),chosenRow.summary?t('有','Yes'):t('无','No')]]:[])
+ ]:[]
+ return <div className="trajectory">
+  <header className="trajTop"><div className="grow"><b>{t('轨迹','Trajectory')}</b><small className="block">{data?t('近期请求、思考、工具与压缩记录','Recent model requests, thinking, tools and compaction'):t('正在读取轨迹…','Loading trajectory…')}</small></div>
+   <button onClick={()=>info('trajectory')}><RefreshCw/>{t('刷新','Refresh')}</button></header>
+  <div className="trajStats">
+   <div><small>{t('轮次','Turns')}</small><b>{turnCount}</b></div>
+   <div><small>{t('模型请求','Model requests')}</small><b>{num(usage.requests||0)}</b></div>
+   <div><small>{t('工具调用','Tool calls')}</small><b>{toolCount}</b></div>
+   <div><small>{t('缓存命中','Cache hit')}</small><b>{tokens?Math.round(100*(usage.hit||0)/tokens)+'%':'—'}</b></div>
+   <div><small>{t('历史字符','History chars')}</small><b>{num(data?.chars??0)}</b></div>
+  </div>
+  <div className="trajFilters flex"><input className="grow" placeholder={t('搜索轨迹…','Search the trajectory…')} value={query} onChange={e=>Q(e.target.value)}/></div>
+  <TraceTimeline rows={rows} choose={S}/>
+  <div className="trajBody">
+   <div className="trajList scroll">
+    {!rows.length&&<div className="empty">{data?t('还没有记录','No records yet'):t('正在读取…','Loading…')}</div>}
+    {!!rows.length&&!visible.length&&<div className="empty">{t('没有匹配的记录','No matching records')}</div>}
+    {groups.map(g=><section key={g.turn} className="trajTurn">
+     <div className="trajTurnHead"><span>{g.turn>0?t('第 ','Turn ')+g.turn+t(' 轮',''):t('未关联轮次','Unassigned turn')}</span><small>{g.rows.length}{t(' 条记录',' records')}</small></div>
+     {g.rows.map(r=><button key={traceKey(r)} className={'trajRow '+r.kind+(chosen===traceKey(r)?' on':'')} onClick={()=>S(traceKey(r))}>
+      <span className="trajKind">{traceKind(r.kind)}</span>
+      <span className="trajPreview clip">{tracePreview(r)||t('（空）','(empty)')}</span>
+      <small className="trajSub clip">{traceSub(r)}</small>
+     </button>)}
+    </section>)}
+   </div>
+   {chosenRow&&<aside className="trajInspector scroll">
+    <div className="flex"><b className="grow">{traceKind(chosenRow.kind)}</b><Icon i={X} label={t('关闭','Close')} click={()=>S('')}/></div>
+    {chosenRow.kind==='tool'&&<div className="break"><b>{chosenRow.title}</b></div>}
+    <div className="trajFields">{fields.map(([k,v],i)=><div key={i}><small>{k}</small><span className="break">{v}</span></div>)}</div>
+    {(chosenRow.text||chosenRow.output||chosenRow.error)&&<pre className="trajDetail">{chosenRow.kind==='tool'?[chosenRow.error,chosenRow.output].filter(Boolean).join('\n'):chosenRow.text}</pre>}
+   </aside>}
+  </div>
+ </div>
+}
+function traceTime(ms){
+ try{return new Date(ms+28800000).toISOString().replace('T',' ').slice(0,19)}catch{return ''}
+}
+function TraceTimeline({rows,choose}){
+ if(!rows.length)return null
+ const laneOf=r=>r.kind==='tool'?'tool':r.kind==='user'?'input':'model'
+ const n=rows.length,step=100/n
+ const lanes=[['input',t('输入','Input')],['model',t('模型','Model')],['tool',t('工具','Tool')]]
+ return <div className="trajOverview" aria-label={t('按记录顺序的时间条','Record sequence overview')}>
+  {lanes.map(([k,name])=><div className="trajLane" key={k}><small>{name}</small>
+   <div className="trajTrack">{rows.map((r,i)=>laneOf(r)!==k?null:
+    <i key={traceKey(r)} className={(r.kind==='tool'&&r.status&&r.status!=='completed')?'bad':k}
+     style={{left:(i*step+step*.12)+'%',width:(step*.76)+'%'}}
+     title={(r.at?traceTime(r.at)+' · ':'')+traceKind(r.kind)+' · '+tracePreview(r).slice(0,120)}
+     onClick={()=>choose(traceKey(r))}/>)}</div></div>)}
+ </div>
 }
 function Quick({a}){
  
@@ -1022,13 +1145,20 @@ function App(){
  const system=matchMedia('(prefers-color-scheme: dark)')
  const [dark,R]=state(system.matches)
  effect(()=>{system.onchange=e=>R(e.matches)},[])
+ const chars=compactThreshold(a),{manual,reported,v}=contextUsage(a),windowTokens=manual||reported||null
+ effect(()=>{
+  if(!a.ready||!a.sid||!v.meter_key)return
+  send('desktop_threshold',{session:a.sid,model_id:a.s.model_id,meter_key:v.meter_key,chars,window_tokens:windowTokens,model:a.prefs.modelCompact!==false})
+  info('context')
+ },[a.ready,a.sid,a.cwd,a.s.model_id,v.meter_key,chars,windowTokens,a.prefs.modelCompact])
  if(!a.catalog)return <div className="loading">···</div>
  return <div className={'shell '+((a.prefs.dark==='auto'?dark:a.prefs.dark)?'dark ':'light ')+(a.prefs.motion===false?'still ':'')+(mac?'mac ':'')+(a.hidden?'hidden':'')} style={{fontSize:(a.prefs.size||14)+'px'}}>
  {a.contextMenu&&<ContextMenu menu={a.contextMenu}/>}
  <Sidebar a={a}/>
  <main><div className="top drag flex">{a.hidden&&<Icon i={PanelLeft} label={t('显示侧栏','Show sidebar')} click={()=>set({hidden:false})}/>}<b className="grow">{a.page==='auto'?t('自动化','Automations'):a.threads.find(x=>x.id===a.sid&&x.path===a.cwd)?.title||''}</b>
+ {a.page!=='auto'&&<div className="viewSwitch"><button className={a.page==='chat'?'on':''} onClick={()=>set({page:'chat'})}>{t('对话','Chat')}</button><button className={a.page==='trajectory'?'on':''} onClick={()=>{set({page:'trajectory',popup:'',plan:false});info('trajectory')}}>{t('轨迹','Trajectory')}</button></div>}
  {!a.ready&&<button onClick={()=>call('start')}>{t('重新连接','Reconnect')}</button>}{a.steps?.length>0&&<button onClick={()=>set({plan:!a.plan})}><PanelRight/>{t('计划','Plan')} · {a.steps.length}</button>}</div>
- <section className="body">{a.page==='chat'?<Chat a={a}/>:<Auto a={a}/>}{a.plan&&<Plan a={a}/>}</section>
+ <section className="body">{a.page==='chat'?<Chat key={a.sid} a={a}/>:a.page==='trajectory'?<Trajectory a={a}/>:<Auto a={a}/>}{a.plan&&a.page==='chat'&&<Plan a={a}/>}</section>
  {a.terminal&&<Tty mode={a.terminal}/>}</main>
  {a.researchChat&&a.researchChat===a.sid&&<Modal cls="researchModal" close={()=>set({researchChat:null})}>
   <ResearchPanel a={a} close={()=>set({researchChat:null})}/></Modal>}

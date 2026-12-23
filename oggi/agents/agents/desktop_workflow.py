@@ -84,6 +84,8 @@ def templates(data):
         store[identifier]=dict(id=identifier,version=1,name=name,nodes=workflow_nodes(data["nodes"]))
         result["saved_id"]=identifier
     elif action=="delete":
+        if not identifier or identifier not in store:
+            raise ValueError("Workflow not found.")
         del store[identifier]
         result["deleted_id"]=identifier
     elif action!="list":
@@ -186,7 +188,7 @@ def panel_question(session, request):
     def ask(title,usage):
         _,mode,model,profile=slots[title]
         api=dict(profile) if mode=="api" else {}
-        api.update(session_id=session.session_id,observe_usage=usage)
+        api.update(session_id=session.session_id,observe_usage=usage,purpose="subagent")
         if getattr(session,"desktop_activity",False):
             session.attach_activity(api,model,mode)
         instructions="Answer the question in its language. Give an independent assessment. No local actions."

@@ -15,7 +15,7 @@ _CURRENT = ContextVar("oggi_usage_attempt", default=None)
 _SCHEMA = """CREATE TABLE IF NOT EXISTS requests (
     time TEXT NOT NULL, session TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
     success INTEGER NOT NULL, input INTEGER, output INTEGER, cached INTEGER, uncached INTEGER,
-    latency_ms INTEGER NOT NULL)"""
+    latency_ms INTEGER NOT NULL, purpose TEXT, turn INTEGER, started_ms INTEGER)"""
 _TOTALS = """count(*) AS requests, coalesce(sum(success),0) AS success,
     sum(input) AS input, sum(output) AS output, sum(cached) AS cached, sum(uncached) AS uncached,
     cast(round(avg(latency_ms)) as integer) AS latency_ms,
@@ -47,6 +47,10 @@ def _number(value):
     return value if type(value) is int and 0 <= value <= 10**12 else None
 
 
+def _purpose(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", value) else "chat"
+
+
 def tokens(total, output, cached=None, uncached=None):
     """Keep a provider's unknown counters distinct from explicit zeroes."""
     current = _CURRENT.get()
@@ -64,6 +68,8 @@ def tokens(total, output, cached=None, uncached=None):
             uncached = total - cached
         if uncached is not None and cached is None:
             cached = total - uncached
+        if cached is not None and uncached is not None and cached + uncached != total:
+            cached = uncached = None
     current["tokens"] = (total, output, cached, uncached)
     bucket = _MEASURED.get()
     if bucket is not None and total is not None and output is not None:
@@ -80,6 +86,7 @@ def separate_tokens(fresh, output, hit, written):
 
 def _finish(current, success):
     elapsed = round((time.monotonic() - current["start"]) * 1000)
+    rowid = None
     try:
         file = _file()
         file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -90,12 +97,32 @@ def _finish(current, success):
         except FileExistsError:
             pass
         with closing(sqlite3.connect(file, timeout=0.5)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute(_SCHEMA)
-            db.execute("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?,?)",
-                       (current["time"], *current["labels"], int(success), *current["tokens"], elapsed))
+            columns = {row[1] for row in db.execute("PRAGMA table_info(requests)")}
+            for name, datatype in (("purpose", "TEXT"), ("turn", "INTEGER"), ("started_ms", "INTEGER")):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE requests ADD COLUMN {name} {datatype}")
+            db.execute("CREATE INDEX IF NOT EXISTS requests_session ON requests(session)")
+            rowid = db.execute("INSERT INTO requests "
+                       "(time,session,provider,model,success,input,output,cached,uncached,latency_ms,purpose,turn,started_ms) "
+                       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (current["time"], *current["labels"], int(success), *current["tokens"],
+                        elapsed, current["purpose"], current["turn"], current["started_ms"])).lastrowid
     except (OSError, sqlite3.Error):
         # Usage accounting must never cause a failed turn or a model retry.
-        pass
+        rowid = None
+    observer = current.get("observer")
+    if observer:
+        try:
+            total, output, hit, miss = current["tokens"]
+            observer(current["session_id"], {"kind": "request", "id": f"request-{rowid}" if rowid else None,
+                     "at": current["started_ms"], "turn": current["turn"], "provider": current["labels"][1],
+                     "model": current["labels"][2], "purpose": current["purpose"],
+                     "status": "completed" if success else "failed", "input": total, "output_tokens": output,
+                     "hit": hit, "miss": miss, "elapsed_ms": elapsed})
+        except Exception:
+            pass
 
 
 def retry():
@@ -103,20 +130,25 @@ def retry():
     current = _CURRENT.get()
     if current is not None:
         _finish(current, False)
-        current.update(start=time.monotonic(), time=_now().strftime("%Y-%m-%d %H:%M:%S"), tokens=(None,)*4)
+        current.update(start=time.monotonic(), time=_now().strftime("%Y-%m-%d %H:%M:%S"),
+                       started_ms=int(time.time()*1000), tokens=(None,)*4)
 
 
 @contextmanager
 def attempt(name, model, api, cancel):
     api = api or {}
-    sid = api.get("session_id") or getattr(cancel, "oggi_session_id", None)
+    context = getattr(cancel, "oggi_usage_context", None)
+    session, turn, observer = context() if context else (getattr(cancel, "oggi_session_id", None), None, None)
+    sid = api.get("session_id") or session
     if not isinstance(sid, str) or not sid:
         yield
         return
     key = api.get("api_key")
     labels = (_session(sid), _label(name, key), _label(model, key))
     current = dict(labels=labels, start=time.monotonic(), time=_now().strftime("%Y-%m-%d %H:%M:%S"),
-                   tokens=(None,)*4)
+                   tokens=(None,)*4, purpose=_purpose(api.get("purpose")), session_id=sid,
+                   turn=turn if sid==session else None, observer=observer if sid==session else None,
+                   started_ms=int(time.time()*1000))
     token = _CURRENT.set(current)
     success = False
     try:
@@ -134,11 +166,46 @@ def last_input(session_id, model, provider):
         return None
     try:
         with closing(sqlite3.connect(file.resolve().as_uri()+"?mode=ro",uri=True,timeout=.2)) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(requests)")}
+            purpose = "AND coalesce(purpose,'chat')='chat' " if "purpose" in columns else ""
             row=db.execute("SELECT input FROM requests WHERE session=? AND model=? AND provider=? AND success=1 "
+                           + purpose +
                            "AND input IS NOT NULL ORDER BY rowid DESC LIMIT 1",
                            (_session(session_id), model, provider)).fetchone()
         return _number(row[0]) if row else None
     except (sqlite3.Error,OSError):
+        return None
+
+
+def session_activity(session_id, limit=400):
+    """Read measured usage and request rows from the durable accounting log."""
+    file = _file()
+    if not file.is_file() or file.is_symlink():
+        return None
+    try:
+        with closing(sqlite3.connect(file.resolve().as_uri()+"?mode=ro", uri=True, timeout=.5)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(requests)")}
+            extras = ", ".join(name if name in columns else f"NULL AS {name}"
+                               for name in ("purpose", "turn", "started_ms"))
+            session = _session(session_id)
+            totals = db.execute("SELECT count(*) AS requests, "
+                "coalesce(sum(CASE WHEN cached IS NOT NULL AND uncached IS NOT NULL THEN cached END),0) AS hit, "
+                "coalesce(sum(CASE WHEN cached IS NOT NULL AND uncached IS NOT NULL THEN uncached END),0) AS miss, "
+                "count(CASE WHEN cached IS NOT NULL AND uncached IS NOT NULL THEN 1 END) AS measured "
+                "FROM requests WHERE session=?", (session,)).fetchone()
+            rows = db.execute("SELECT rowid,time,provider,model,success,input,output,cached,uncached,latency_ms,"+extras+
+                              " FROM requests WHERE session=? ORDER BY rowid DESC LIMIT ?", (session,limit)).fetchall()
+            records = []
+            for row in reversed(rows):
+                at = row["started_ms"] or int(datetime.fromisoformat(row["time"]).replace(tzinfo=_ZONE).timestamp()*1000)
+                records.append(dict(kind="request", id=f"request-{row['rowid']}", at=at, turn=row["turn"] or 0,
+                    provider=row["provider"], model=row["model"], purpose=row["purpose"] or "chat",
+                    status="completed" if row["success"] else "failed", input=row["input"], output_tokens=row["output"],
+                    hit=row["cached"], miss=row["uncached"], elapsed_ms=row["latency_ms"]))
+            return dict(totals), records
+    except (sqlite3.Error, OSError, ValueError, TypeError):
         return None
 
 

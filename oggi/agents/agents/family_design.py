@@ -90,7 +90,7 @@ def _decode(raw):
 
 _FAMILY = r"[A-Za-z0-9][A-Za-z0-9_+./-]{0,79}"
 _PATH = re.compile(
-    r"""(?:"([^"\n]+)"|'([^'\n]+)'|([^\s,，、;；。：:"'()（）]+))""")
+    r"""(?:"([^"\n]+)"|'([^'\n]+)'|((?:[A-Za-z]:[\\/])?[^\s,，、;；。：:"'()（）]+))""")
 _FILE = re.compile(r"\.(?:fa|faa|fna|fasta|pep|cds|gff3?|gtf|hmm|tsv|csv|bed|nwk|treefile|txt)(?:\.gz)?$", re.I)
 _SPECIES = re.compile(
     r"(?:物种(?:列表)?\s*(?:[：:]|包括|是|为|改成|改为)?|"
@@ -185,6 +185,7 @@ def turn(session, message, design):
     api = dict(session.api) if session.mode == "api" else {}
     api.pop("actions", None)
     api["effort"] = session.effort
+    api["purpose"] = "design"
     discussion = {"previous": old, "message": message}
     messages = [{"role": "system", "content": _PROMPT + guidance(session.workspace)},
                 {"role": "user", "content": json.dumps(discussion, ensure_ascii=False)}]
@@ -197,6 +198,30 @@ def turn(session, message, design):
         values = result[field]
         if field == "family":
             previous, values = [previous], [values]
-        if any(value not in previous and value.casefold() not in message.casefold() for value in values):
+        if any(value not in previous and not _mentioned(value, message, field) for value in values):
             raise ValueError("An unconfirmed family, species or input was returned. Please give the exact names.")
     return result
+
+
+def _mentioned(value, message, field=""):
+    """Only accept a new name the user wrote as a whole token, not a substring."""
+    value = " ".join(str(value).split()).casefold()
+    if not value:
+        return field == "family" and bool(re.search(r"(?:清除|取消|去掉|删除|移除|clear|remove)\s*(?:当前\s*|the\s+)?(?:家族|family)", message, re.I))
+    text = " ".join(message.split()).casefold()
+    if field == "inputs" or _FILE.search(value):
+        # Quoted paths are one token, including spaces. Unquoted paths may be
+        # followed by a sentence-ending period, but extensions cannot be split.
+        for double, single, bare in _PATH.findall(message):
+            path = double or single or bare.rstrip(".")
+            if " ".join(path.split()).casefold() == value:
+                return True
+        return False
+    if re.search(r"[\u3400-\u9fff]", value):
+        if re.search(r"(?<!\w)" + re.escape(value) + r"(?!\w)", text):
+            return True
+        if field == "species":
+            names = _local(message, {}).get("species", [])
+            return value in {" ".join(name.split()).casefold() for name in names}
+        return False
+    return re.search(r"(?<![0-9a-z_.+/-])" + re.escape(value) + r"(?![0-9a-z_+/-]|\.[0-9a-z])", text) is not None

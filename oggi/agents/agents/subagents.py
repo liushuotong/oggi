@@ -14,8 +14,10 @@ def collect_reports(tasks, ask, progress, cancel, observe_usage):
                 result["truncated"] = True
         except InterruptedError:
             raise
-        except (ValueError, RuntimeError, OSError) as exc:
-            result = {"task": task, "status": "failed", "error": str(exc)[:400]}
+        except Exception as exc:
+            # One malformed answer must not discard the other independent reports.
+            result = {"task": task, "status": "failed",
+                      "error": (str(exc) or type(exc).__name__)[:400]}
         return result, usage
 
     reports = [None] * len(tasks)

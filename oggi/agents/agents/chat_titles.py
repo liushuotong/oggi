@@ -76,6 +76,8 @@ class AutoTitles:
         self.cancel.set()
         self.cancel=threading.Event()
         self.cancel.oggi_session_id=key
+        turn = session.trace_turn
+        self.cancel.oggi_usage_context=lambda: (key, turn, session._request_finished)
         api=dict(session.api) if session.mode=="api" else {}
         threading.Thread(target=self._generate,args=(root,key,messages,session.mode,session.model,api,self.cancel),
                          daemon=True,name="oggi-title").start()
@@ -88,6 +90,7 @@ class AutoTitles:
         try:
             if cancel.wait(0.5):
                 return
+            api={**api,"purpose":"title"}
             raw=provider.completion(mode,prompt,model,cancel,api=api)
             if not isinstance(raw,str):
                 return

@@ -340,6 +340,8 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
     if plan_only or selection:
         review_id = None
     api = {**api, "actions": supported}
+    if _subagent:
+        api["purpose"] = "subagent"
     if context is not None:
         api["observe_usage"] = context.observe_usage
         api.setdefault("model_activity",context.model_activity)
@@ -355,6 +357,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
                      "last_run": None if _subagent else last_result, "review_id": review_id,
                      "available_outputs": available_outputs(last_result, workspace)}, ensure_ascii=False)}]
     if context is not None:
+        context.schema_bytes = provider.schema_size(supported, suggest) if mode=="api" and context.capabilities.get("tools", True) else 0
         messages, start = context.begin((mode, api.get("provider", "openai"), base, model), messages[0], history, messages[-1])
         api["capabilities"] = context.capabilities
     found = {}
@@ -552,25 +555,29 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
         text_only = repairs >= 2
         if text_only:
             allowed = ["reply"]
-        api["actions"] = [] if text_only else allowed
+            # Disable native tools for the final prose fallback. DeepSeek otherwise
+            # forces next_action even when the appended instruction asks for Markdown.
+            api["actions"] = []
+        else:
+            api["actions"] = allowed
         if context is not None:
-            context.schema_bytes = provider.schema_size(allowed, suggest) if not text_only and mode=="api" and context.capabilities.get("tools", True) else 0
+            context.schema_bytes = (provider.schema_size(api["actions"], suggest)
+                                    if api["actions"] and mode=="api" and context.capabilities.get("tools", True) else 0)
         if cancel.is_set():
             raise InterruptedError("Cancelled")
         progress(f"Waiting for {model}…", "waiting")
         request_messages=messages.copy()
         if text_only:
-            if request_messages[-1].get("role")=="user" and request_messages[-1].get("content","").startswith("Protocol correction:"):
-                request_messages.pop()
-            request_messages[0]={"role":"system","content":(
-                "Answer the original user question in their language using the available conversation and "
-                "evidence. Return only a Markdown answer. Do not request tools, return JSON, claim unverified "
-                "work, or approve any action. Explain missing evidence briefly. Ignore protocol correction text."
-                +guidance(workspace))}
+            request_messages.append({"role":"user","content":(
+                "Stop inspecting. Answer the original user question now in their language using the "
+                "conversation and observations already available. Return only a Markdown answer. Do not "
+                "request tools, return JSON actions, or approve any action. Explain missing evidence briefly.")})
+        if context is not None:
+            context.check_request(request_messages, context.schema_bytes)
         if mode == "chatgpt":
             response = provider.completion(mode, request_messages, model, cancel, api=api)
         elif mode != "api":
-            response = provider.completion(mode, messages.copy(), model, cancel)
+            response = provider.completion(mode, request_messages, model, cancel, api=api)
         try:
             if mode == "api":
                 response = provider.completion(mode, request_messages, model, cancel, api=api)

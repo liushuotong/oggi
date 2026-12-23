@@ -7,7 +7,7 @@ import threading
 import time
 from uuid import uuid4
 
-from . import checkpoint, replies
+from . import checkpoint, replies, trajectory
 from ..analysis_dag.plan import display, step, validate
 from ..analysis_dag.readiness import describe_readiness, inspect_plan
 from ..analysis_dag.recipes import is_template, recipe
@@ -88,11 +88,15 @@ class Session:
         self.desktop_activity = False
         self.thinking_records = []
         self.local_checks = []
+        self.trace = []
+        self.trace_turn = 0
+        self.trace_lock = threading.Lock()
+        self.trace_usage = {"hit": 0, "miss": 0, "requests": 0, "measured": 0}
         self.activity_lock = threading.Lock()
         self.model_compaction = False
         self.model_context = ModelContext(
             lambda text: self.emit("progress_delta", {"message": text}),
-            lambda usage: self.emit("cache_usage", usage),
+            None,
             lambda text: self.emit("thinking_delta", {"text": text}),
             lambda text, phase: self.emit("progress_delta", {"message": text, "phase": phase}),
         )
@@ -128,6 +132,7 @@ class Session:
         self.run_steps = []
         self.result = None
         self.cancel = threading.Event()
+        self.cancel.oggi_usage_context = lambda: (self.session_id, self.trace_turn, self._request_finished)
 
     @property
     def effort(self):
@@ -200,6 +205,8 @@ class Session:
 
     def say(self, text, role="agent", *, markdown=False, context_text=None):
         self.history.append({"role": "user" if role == "user" else "assistant", "content": text})
+        if role == "user":
+            self.trace_turn += 1
         echo = markdown and self.model_context.has_delivered_text(text)
         if not echo:
             pending_text = context_text if context_text is not None else text
@@ -210,6 +217,68 @@ class Session:
         if markdown:
             item["item_type"] = "markdown"
         self.emit("transcript_delta", {"item": item})
+        self._trace({"kind": "user" if role == "user" else "assistant", "text": text})
+
+    def _trace(self, row, expected_session=None):
+        """Record one bounded activity row for the desktop trajectory view."""
+        row = dict(row)
+        if not row.get("id"):
+            row["id"] = trajectory.new_id()
+        row.setdefault("at", int(time.time() * 1000))
+        for field in ("text", "output", "error", "title"):
+            if field in row:
+                row[field] = trajectory.clip(row.get(field))
+        with self.trace_lock:
+            if expected_session is not None and expected_session != self.session_id:
+                return None
+            if type(row.get("turn")) is not int:
+                row["turn"] = self.trace_turn
+            out = trajectory.append(self.trace, row)
+            if row["kind"] == "request":
+                trajectory.add_usage(self.trace_usage, row)
+        return out
+
+    def _request_finished(self, session_id, row):
+        if session_id != self.session_id:
+            return
+        if not row.get("id"):
+            row["id"] = "local-" + trajectory.new_id()
+        if self._trace(row, expected_session=session_id) is not None and session_id == self.session_id:
+            self.emit("cache_usage", {**self.request_usage(), "session": session_id})
+            self.emit("trajectory_changed", {"session": session_id})
+
+    def request_usage(self):
+        from ..llm import usage_log
+        activity = usage_log.session_activity(self.session_id)
+        if activity is None or not activity[0]["requests"]:
+            return dict(self.trace_usage)
+        totals = activity[0]
+        with self.trace_lock:
+            for row in self.trace:
+                if row.get("kind") == "request" and row.get("id", "").startswith("local-"):
+                    trajectory.add_usage(totals, row)
+        return totals
+
+    def trajectory_records(self):
+        from ..llm import usage_log
+        with self.trace_lock:
+            records = [dict(row) for row in self.trace]
+        activity = usage_log.session_activity(self.session_id)
+        if activity and activity[0]["requests"]:
+            # The database is authoritative for real attempts, including background title
+            # generation after the checkpoint was saved. Retain only unlogged local attempts.
+            records = [r for r in records if r.get("kind") != "request" or r["id"].startswith("local-")]
+            records.extend(activity[1])
+            records.sort(key=lambda row: row.get("at", 0))
+        return trajectory.bounded(records)
+
+    def restore_trajectory(self, records, totals=None):
+        loaded = trajectory.load(records)
+        with self.trace_lock:
+            self.trace = loaded or trajectory.from_history(self.history)
+            self.trace_turn = max(sum(m.get("role") == "user" for m in self.history),
+                                  max((row.get("turn", 0) for row in self.trace), default=0))
+            self.trace_usage = trajectory.usage(self.trace, totals)
 
     def attach_activity(self, options, model, mode=None):
         """Keep provider display text separate from chat messages and future requests."""
@@ -264,6 +333,9 @@ class Session:
                     while len(self.thinking_records)>250 or sum(len(r["text"]) for r in self.thinking_records)>1000000:
                         self.thinking_records.pop(0)
             self.emit("thinking_end",record)
+            self._trace({"id": record["id"], "kind": "thinking", "text": record["text"],
+                         "model": model, "status": status, "elapsed_ms": elapsed,
+                         "summary": is_summary, "truncated": record["truncated"]})
             parts.clear()
             key = ""
             size = 0
@@ -283,7 +355,14 @@ class Session:
 
     @model.setter
     def model(self, value):
+        if self.models.get(self.mode) != value:
+            self.model_context.window_tokens = None
         self.models[self.mode] = value
+
+    def context_identity(self):
+        provider = self.api.get("provider", "openai") if self.mode == "api" else "openai"
+        base = self.api.get("base_url", "").rstrip("/") if self.mode == "api" else ""
+        return self.mode, provider, base, self.model
 
     def reset_context(self):
         self.conversation_title = ""
@@ -295,22 +374,30 @@ class Session:
         self.last_local_check=None
         self.last_reply = ""
         trim_at = self.model_context.trim_at
-        self.model_context = ModelContext(self.model_context.progress, self.model_context.usage_changed,
+        window_tokens = self.model_context.window_tokens
+        self.model_context = ModelContext(self.model_context.progress, None,
                                           self.model_context.thinking_changed, self.model_context.stage_changed)
         self.model_context.trim_at = trim_at
+        self.model_context.window_tokens = window_tokens
         self.review_id = None
+        with self.trace_lock:
+            self.trace = []
+            self.trace_turn = 0
+            self.trace_usage = {"hit": 0, "miss": 0, "requests": 0, "measured": 0}
 
     def select(self, mode):
         if mode not in MODES:
             raise ValueError("Choose " + ", ".join(MODES) + " with /provider.")
         if mode != self.mode:
             self.reset_context()
+            self.model_context.window_tokens = None
         self.mode = mode
         self.snapshot()
 
     def use_api(self, profile):
         if self.api != profile:
             self.reset_context()
+            self.model_context.window_tokens = None
         self.api = profile
         self.models["api"] = profile["model"]
         self.select("api")
@@ -374,6 +461,10 @@ class Session:
         else:
             self._last_command = None
         self.emit("execution_detail", payload)
+        self._trace({"id": str(payload.get("id", "")), "kind": "tool",
+                     "title": payload.get("title", ""), "status": payload.get("status", ""),
+                     "output": payload.get("output", ""), "error": payload.get("error", ""),
+                     "elapsed_ms": payload.get("elapsed_ms") or 0})
 
     def update_run(self, manifest, record):
         if "_detail" in record:
@@ -407,7 +498,7 @@ class Session:
                   "model_id": self.model, "model_mode": self.mode,
                   "thinking_effort": self.effort if self.mode in ("api", "chatgpt") and self.model else "",
                   "default_effort": self.default_effort,
-                  "cache_usage": self.model_context.usage(),
+                  "cache_usage": self.request_usage(),
                   "active_model_profile_id": f"{name}/{label_model}", "planbox": self.planbox(),
                   "selected_run_id": run_id, "run_status": status,
                   "no_final_catalog_statement": "oggi + bioinformatics tools"})
@@ -439,6 +530,7 @@ class Session:
         if online:
             from .planner import converse
             context = self.model_context
+            context.switch_identity(self.context_identity(), self.history)
             if not context.turns:
                 context.visible_start = max(0, len(self.history)-13)
             recent = [{**m, "content": m["content"][:4000]} for m in self.history[-13:-1]]
@@ -553,7 +645,11 @@ class Session:
             return None
         options = dict(self.api) if self.mode=="api" else {}
         key = options.get("api_key")
-        budget = 32000
+        capacity = self.model_context.window_tokens
+        max_budget = min(32000, max(0, int(capacity*3*.65)-len(previous or ""))) if capacity else 32000
+        if max_budget < 320:
+            return None
+        budget = max_budget
         lines = []
         for message in reversed(history):
             text = message["content"]
@@ -564,7 +660,7 @@ class Session:
             budget -= len(text)
             if budget < 300 or len(lines)>=80:
                 break
-        if not lines or (not previous and 32000-budget < 320):
+        if not lines or (not previous and max_budget-budget < 320):
             return None
         packet = {"previous_summary":previous, "dialogue":lines[::-1]}
         if budget < 300 or len(lines)>=80:
@@ -581,8 +677,9 @@ class Session:
             "Newer user messages supersede old ones. Aim for at most "
             +str(min(2400,max(160,before//4)))+" characters.")},
             {"role":"user","content":json.dumps(packet,ensure_ascii=False)}]
-        options.update(session_id=self.session_id)
+        options.update(session_id=self.session_id, purpose="compaction")
         try:
+            self.model_context.check_request(prompt)
             raw=provider.completion(self.mode,prompt,self.model,self.cancel,api=options)
             if not isinstance(raw,str):
                 return None
@@ -609,9 +706,13 @@ class Session:
         try:
             record=ctx.compact(self.history,automatic=automatic,
                                summarize=self._summarize if self.model_compaction else None)
-            if self.model_compaction and record:
+            if record:
                 self.emit("context_compacted",{"session":self.session_id,
-                          "summary":bool(record.get("summary")),"automatic":automatic})
+                          "summary":bool(record.get("summary")),"automatic":automatic,
+                          "method":record.get("method","local")})
+                self._trace({"kind":"compaction","before":record.get("before",0),
+                             "after":record.get("after",0),"method":record.get("method","local"),
+                             "automatic":bool(automatic),"summary":bool(record.get("summary"))})
             return record
         except InterruptedError:
             return None

@@ -87,6 +87,14 @@ class FamilyDesignTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fd.turn(self.session, "Continue", self.initial)
 
+    def test_explicit_names_and_paths_are_not_substrings(self):
+        for value,message,field in [("豌豆","分析甜豌豆","species"),("gene.fa","输入 gene.fa.gz","inputs"),
+                                    ("gene.fa",'输入 "my gene.fa"',"inputs"),("gene.fa","输入 data/gene.fa","inputs")]:
+            self.assertFalse(fd._mentioned(value,message,field))
+        for value,message,field in [("甜豌豆","加入甜豌豆","species"),("gene.fa","输入：gene.fa","inputs"),
+                                    ("my gene.fa",'输入 "my gene.fa"',"inputs"),(r"C:\data\gene.fa",r"输入 C:\data\gene.fa","inputs")]:
+            self.assertTrue(fd._mentioned(value,message,field))
+
     def test_cancel(self):
         self.session.cancel.set()
         with self.assertRaises(InterruptedError):

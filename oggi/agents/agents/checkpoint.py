@@ -81,6 +81,9 @@ def save(session, *, automatic=False):
             record["title"]=item["label"]+" · "+item["action"]
     if automatic and getattr(session, "thinking_records", None):
         record["display_activity"] = list(session.thinking_records)
+    if getattr(session, "trace", None):
+        record["trajectory"] = session.trajectory_records()
+        record["trajectory_usage"] = session.request_usage()
     compact = getattr(getattr(session, "model_context", None), "compaction", None)
     if compact:
         record["compaction"] = compact
@@ -219,6 +222,7 @@ def switch(session, workspace, key):
     session.steps = data.get("steps", [])
     session.history = data.get("history", [])
     session.model_context.restore_compaction(session.history, data.get("compaction"))
+    session.restore_trajectory(data.get("trajectory"), data.get("trajectory_usage"))
     session.result = data.get("result")
     session.run_steps = []
     session.run_state = ("", "")

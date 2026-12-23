@@ -91,7 +91,7 @@ def completion(messages, model, cancel, session_id, *, timeout=300):
            "--print-timeout", f"{timeout}s", "-p", ""]
     content = "\n\n".join(m["content"] for m in messages)
     payload = json.dumps({"event":"user", "message":{"content":content}}, ensure_ascii=False) + "\n"
-    with usage_log.attempt("antigravity", model, {"session_id":session_id}, cancel):
+    with usage_log.attempt("antigravity", model, {"session_id":session_id,"purpose":"research"}, cancel):
         result = _run(cmd, payload.encode(), cancel, timeout=timeout+10)
         usage = result.get("usage") or {}
         usage_log.tokens(usage.get("input_tokens"), usage.get("output_tokens"), usage.get("cache_read_tokens"))

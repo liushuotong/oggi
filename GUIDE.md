@@ -255,17 +255,39 @@ stays available. A compacted request retains recent dialogue and refreshes the
 current plan and result state. Older tool output may require another lookup.
 
 Automatic compaction runs after a completed turn at the selected history
-threshold, initially 160,000 characters. The indicator reports history size
-before and after compaction. These are character counts, independent of the
-model's token window and previously billed requests.
+threshold. Choose **Auto** to reserve 20% of the reported model context for
+output and allow for the system prompt. With no reported or manual limit,
+Auto uses a 160,000-character history threshold. A fixed character count
+is capped by a known context limit. The
+indicator reports history size before and after compaction. These are
+character counts, independent of previously billed requests.
 
 The context panel estimates message, summary, tool and instruction sizes from
 their encoded lengths. The last reported input comes from the usage log and
-can differ from that estimate. If your connection omits the model capacity,
-the panel shows no occupancy percentage. Use **Set limit** to enter the
-documented context window in tokens for that endpoint and model. The override
-affects the display only. Changing the compaction method applies to the next
+can differ from that estimate. If a connection reports no model window, the
+panel displays an assumed 1,000,000 tokens for usage estimates. The pencil button
+edits this limit for the current endpoint and model; **Clear** returns to the
+automatic value. A manual limit affects usage estimates, the compaction
+threshold and the request budget. Changing the compaction method applies to the next
 compaction and keeps the previous summary available.
+
+The context panel also shows the session's reported input-cache totals and the
+share of input tokens served from the provider's prompt cache. The count shows
+requests with cache data and all requests. A dash marks unavailable counters.
+
+### Trajectory
+
+With a conversation open, choose **Trajectory** beside the title. The view
+lists one row per user message, answer, reasoning display, tool call,
+compaction and model request, grouped by turn. Use the search box to
+find a record; select it to see its text, output, status,
+elapsed time, model or reported token counts. Recent activity is stored with
+the conversation and request totals come from the local usage log after a
+restart. Conversations saved before this view was added show their visible dialogue.
+
+Above the records, three lanes (input, model and tool) show the records in
+call order, one block per record. Click a bar to open its record. The
+inspector shows the record's absolute UTC+8 time.
 
 ### Research in project chat
 
