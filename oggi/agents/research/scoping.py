@@ -264,7 +264,8 @@ def research(cycle, seed, *, challenge=None):
         remaining=[p for p in value.get('catalog',[]) if
                    p['relevance']['status'] in ('candidate','adjacent','mixed')]
         remaining.sort(key=lambda p:(bool(p['relevance']['lens']),len(p['via'])),reverse=True)
-        j['unread']=remaining[:16*max(0,opts.get('batches',2)-1)]
+        batches=j.get('question_batches') or opts.get('batches',2)
+        j['unread']=remaining[:16*max(0,batches-1)]
     if not challenge and not opts:
         for paper in value['shortlist'][:5]:
             cycle.check()

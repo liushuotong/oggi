@@ -19,6 +19,13 @@ def query(session, section, name=""):
         from ..research.cycle import history
         root=session.workspace
         return {**library(root),"cycles":history(root)}
+    if section == "research_pipeline":
+        from ..research import pipeline
+        root=session.workspace
+        out=pipeline.catalog_payload(root)
+        if name:
+            out["active_draft"]=pipeline.public_draft(pipeline.load_draft(root,name),root)
+        return out
     if section == "installed":
         from oggi.desktop.extras import _installed
         return {"items":_installed()}

@@ -73,6 +73,7 @@ def save(session, *, automatic=False):
     record = {"version": 1, "workspace": str(session.workspace.resolve()), "history": session.history,
               "steps": session.steps, "result": session.result, "draft_requests": session.draft_requests,
               "plan_mode": session.plan_mode, "last_reply": session.last_reply, "session_id": key,
+              "review_id": getattr(session, "review_id", None), "review_number": getattr(session, "review_number", 0),
               "title": title(session.history), "messages": len(session.history), "draft": len(session.steps)}
     if automatic and getattr(session,"local_checks",None):
         record["local_checks"]=session.local_checks[-100:]
@@ -180,6 +181,8 @@ def read(workspace, key):
         raise ValueError("Invalid checkpoint research request.")
     if not isinstance(data.get("last_reply", ""), str) or not isinstance(data.get("plan_mode", False), bool):
         raise ValueError("Invalid saved planning state.")
+    if data.get("review_id") is not None and not isinstance(data.get("review_id"), str):
+        raise ValueError("Invalid saved plan review token.")
     result = data.get("result")
     if result is not None and (not isinstance(result, dict)
                                or not isinstance(result.get("manifest"), str)
@@ -221,6 +224,15 @@ def switch(session, workspace, key):
     session.draft_requests = data.get("draft_requests", [])[-4:]
     session.steps = data.get("steps", [])
     session.history = data.get("history", [])
+    session.review_id = None
+    saved_review = data.get("review_id")
+    if saved_review and session.steps and session.plan_mode:
+        from ..analysis_dag.readiness import inspect_plan
+        if not inspect_plan(session.steps, session.workspace)["issues"]:
+            session.review_id = saved_review
+            num = data.get("review_number")
+            if type(num) is int and num >= 0:
+                session.review_number = num
     session.model_context.restore_compaction(session.history, data.get("compaction"))
     session.restore_trajectory(data.get("trajectory"), data.get("trajectory_usage"))
     session.result = data.get("result")

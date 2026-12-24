@@ -10,6 +10,46 @@ from oggi.agents.llm import model_selection, provider, settings
 
 
 class ProviderTests(unittest.TestCase):
+    def test_retries_rate_limit_and_interrupted_http_connection(self):
+        attempts, delays, events, resets = [], [], [], []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                attempts.append(self.rfile.read(int(self.headers["Content-Length"])))
+                if len(attempts) == 1:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "5")
+                    self.end_headers()
+                elif len(attempts) == 2:
+                    self.close_connection = True
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"choices":[{"message":{"content":"Recovered"}}]}')
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                api = {"base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "",
+                       "provider": "openai", "retry_config": {"max_attempts": 3, "jitter": 0},
+                       "retry_sleeper": lambda delay, _: delays.append(delay),
+                       "answer_reset": lambda: resets.append(True), "retry_event": events.append}
+                result = provider.completion("api", [{"role": "user", "content": "test"}],
+                                             "test", threading.Event(), api=api)
+            finally:
+                server.shutdown()
+                worker.join()
+        self.assertEqual(result, "Recovered")
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(attempts, [attempts[0]] * 3)
+        self.assertEqual(delays, [5, 2])
+        self.assertEqual(resets, [True, True])
+        self.assertEqual([event["category"] for event in events], ["rate_limit", "network"])
+
     def test_live_activity_before_tool_response_and_cache_trailer(self):
         observed = threading.Event()
         requests = []

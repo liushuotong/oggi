@@ -7,10 +7,10 @@ STEP = {"type": "object", "properties": {"tool": TEXT, "args": STRINGS, "inputs"
         "outputs": STRINGS, "stdout": TEXT}, "required": ["tool", "args"]}
 MAX_SUBAGENTS = 3
 FIELDS = {"column":TEXT,"group_by":STRINGS,"filters":STRINGS,"focus": TEXT, "query": TEXT, "text": TEXT, "tool": TEXT, "path": TEXT, "patterns": STRINGS, "args": STRINGS, "review_id": TEXT,
-          "tasks": STRINGS,
+          "tasks": STRINGS, "offset": {"type":"integer","minimum":0}, "length": {"type":"integer","minimum":1,"maximum":12000},
           "steps": {"type": "array", "items": STEP}, "source": TEXT, "target": TEXT}
 REQUIRED = {"table": ("path",), "offer_check": ("target",), "sources": ("source", "query"), "reply": ("text",), "ask": ("text",), "explain": ("text",), "approve": ("review_id",),
-            "hold": (), "decline": (), "list": (), "find": ("patterns",), "result": ("path",),
+            "hold": (), "decline": (), "list": (), "find": ("patterns",), "read_text": ("path",), "result": ("path",),
             "plan": ("steps",), "workflow": ("args",), "check": ("steps",), "help": ("tool",), "mcp": ("args",),
             "delegate": ("tasks",), "select": ("source",), "target": ("target",), "recheck": ()}
 
@@ -31,8 +31,9 @@ def decode(content, names):
         if key not in obj:
             raise ValueError(f"{obj['action']} requires {key}.")
     for key in obj.keys() & FIELDS.keys():
-        expected = list if FIELDS[key]["type"] == "array" else str
-        if not isinstance(obj[key], expected):
+        kind = FIELDS[key]["type"]
+        expected = {"array": list, "integer": int}.get(kind, str)
+        if (type(obj[key]) is not int if kind == "integer" else not isinstance(obj[key], expected)):
             raise ValueError(f"Invalid {key} value.")
     if obj["action"] in {"reply", "ask", "explain"} and not obj["text"].strip():
         raise ValueError("The response needs visible text.")

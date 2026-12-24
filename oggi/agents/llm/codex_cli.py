@@ -41,11 +41,13 @@ def _object(fields):
 
 def _schema():
     string = {"type": "string"}
+    integer = {"type": "integer"}
     strings = {"type":"array", "items":string}
     step = _object({"tool":string, "args":strings, "inputs":strings, "outputs":strings, "stdout":{"type":["string","null"]}})
     steps = {"type":"array", "items":step}
     variants = {"sources":{"source":string,"query":string,"focus":string}, "reply":{"text":string}, "help":{"tool":string}, "list":{"path":string},
-                "find":{"path":string, "patterns":strings}, "result":{"path":string}, "check":{"steps":steps}, "plan":{"text":string, "steps":steps}}
+                "find":{"path":string, "patterns":strings}, "read_text":{"path":string,"offset":integer,"length":integer},
+                "result":{"path":string}, "check":{"steps":steps}, "plan":{"text":string, "steps":steps}}
     variants.update({action: {"text": string} for action in ("ask", "explain", "hold", "decline")})
     variants["approve"] = {"review_id": string}
     variants["workflow"] = {"text": string, "args": strings}

@@ -27,7 +27,7 @@ const at=process.argv.indexOf('--workspace')
 if(at>=0&&exists(process.argv[at+1]))cwd=p.resolve(process.argv[at+1])
 let window,bridge,terminal,closing=false
 function event(event_type,payload){if(window&&!window.isDestroyed())window.webContents.send('event',{event_type,payload})}
-const allowed=new Set('refresh_state desktop_profiles desktop_default_model desktop_save_profile desktop_profile_preview desktop_switch_profile desktop_delete_profile desktop_restore_profiles desktop_remove_model desktop_profile_models desktop_effort desktop_fast desktop_chat_profile desktop_threshold desktop_compact desktop_jobs desktop_genomes desktop_skills desktop_tbtools desktop_info desktop_settings desktop_plan_mode list_instructions desktop_auto_title desktop_suggestions desktop_poll desktop_history desktop_design_turn desktop_workflows desktop_tool_status desktop_tool_prepare desktop_environment desktop_chat_action list_chats switch_chat desktop_agents desktop_research submit_user_turn cancel_current_turn'.split(' '))
+const allowed=new Set('refresh_state desktop_profiles desktop_default_model desktop_save_profile desktop_profile_preview desktop_switch_profile desktop_delete_profile desktop_restore_profiles desktop_remove_model desktop_profile_models desktop_effort desktop_fast desktop_chat_profile desktop_threshold desktop_compact desktop_jobs desktop_genomes desktop_skills desktop_tbtools desktop_info desktop_settings desktop_plan_mode list_instructions desktop_auto_title desktop_suggestions desktop_poll desktop_history desktop_design_turn desktop_workflows desktop_tool_status desktop_tool_prepare desktop_environment desktop_chat_action list_chats switch_chat desktop_agents desktop_research desktop_research_pipeline desktop_runtime submit_user_turn cancel_current_turn'.split(' '))
 function send(command_type,payload={}){
  if(bridge?.stdin.writable)bridge.stdin.write(JSON.stringify({command_type,payload})+'\n')
 }
@@ -93,13 +93,13 @@ ipcMain.handle('request',async(e,name,a,b)=>{
  }
  case 'show':shell.showItemInFolder(dirPath(a));return
  case 'researchPDF':{
-  if(typeof a!=='string'||!/^research-[a-f0-9]{10}-(?:r\d+|supp)-(?:Fig\d+|E\d+(?:-sensitivity)?|draft)\.pdf$/.test(a))throw Error('Invalid PDF')
+  if(typeof a!=='string'||!/^research-[a-f0-9]{10}-(?:r\d+|supp)-(?:Fig\d+|E\d+(?:-sensitivity)?|draft)(?:-v\d+)?\.pdf$/.test(a))throw Error('Invalid PDF')
   const file=p.join(await io.realpath(cwd),'manuscripts',a)
   if(await io.realpath(file)!==file||!(await io.lstat(file)).isFile())throw Error('Invalid PDF location')
   return shell.openPath(file)
  }
  case 'researchImage':{
-  if(typeof a!=='string'||!/^research-[a-f0-9]{10}-(?:r\d+-(?:E\d+(?:-sensitivity)?|Fig\d+(?:-v2)?|draft)|supp-(?:F\d+|Fig\d+|draft))\.png$/.test(a))throw Error('Invalid chart')
+  if(typeof a!=='string'||!/^research-[a-f0-9]{10}-(?:r\d+-(?:E\d+(?:-sensitivity)?|Fig\d+|draft)|supp-(?:F\d+|Fig\d+|draft))(?:-v\d+)?\.png$/.test(a))throw Error('Invalid chart')
   const root=await io.realpath(cwd)
   const file=p.join(root,'manuscripts',a)
   if(await io.realpath(file)!==file)throw Error('Invalid chart location')

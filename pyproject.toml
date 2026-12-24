@@ -43,6 +43,7 @@ dependencies = [
 busco = ["pyhmmer==0.12.3"]
 figures = ["matplotlib>=3.7,<4", "pypdfium2>=4.30,<6"]
 mcp = ["mcp>=1.12,<2", "json5>=0.9,<1"]
+test = ["pytest>=8"]
 
 [project.urls]
 Homepage = "https://github.com/liushuotong/oggi"

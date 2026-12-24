@@ -40,6 +40,11 @@ def main():
         emit(event, payload)
 
     session = Session(workspace, session_event, mode=config.get("provider"))
+    try:
+        session.runtime.recover_agents()
+        session.runtime.recover_goals()
+    except Exception as exc:
+        session.runtime_recovery_error = str(exc)
     pending = deque()
     turns = threading.Lock()
     worker = None
@@ -167,7 +172,17 @@ def main():
                 elif assignments is not None:
                     from .agents.desktop_workflow import investigations,panel_question
                     tasks, assignments = assignments, None
-                    if isinstance(tasks,dict) and "compact" in tasks:
+                    if isinstance(tasks,dict) and "resume_agent" in tasks:
+                        from .agents.desktop_workflow import resume_investigation
+                        from .runtime.desktop import payload
+                        resume_investigation(session,tasks["resume_agent"])
+                        emit("desktop_runtime",payload(session))
+                    elif isinstance(tasks,dict) and "verify_goal" in tasks:
+                        from .runtime.goals import judge
+                        from .runtime.desktop import payload
+                        judge(session,tasks["verify_goal"])
+                        emit("desktop_runtime",payload(session))
+                    elif isinstance(tasks,dict) and "compact" in tasks:
                         if tasks["compact"]!=session.session_id:
                             raise ValueError("对话已切换，请重试。")
                         record=session.compact_context(automatic=tasks.get("automatic",False))
@@ -178,6 +193,8 @@ def main():
                         request=tasks["research"]
                         if request.get("action")=="auto":
                             cycle.handle(session,message,request)
+                        elif request.get("action")=="approve_draft":
+                            cycle.approve_draft(session,request,message)
                         else:
                             research_task(session,request,message)
                     elif gui and isinstance(tasks,dict) and tasks.get("models") and cycle.intent(message,session.history)=="start":
@@ -341,6 +358,12 @@ def main():
                 with turns:
                     if worker is None:
                         poll_link()
+                if gui:
+                    after = data.get("after", 0)
+                    if type(after) is not int or after < 0:
+                        after = 0
+                    packet = session.runtime.sync(after=after, recipient=session.session_id)
+                    emit("runtime_sync", {**packet, "workspace": str(session.workspace), "session": session.session_id})
             elif kind == "desktop_history":
                 from .agents import chat_records
                 emit("desktop_history", {"items":chat_records.catalog(data.get("paths",[str(session.workspace)]))})
@@ -360,6 +383,46 @@ def main():
                     emit("desktop_workflows",templates(data))
                 except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
                     emit("desktop_error",{"message":str(exc)})
+            elif kind == "desktop_research_pipeline" and gui:
+                from .research import pipeline
+                try:
+                    if data.get("workspace") and data["workspace"]!=str(session.workspace):
+                        raise ValueError("项目已切换，请重新打开流程与 Skills 配置。")
+                    action=data.get("action","get")
+                    if action in ("get","list"):
+                        payload=pipeline.catalog_payload(session.workspace)
+                        if data.get("draft_id"):
+                            payload["active_draft"]=pipeline.public_draft(
+                                pipeline.load_draft(session.workspace,str(data["draft_id"])),session.workspace)
+                    elif action=="discard_draft":
+                        pipeline.discard_draft(session.workspace,str(data.get("draft_id") or ""))
+                        payload=pipeline.catalog_payload(session.workspace)
+                    elif action=="save":
+                        pipeline.save_overrides(session.workspace,data.get("config"))
+                        payload=pipeline.catalog_payload(session.workspace)
+                    elif action=="reset":
+                        pipeline.save_overrides(session.workspace,{"version":1,"steps":{}})
+                        payload=pipeline.catalog_payload(session.workspace)
+                    elif action=="draft":
+                        if worker is not None:
+                            raise ValueError("请等待当前任务结束后再生成流程草案。")
+                        payload=cycle.create_draft(session,data)
+                    elif action=="update_draft":
+                        active=pipeline.update_draft_overrides(session.workspace,str(data.get("draft_id") or ""),data.get("config"))
+                        payload={**pipeline.catalog_payload(session.workspace),"active_draft":active}
+                    elif action=="preview_step":
+                        preview=pipeline.preview_step(session.workspace,str(data.get("step_id") or ""),data.get("config") or {})
+                        payload={**pipeline.catalog_payload(session.workspace),"preview":preview}
+                    elif action=="set_limits":
+                        payload={"limits_result":cycle.set_job_limits(session,data)}
+                    else:
+                        raise ValueError("未知的流程配置操作")
+                    payload["request"]=data.get("request")
+                    payload.setdefault("action",action)
+                    emit("desktop_research_pipeline",payload)
+                except Exception as exc:
+                    emit("desktop_research_pipeline",{"request":data.get("request"),"action":data.get("action"),
+                                                       "error":str(exc)[:1000]})
             elif kind == "desktop_tool_status":
                 from .agents.desktop_workflow import status
                 emit("desktop_tool_status", status())
@@ -452,6 +515,25 @@ def main():
             elif kind == "cancel_current_turn":
                 session.cancel.set()
                 emit("soft_interrupt_ack", {"message": "Cancelling the active turn…"})
+            elif kind=="desktop_runtime" and gui:
+                action=data.get("action","get")
+                if action in {"resume_agent","verify_goal"}:
+                    with turns:
+                        if worker is not None or data.get("session",session.session_id)!=session.session_id:
+                            emit("desktop_error",{"message":"当前会话已切换或任务仍在运行。"})
+                            continue
+                        session.cancel.clear()
+                        next_turn+=1
+                        emit("turn_started",{"turn_id":next_turn})
+                        assignments={"resume_agent":data.get("id","")} if action=="resume_agent" else {"verify_goal":data.get("id","")}
+                        worker=threading.Thread(target=handle,args=("",next_turn,assignments),daemon=True)
+                        worker.start()
+                else:
+                    try:
+                        from .runtime.desktop import handle as runtime_action
+                        emit("desktop_runtime",runtime_action(session,data))
+                    except Exception as exc:
+                        emit("desktop_runtime",{"session":session.session_id,"error":str(exc)[:1000]})
             elif kind=="desktop_research" and gui:
                 with turns:
                     if worker is not None or data.get("session")!=session.session_id or data.get("workspace")!=str(session.workspace):

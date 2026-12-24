@@ -196,12 +196,17 @@ Removing an imported connection leaves the original account and CLI files intact
 ### Install and use skills
 
 Open **Settings → Plugins & skills → Skills**. Import a skill from the local
-Codex directory or select a folder containing `SKILL.md`. The installer
-copies only that document into the user configuration directory. It does
-not run code or copy scripts, credentials or additional references. An
-existing skill with different contents must be removed or renamed first.
-Bundled skills are read-only. Removing a user skill preserves the original
-source and moves the local copy out of the active catalog.
+Codex directory or choose a folder (or a single `SKILL.md` file). Choosing a folder
+copies the complete skill package (`SKILL.md` together with `references/`,
+`scripts/` and `assets/`); choosing one `SKILL.md` file copies only that document.
+Files are written into the user configuration directory using an atomic directory
+move. Symbolic links, credential-like text in package files, packages over 32 MB
+or over 2,000 files are rejected, and installation never runs scripts or copies
+outside files. An existing skill with different contents (including reference
+files) must be removed or renamed first; reinstalling an identical package is a
+no-op. Bundled skills are read-only. Removing a user skill preserves the original
+source and moves the whole managed folder (including any added files) out of the
+active catalog.
 
 In any project, use **+ → Use skill**, type `@` to see suggestions, or send
 `/skill NAME TASK`. The selected instructions accompany the task sent to
@@ -305,6 +310,73 @@ You can also use `/research` followed by a request in English. Name a target
 journal, supply DOIs, or include `search terms: public keywords` on its own line.
 The plus menu offers **Research → Sources and models** for explicit selections.
 The automation view shows live progress and opens the originating conversation.
+
+#### Flow diagram, per-substep skills and approval
+
+**Automations → Research** opens **Flow & skills** by default (the former log is
+available under **Activity timeline**). The diagram follows the four-stage
+research pipeline: brief, literature and evidence map, question selection with
+re-propose/approve/stop branches, and iterative research and manuscript writing
+with parallel evidence/analysis lanes and accept/stop/revise loop branches.
+Clicking a substep card or a branch opens its editor; live status, bound skill
+chips and produced files come from `step_states` and `step_artifacts` on each job.
+
+Every one of the 24 substeps has a `skills` list that is empty by default, plus
+editable hard constraints. Bound skills load their full `SKILL.md` body only into
+that substep's model calls, never into unrelated substeps or global chat. When a
+bound skill package has `references/` or `assets/` text files, the model can
+request specific relative paths with `skill_resources`; local code resolves only
+skills bound to that substep, rejects traversal and symlinks, caps file size and
+count, checks for credentials and supplies the text on a follow-up call. Skill
+scripts are listed nowhere as executable and are never run by the coordinator.
+For local-only or gate substeps, binding a skill or adding an instruction runs one
+extra advisory review call over the local result summary; default runs without
+skills make no extra model calls.
+
+Hard constraints per substep are `instruction` (extra rules), `output_format`
+(`default`, `json`, `markdown`, `text`), `required_fields` (non-empty JSON fields,
+dot paths allowed), `must_include`, `must_avoid` (case-insensitive), `max_retries`
+(0–3) and `enabled` (only optional steps can be disabled; question and manuscript
+review gates cannot be turned off). Local validation runs after each model
+return: rejected answers are never cached or passed downstream, feedback retries
+are counted in usage, and exhausted retries pause the job so you can edit and
+resume. Model call caches also bind the composed prompt, round, goal and source
+identity; changing a step's skills or rules re-runs that step and invalidates
+later cached stages in the round. Files are immutable: re-running a step with new
+content writes `-v2` (and higher) versions instead of overwriting earlier files.
+
+Project defaults are stored in `.oggi/research-pipeline.json`
+(`{"version":1,"steps":{...}}`); the toolbar supports JSON import/export and reset.
+Skill bindings accept installed names, Codex skill names, project skill names
+(`.agents/skills`, `.claude/skills`, `.codex/skills`) or explicit skill folder /
+`SKILL.md` paths, all checked when saving.
+
+From **Research → Research cycle** (or `/research` mode in chat), **Preview flow &
+approve** creates a local draft without model calls and opens its approval banner.
+Editing any substep in draft mode refreshes the draft and issues a new approval
+token. **Approve & start** runs the exact approved snapshot only if the token
+still matches the goal, saved text sources, model endpoints, step config, selected
+images and bound skill materials. If a skill or image changed, review the
+material and refresh the token. In chat, `/research --plan TASK` also saves a draft and returns a draft ID
+without starting. An explicit start message in chat or **Start research now**
+runs immediately under current project defaults, and continuing a paused study
+applies saved project defaults to steps whose prompts changed.
+
+The research form also has a **Loop and budget limits** box: iteration round cap
+(`Fixed cap` or `Unlimited`), time budget (minutes or unlimited), token usage cap
+(blank/unlimited or a value) and question re-propose batch cap (default 2, 1–50).
+`Unlimited` rounds are stored as `limit: null`; text such as `不限轮数` or
+`unlimited rounds` does the same, and numeric text is no longer clamped at 10
+rounds. In **Automations → Research**, the overview's **Adjust limits** button
+changes round/time/token limits on a running study immediately (applied at the
+next budget checkpoint and round check) or writes them to a paused/limit-stopped
+study. A job stopped at its round cap resumes at `round + 1` once its limits
+allow another round. A job stopped by its time or token budget resumes in its
+current round. You can save limits and choose **Save & resume study**
+directly from that dialog. Unlimited-round runs still stop on review approval,
+a stop verdict, missing-evidence/review blocks, or manual pause; when time and
+token budgets are also unlimited, the stale-evidence guard (two rounds with no
+new evidence and no requested experiments) and manual controls remain active.
 
 Use `/discover --through 2024 --batches 3 urban heat island` for question discovery
 without drafting or accessing project materials or conversation history. Repeat

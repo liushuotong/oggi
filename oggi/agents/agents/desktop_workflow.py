@@ -135,7 +135,7 @@ def prepare(session, data, append=False):
             "appended":append, "tool":tool}
 
 
-def investigations(session, tasks):
+def investigations(session, tasks, *, agent_ids=None, record_user=True):
     from .planner import converse
     from .subagents import collect_reports
     if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3 or any(
@@ -143,23 +143,43 @@ def investigations(session, tasks):
         raise ValueError("Enter one to three independent questions.")
     if session.mode == "api" and not session.model:
         raise ValueError("Configure a model in Settings before starting an investigation.")
+    policy = session.permission_policy
+    for task in tasks:
+        policy.require("delegate", task, approved=True)
     session.review_id = None
-    session.say("\n".join(tasks), "user")
+    if record_user:
+        session.say("\n".join(tasks), "user")
 
-    def ask(task, usage):
+    def ask(task, usage, agent_id=""):
         api = dict(session.api) if session.mode == "api" else {}
-        api.update(effort=session.effort, observe_usage=usage)
-        answer, _ = converse(task, [], [], session.workspace, session.model, session.result,
-                             session.cancel, api=api, mode=session.mode, _subagent=True)
+        api.update(effort=session.effort, observe_usage=usage, permission_check=policy.require)
+        previous = session.runtime.agent(agent_id) if agent_id else None
+        history = ([{"role": "assistant", "content": "Earlier report for this assignment:\n" + previous["report"]}]
+                   if previous and previous["report"] else [])
+        answer, _ = converse(task, history, [], session.workspace, session.model, session.result,
+                             session.cancel, api=api, mode=session.mode, _subagent=True,
+                             _agent_id=agent_id, _runtime=session.runtime)
         return answer
 
     def progress(text, phase):
         session.emit("progress_delta", {"message":text, "phase":phase})
 
-    reports = collect_reports(tasks, ask, progress, session.cancel, session.model_context.observe_usage)
+    reports = collect_reports(tasks, ask, progress, session.cancel, session.model_context.observe_usage,
+                              runtime=session.runtime, session_id=session.session_id, agent_ids=agent_ids)
     for i, item in enumerate(reports,1):
-        session.say(f"**Agent {i} · {item['task']}**\n\n"+item.get("report", item.get("error","")), markdown=True)
+        session.say(f"**oggi · {item['task']}**\n\n"+item.get("report", item.get("error","")), markdown=True)
     checkpoint.autosave(session)
+
+
+def resume_investigation(session, agent_id):
+    agent = session.runtime.agent(agent_id)
+    if agent["session"] != session.session_id:
+        raise ValueError("子代理不属于当前会话")
+    if agent["status"] in {"queued", "running"}:
+        raise ValueError("子代理已在运行")
+    session.permission_policy.require("delegate", agent["task"], approved=True)
+    session.runtime.update_agent(agent_id, status="queued", error="", increment=True)
+    investigations(session, [agent["task"]], agent_ids=[agent_id], record_user=False)
 
 
 def panel_question(session, request):

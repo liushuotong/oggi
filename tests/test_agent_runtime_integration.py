@@ -1,0 +1,185 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from oggi.agents.agents.conversation import Session
+from oggi.agents.agents.desktop_workflow import investigations, resume_investigation
+from oggi.agents.agents.planner import converse
+from oggi.agents.runtime.permissions import PermissionPolicy
+
+
+class RuntimeIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = temp
+        self.root = Path(temp.name).resolve() / "workspace"
+        self.root.mkdir()
+        env = patch.dict(os.environ, {"XDG_STATE_HOME": temp.name, "XDG_CONFIG_HOME": temp.name,
+                                      "HOME": temp.name}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        self.api = {"base_url": "http://localhost", "api_key": "", "model": "test"}
+
+    def test_model_reads_text_and_continues_from_externalized_observation(self):
+        (self.root / "notes.txt").write_text("水稻材料\n" + "abc" * 40, encoding="utf-8")
+        calls = []
+        def completion(mode, messages, model, cancel, *, api=None):
+            calls.append(messages)
+            if len(calls) == 1:
+                return json.dumps({"action": "read_text", "path": "notes.txt", "offset": 0, "length": 20})
+            packet = json.loads(messages[-1]["content"].split("Tool observation:\n", 1)[1])
+            self.assertEqual(packet["content"], (self.root / "notes.txt").read_text()[:20])
+            return json.dumps({"action": "reply", "text": "read complete"})
+        with patch("oggi.agents.llm.provider.completion", side_effect=completion):
+            answer, decision = converse("Read notes", [], [], self.root, "test", None,
+                                        threading.Event(), self.api)
+        self.assertEqual((answer, decision, len(calls)), ("read complete", None, 2))
+
+        for index in range(90):
+            (self.root / ("file-" + str(index).zfill(2) + "-" + "x" * 180 + ".txt")).touch()
+        calls = []
+        spilled = {}
+        def large_completion(mode, messages, model, cancel, *, api=None):
+            calls.append(messages)
+            if len(calls) == 1:
+                return json.dumps({"action": "list", "path": "."})
+            packet = json.loads(messages[-1]["content"].split("Tool observation:\n", 1)[1])
+            if len(calls) == 2:
+                self.assertTrue(packet["externalized"])
+                spilled.update(packet)
+                return json.dumps({"action": "read_text", "path": packet["output_path"],
+                                   "offset": packet["next_offset"], "length": 12000})
+            self.assertIn("file-", packet["content"])
+            return json.dumps({"action": "reply", "text": "large read complete"})
+        with patch("oggi.agents.llm.provider.completion", side_effect=large_completion):
+            answer, _ = converse("List many files", [], [], self.root, "test", None,
+                                 threading.Event(), self.api)
+        self.assertEqual(answer, "large read complete")
+        path = self.root / spilled["output_path"]
+        self.assertTrue(path.is_file())
+        listed = json.loads(path.read_text())
+        self.assertEqual(len(listed), 91)
+        self.assertEqual(len([name for name in listed if name.startswith("file-")]), 90)
+        self.assertIn("notes.txt", listed)
+
+    def test_permission_denial_reaches_model_without_disclosing_file(self):
+        secret_text = "private project result"
+        (self.root / "notes.txt").write_text(secret_text)
+        calls = []
+        def deny(action, target, **kwargs):
+            raise PermissionError("权限规则已拒绝读取")
+        def completion(mode, messages, model, cancel, *, api=None):
+            calls.append(messages)
+            if len(calls) == 1:
+                return json.dumps({"action": "read_text", "path": "notes.txt"})
+            self.assertIn("权限规则已拒绝", messages[-1]["content"])
+            self.assertNotIn(secret_text, messages[-1]["content"])
+            return json.dumps({"action": "reply", "text": "permission denied"})
+        with patch("oggi.agents.llm.provider.completion", side_effect=completion):
+            answer, _ = converse("Read", [], [], self.root, "test", None, threading.Event(),
+                                 {**self.api, "permission_check": deny})
+        self.assertEqual(answer, "permission denied")
+
+    def test_read_only_mode_blocks_execution_before_executor(self):
+        session = Session(self.root, lambda *_: None, mode="api")
+        (self.root / "input.fa").write_text(">a\nAAA\n")
+        PermissionPolicy(session.runtime).set_mode("read_only")
+        session.turn("/add mafft input.fa")
+        with patch("oggi.agents.agents.conversation.execute") as execute, self.assertRaises(PermissionError):
+            session.turn("/run")
+        execute.assert_not_called()
+
+    def test_desktop_subagent_uses_workspace_read_policy(self):
+        session = Session(self.root, lambda *_: None, mode="api")
+        session.api, session.model = self.api, "test"
+        text = "private project result"
+        (self.root / "notes.txt").write_text(text)
+        (self.root / "alias.txt").symlink_to("notes.txt")
+        outside = self.root.parent / "outside.txt"
+        outside.write_text(text)
+        session.permission_policy.add_rule("read", "notes.txt", "deny")
+
+        def reply(message):
+            def send(*args, **kwargs):
+                self.assertIn(message, args[1][-1]["content"])
+                self.assertNotIn(text, args[1][-1]["content"])
+                return json.dumps({"action": "reply", "text": "Read blocked"})
+            return send
+
+        for path, error in (("alias.txt", "权限规则已拒绝"), (str(outside), "工作区内")):
+            calls = iter((json.dumps({"action": "read_text", "path": path}), reply(error)))
+
+            def completion(*args, **kwargs):
+                response = next(calls)
+                return response(*args, **kwargs) if callable(response) else response
+
+            with self.subTest(path=path), patch("oggi.agents.llm.provider.completion", side_effect=completion):
+                investigations(session, ["read a file"])
+                self.assertEqual(session.runtime.inbox(session.session_id)[0]["body"], "Read blocked")
+
+    def test_subagent_report_survives_resume_and_inbox_is_acknowledged(self):
+        session = Session(self.root, lambda *_: None, mode="api")
+        session.api = {"provider": "openai", "base_url": "http://localhost", "api_key": "", "model": "test"}
+        session.model = "test"
+        with patch("oggi.agents.llm.provider.completion", return_value=json.dumps({"action": "reply", "text": "first report"})):
+            investigations(session, ["inspect one question"])
+        agent = session.runtime.agents(session=session.session_id)[0]
+        self.assertEqual((agent["status"], agent["report"]), ("completed", "first report"))
+        self.assertEqual(session.runtime.inbox(session.session_id)[0]["body"], "first report")
+        session.runtime.send(agent["id"], "check the alternative explanation", session=session.session_id,
+                             sender=session.session_id, message_id="resume-instruction")
+        requests = []
+        def resumed(mode, messages, model, cancel, *, api=None):
+            requests.append(messages)
+            return json.dumps({"action": "reply", "text": "second report"})
+        with patch("oggi.agents.llm.provider.completion", side_effect=resumed):
+            resume_investigation(session, agent["id"])
+        saved = session.runtime.agent(agent["id"])
+        self.assertEqual((saved["status"], saved["report"], saved["attempt"]), ("completed", "second report", 1))
+        payload = json.dumps(requests[0], ensure_ascii=False)
+        self.assertIn("first report", payload)
+        self.assertIn("check the alternative explanation", payload)
+        self.assertEqual(session.runtime.inbox(agent["id"], unread_only=True), [])
+
+    def test_bridge_controls_permissions_goal_and_disconnect_sync(self):
+        process = subprocess.Popen([sys.executable, "-B", "-m", "oggi.agents.tui_bridge", "--startup-config",
+                                    json.dumps({"workspace": str(self.root), "provider": "api", "desktop": True})],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                                   env=dict(os.environ, XDG_STATE_HOME=self.temp.name, XDG_CONFIG_HOME=self.temp.name))
+        def request(kind, data, expected):
+            print(json.dumps({"command_type": kind, "payload": data}), file=process.stdin, flush=True)
+            for line in process.stdout:
+                event = json.loads(line)
+                if event["event_type"] == expected:
+                    return event["payload"]
+            self.fail("Bridge stopped before " + expected)
+        try:
+            initial = request("desktop_runtime", {"action": "get"}, "desktop_runtime")
+            self.assertEqual(initial["permissions"]["mode"], "standard")
+            rule = request("desktop_runtime", {"action": "add_permission_rule", "action_kind": "execute",
+                                                "target": "mafft", "effect": "deny"}, "desktop_runtime")
+            self.assertEqual(rule["permissions"]["rules"][0]["target"], "mafft")
+            goal = request("desktop_runtime", {"action": "create_goal", "objective": "inspect runtime",
+                                                "criterion": "bridge test passes", "turn_limit": 3}, "desktop_runtime")
+            self.assertEqual(goal["goals"][0]["status"], "active")
+            synced = request("desktop_poll", {"after": 0}, "runtime_sync")
+            self.assertEqual(synced["workspace"], str(self.root))
+            self.assertGreaterEqual(synced["cursor"], 2)
+            again = request("desktop_poll", {"after": synced["cursor"]}, "runtime_sync")
+            self.assertEqual(again["events"], [])
+            self.assertEqual(again["cursor"], synced["cursor"])
+        finally:
+            process.stdin.close()
+            process.wait(timeout=10)
+            process.stdout.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

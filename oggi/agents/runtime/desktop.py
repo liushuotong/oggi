@@ -1,0 +1,68 @@
+"""Validated desktop commands for durable runtime state."""
+import json
+
+
+def _goal(row):
+    item = dict(row)
+    if item.get("verdict", "").startswith("{"):
+        try:
+            item["verdict"] = json.loads(item["verdict"])
+        except ValueError:
+            pass
+    return item
+
+
+def payload(session, agent_id=""):
+    store = session.runtime
+    result = {"session": session.session_id, "workspace": str(session.workspace),
+              "permissions": session.permission_policy.load(),
+              "agents": store.agents(session=session.session_id),
+              "goals": [_goal(row) for row in store.goals(session=session.session_id)],
+              "inbox": store.inbox(session.session_id, limit=100)}
+    if agent_id:
+        agent = store.agent(agent_id)
+        if agent["session"] != session.session_id:
+            raise ValueError("子代理不属于当前会话")
+        result["agent_inbox"] = store.inbox(agent_id, limit=100)
+        result["selected_agent"] = agent_id
+    return result
+
+
+def handle(session, data):
+    from .goals import GoalController
+
+    action = data.get("action", "get")
+    store = session.runtime
+    if action == "get":
+        return payload(session, data.get("agent_id", ""))
+    if action == "set_permission_mode":
+        session.permission_policy.set_mode(data.get("mode"))
+    elif action == "add_permission_rule":
+        session.permission_policy.add_rule(data.get("action_kind"), data.get("target", "*"), data.get("effect"))
+    elif action == "remove_permission_rule":
+        session.permission_policy.remove_rule(data.get("id"))
+    elif action == "ack":
+        recipient = data.get("recipient", session.session_id)
+        if recipient != session.session_id:
+            agent = store.agent(recipient)
+            if agent["session"] != session.session_id:
+                raise ValueError("子代理不属于当前会话")
+        ids = data.get("ids")
+        if not ids:
+            ids = [row["message_id"] for row in store.inbox(recipient, unread_only=True)]
+        store.ack(ids, recipient)
+    elif action == "send":
+        agent = store.agent(data.get("agent_id", ""))
+        if agent["session"] != session.session_id:
+            raise ValueError("子代理不属于当前会话")
+        store.send(agent["id"], data.get("body", ""), session=session.session_id,
+                   sender=session.session_id, message_id=data.get("message_id") or None)
+    elif action == "create_goal":
+        GoalController(store).create(data.get("objective", ""), data.get("criterion", ""),
+                                     session=session.session_id, turn_limit=data.get("turn_limit"))
+    elif action == "goal_status":
+        GoalController(store).set_status(data.get("id", ""), data.get("status"), session=session.session_id)
+    else:
+        raise ValueError("未知的运行控制操作")
+    store.append("runtime_control", {"action": action}, session=session.session_id)
+    return payload(session, data.get("agent_id", ""))

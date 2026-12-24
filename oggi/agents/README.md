@@ -14,6 +14,8 @@ palette, the planner and the executor.
 | [execution](execution/executor.py) | Run the reviewed steps, check outputs and write logs and run records. |
 | [tools](tools/registry.py) | List all native and standalone tools by biological task. BLAST and HMMER belong to member identification, MAFFT and IQ-TREE to phylogeny, MCScanX to synteny, and MEME to motif analysis. |
 | [readiness.py](analysis_dag/readiness.py) | Check declared inputs, upstream outputs and standalone executable availability before execution. |
+| [research](research/pipeline.py) | Project-chat research stages and substeps, per-substep skill bindings and hard output checks, draft approval tokens and immutable artifacts. |
+| [runtime](runtime/store.py) | Durable event cursors, idempotent inboxes, resumable subagents, ordered permission rules and independently reviewed Goals. |
 
 To trace a request, start at [tui_bridge.py](tui_bridge.py), then follow
 [conversation.py](agents/conversation.py). Natural-language input goes to
@@ -38,6 +40,16 @@ Use `/results` for the latest run summary or `/results "relative/output file.fa"
 The natural-language planner receives a list of available result paths and uses the same preview function.
 Only recorded, existing regular files inside the current workspace can be previewed.
 Reading a result does not run any tools or change a plan.
+
+### Durable runtime and bounded text reads
+
+The planner's `read_text` action reads workspace UTF-8 text in chunks of at most 12000 characters using `offset` and `next_offset`. Binary files and files with likely credentials are rejected. Observations over 16000 characters are written in full to `.oggi/agent-output/` with a bounded preview and a path for subsequent `read_text` calls.
+
+Each workspace has a private `runtime.sqlite3` beside its automatic conversation records. It stores bounded trajectory events with monotonic cursors, idempotent inbox messages, subagent assignments and reports, permission rules, and explicit Goals. The desktop polls by cursor after reconnecting. Interrupted subagents become paused at bridge startup and resume only after an explicit action in **Settings → Agents**. Inbox messages are consumed by a running subagent before its next model request.
+
+Permission modes are standard, read-only and strict. Ordered rules match planner reads, delegation and agent execution targets with `*` wildcards. The last matching rule applies. Read-only mode blocks running plans and desktop research cycles. A reviewed `/run` satisfies execution rules marked review, while model-initiated reads marked review require an allowing rule.
+
+A Goal needs an objective, a verifiable completion criterion and an optional turn limit. **Verify** makes a separate model request with the referee prompt and persists its evidence and checks. Completion requires an affirmative verdict and passing checks. Turn limits, pause, resume and verdicts are visible in the same settings panel.
 
 ## Planning
 

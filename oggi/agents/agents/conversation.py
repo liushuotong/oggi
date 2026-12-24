@@ -79,6 +79,7 @@ class Session:
         self.conversation_title = ""
         self.design = {}
         self.workspace_states = {}
+        self._runtimes = {}
         self.plan_mode = False
         self.last_reply = ""
         self.emit = emit
@@ -133,6 +134,19 @@ class Session:
         self.result = None
         self.cancel = threading.Event()
         self.cancel.oggi_usage_context = lambda: (self.session_id, self.trace_turn, self._request_finished)
+
+    @property
+    def runtime(self):
+        key = str(self.workspace.resolve())
+        if key not in self._runtimes:
+            from ..runtime.store import RuntimeStore
+            self._runtimes[key] = RuntimeStore(self.workspace)
+        return self._runtimes[key]
+
+    @property
+    def permission_policy(self):
+        from ..runtime.permissions import PermissionPolicy
+        return PermissionPolicy(self.runtime)
 
     @property
     def effort(self):
@@ -236,6 +250,11 @@ class Session:
             out = trajectory.append(self.trace, row)
             if row["kind"] == "request":
                 trajectory.add_usage(self.trace_usage, row)
+        if out is not None:
+            try:
+                self.runtime.append("trajectory", {"record": out}, session=self.session_id)
+            except Exception:
+                pass
         return out
 
     def _request_finished(self, session_id, row):
@@ -560,6 +579,8 @@ class Session:
                     options["answer_reset"] = lambda: self.emit("answer_reset",{})
             if options is None:
                 options = {}
+            options.update(session_id=self.session_id, runtime=self.runtime,
+                           permission_check=self.permission_policy.require)
             if getattr(self,"suggestions_enabled",False) and self.mode!="codex":
                 options["suggest_next"] = lambda items: self.emit("next_steps", {"session":self.session_id, "items":items})
             options["execution_detail"] = self.execution_detail
@@ -634,6 +655,9 @@ class Session:
                     self.auto_compact()
                 finally:
                     checkpoint.autosave(self)
+            if not command[0].startswith("/"):
+                from ..runtime.goals import GoalController
+                GoalController(self.runtime).tick(self.session_id)
 
     def _summarize(self, previous, history, before):
         from ..llm import provider
@@ -1014,6 +1038,7 @@ class Session:
             raise ValueError(f"Unknown command /{name}. Use /help.")
 
     def run_plan(self):
+        self.permission_policy.require_plan(self.steps)
         if self.plan_mode:
             self.plan_mode = False
             self.snapshot()

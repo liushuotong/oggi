@@ -41,6 +41,12 @@ const server=require('node:http').createServer((req,res)=>{
         const text=packet.messages.at(-1).content.includes('Research UI example')?'# Test manuscript [S1]':'wrong request'
         const system=packet.messages[0].content
         let body=text
+        if(system.includes('independent completion referee')){
+            res.writeHead(200,{'Content-Type':'application/json'})
+            const verdict=JSON.stringify({complete:true,evidence:'The bridge and GUI completed the requested workflow.',checks:[{criterion:'GUI verification runs through the independent referee',passed:true,evidence:'Goal completion is visible in the runtime panel.'}]})
+            setTimeout(()=>res.end(JSON.stringify({choices:[{message:{content:verdict}}],usage:{prompt_tokens:135,completion_tokens:42}})),500)
+            return
+        }
         if(packet.messages.at(-1).content.includes('stream-demo')){
             assert(packet.stream)
             res.writeHead(200,{'Content-Type':'text/event-stream'})
@@ -88,7 +94,7 @@ server.listen(0,'127.0.0.1',()=>{
 })
 app.on('browser-window-created',async (_,win)=>{
     win.hide()
-    const js = code=>win.webContents.executeJavaScript(code)
+    const js = code=>win.webContents.executeJavaScript(code).catch(e=>{throw Error(e.message+'\nJS: '+code)})
     const failures=[]
     win.webContents.on('console-message',event=>{if(event.level==='error')failures.push(event.message)})
     win.webContents.once('did-finish-load',async ()=>{
@@ -100,7 +106,7 @@ app.on('browser-window-created',async (_,win)=>{
                 await js(click+'.click()')
                 await pause(400)
                 const content=await js('document.body.innerText')
-                assert(content && !content.includes('页面未能显示'),label)
+                assert(content && !content.includes('页面未能显示'),label+': '+content+'\n'+failures.join('\n'))
                 if(label==='用量统计'){
                     assert.equal(await js('document.querySelectorAll(".heatLegend i").length'),5)
                     if(process.env.OGGI_QA_SHOT)fs.writeFileSync(process.env.OGGI_QA_SHOT+'.heat.png',(await win.webContents.capturePage()).resize({width:1050}).toPNG())
@@ -157,10 +163,45 @@ app.on('browser-window-created',async (_,win)=>{
             await waitFor('.researchCharts img')
             if(process.env.OGGI_TEST_TEX_CACHE)assert.equal(fs.readdirSync(path.join(tmp,'manuscripts')).filter(n=>n.endsWith('-draft.pdf')).length,2)
             assert.equal(fs.readdirSync(path.join(tmp,'manuscripts')).filter(n=>n.endsWith('.tex')).length,2)
+            assert.equal(await js("document.querySelectorAll('.monitor .ppStep').length"),24)
+            assert(!await js("!!document.querySelector('.monitor input,.monitor textarea')"))
             if(process.env.OGGI_QA_SHOT)fs.writeFileSync(process.env.OGGI_QA_SHOT,(await win.webContents.capturePage()).resize({width:1060}).toPNG())
+            await js("document.querySelector('.ppStep[aria-label=\"证据关联写作与修订\"]').click()")
+            await waitFor('.ppEditorModal')
+            await js(`(()=>{const el=document.querySelector('.ppEditorModal input[aria-label="技能名称或路径输入"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'demo-notes');el.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+            await pause(100)
+            await js("document.querySelector('.ppEditorModal .ppSection button').click()")
+            await pause(100)
+            assert.equal(await js("document.querySelectorAll('.ppEditorModal .ppSkillRow').length"),1)
+            await js("Array.from(document.querySelectorAll('.ppEditorModal button')).find(b=>b.innerText.includes('生成预览')).click()")
+            for(let i=0;i<40&&!await js("document.querySelector('.ppEditorModal .ppPreview')?.innerText.includes('Follow the supplied outline.')");i++)await pause(100)
+            assert(await js("document.querySelector('.ppEditorModal .ppPreview')?.innerText.includes('Follow the supplied outline.')"))
+            if(process.env.OGGI_QA_SHOT)fs.writeFileSync(process.env.OGGI_QA_SHOT+'.step-editor.png',(await win.webContents.capturePage()).resize({width:1060}).toPNG())
+            await js("document.querySelector('.ppEditorModal .ppEditorFoot .primary').click()")
+            for(let i=0;i<50&&await js("!!document.querySelector('.ppEditorModal')");i++)await pause(100)
+            assert(!await js("!!document.querySelector('.ppEditorModal')"),await js("document.querySelector('.ppEditorModal .ppError')?.innerText"))
+            const savedPipeline=JSON.parse(fs.readFileSync(path.join(tmp,'.oggi','research-pipeline.json'),'utf8'))
+            assert.deepEqual(savedPipeline.steps['manuscript.draft'].skills,['demo-notes'])
+            assert(await js("document.querySelector('.ppStep[aria-label=\"证据关联写作与修订\"]').innerText.includes('demo-notes')"))
+            await js("Array.from(document.querySelectorAll('.ppViewBar button')).find(b=>b.innerText.trim()==='迭代时间线').click()")
+            await pause(150)
+            assert(await js("!!document.querySelector('.monitor .timeline')"))
+            await js("Array.from(document.querySelectorAll('.ppViewBar button')).find(b=>b.innerText.trim()==='流程与 Skills').click()")
+            await pause(150)
+            assert.equal(await js("document.querySelectorAll('.monitor .ppStep').length"),24)
+            await js("document.querySelector('.jobLimitBar button').click()")
+            await waitFor('.ppLimitModal')
+            assert(await js("document.querySelectorAll('.ppLimitModal input[type=number]').length>=2"))
+            await js("Array.from(document.querySelectorAll('.ppLimitModal .researchSegments button')).find(b=>b.innerText.trim()==='不限轮数').click()")
+            await js("document.querySelector('.ppLimitModal .ppEditorFoot .primary').click()")
+            for(let i=0;i<50&&await js("!!document.querySelector('.ppLimitModal')");i++)await pause(100)
+            assert(!await js("!!document.querySelector('.ppLimitModal')"),await js("document.body.innerText.includes('研究任务不属于')"))
+            for(let i=0;i<30&&!await js("document.querySelector('.jobLimitBar')?.innerText.includes('轮数不限')");i++)await pause(100)
+            assert(await js("document.querySelector('.jobStats')?.innerText.includes('/ ∞')"),await js("document.querySelector('.jobLimitBar')?.innerText"))
             await click('回到对话')
             await pause(350)
-            assert(await js("document.querySelector('.transcript').innerText.includes('分组描述统计')"))
+            for(let i=0;i<30&&!await js("document.querySelector('.transcript')?.innerText.includes('分组描述统计')");i++)await pause(100)
+            assert(await js("document.querySelector('.transcript')?.innerText.includes('分组描述统计')"))
             await click('新建对话')
             await pause(350)
             const sendText=async text=>{
@@ -202,9 +243,11 @@ app.on('browser-window-created',async (_,win)=>{
             await waitFor('.effortCard .center button')
             await js("document.querySelector('.effortCard .center button').click()")
             await waitFor('.modelPicker .modelRow')
+            assert.equal(await js("getComputedStyle(document.querySelector('.modelPicker')).animationName"),'effortSwap')
             assert(!await js("!!document.querySelector('.effortCard .track')"))
             await js("document.querySelector('.modelPicker [aria-label=返回]').click()")
             await waitFor('.effortCard .track')
+            assert.equal(await js("getComputedStyle(document.querySelector('.effortCard .center')).animationName"),'effortBack')
             assert(!await js("!!document.querySelector('.modelPicker')"))
             const adjust=key=>js('document.querySelector(".effortCard .track").dispatchEvent(new KeyboardEvent("keydown",{key:'+JSON.stringify(key)+',bubbles:true}))')
             await adjust('End')
@@ -501,11 +544,47 @@ app.on('browser-window-created',async (_,win)=>{
             await sendText(copiedLink)
             await pause(300)
             assert(await js("!!document.querySelector('.thread.active')"))
+            if(await js("document.querySelector('.modelButton').innerText.includes('配置模型')")){
+                await click('配置模型')
+                await waitFor('.modelPicker .modelRow')
+                await js("document.querySelector('.modelPicker .modelRow').click()")
+                for(let i=0;i<50&&await js("document.querySelector('.modelButton').innerText.includes('配置模型')");i++)await pause(100)
+            }
+            await click('设置')
+            await waitFor('.settings')
+            await click('多智能体')
+            await waitFor('.runtimePanel')
+            await js("Array.from(document.querySelectorAll('.runtimeTabs button')).find(b=>b.innerText.trim()==='Goal').click()")
+            await waitFor('.goalForm')
+            await js(`(()=>{const fields=document.querySelectorAll('.goalForm textarea');const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;setter.call(fields[0],'Verify durable runtime');fields[0].dispatchEvent(new Event('input',{bubbles:true}));setter.call(fields[1],'The independent referee returns one evidenced passing check');fields[1].dispatchEvent(new Event('input',{bubbles:true}))})()`)
+            await js("document.querySelector('.goalForm .primary').click()")
+            await waitFor('.runtimeList .runtimeItem')
+            await js("Array.from(document.querySelectorAll('.runtimeList button')).find(b=>b.innerText.includes('独立验收')).click()")
+            let goalNotice=''
+            for(let i=0;i<100&&!await js("!!document.querySelector('.runtimeStatus.complete')");i++){
+                await pause(100)
+                const notice=await js("document.querySelector('.toast')?.innerText||''")
+                if(notice)goalNotice=notice
+            }
+            assert(await js("!!document.querySelector('.runtimeStatus.complete')"),goalNotice+'\n'+await js("document.body.innerText"))
+            assert(await js("document.querySelector('.goalVerdict').innerText.includes('GUI verification')"))
+            await js("Array.from(document.querySelectorAll('.runtimeTabs button')).find(b=>b.innerText.trim()==='权限').click()")
+            await waitFor('.runtimeRule')
+            assert(await js("document.querySelector('.runtimePanel').innerText.includes('权限模式')"))
+            if(process.env.OGGI_QA_SHOT)fs.writeFileSync(process.env.OGGI_QA_SHOT+'.runtime.png',(await win.webContents.capturePage()).resize({width:1050}).toPNG())
+            await click('关闭')
             assert.deepEqual(failures,[])
             console.log('Electron navigation OK')
-        }catch(e){console.error(e);failed=true;console.error('Test data:',tmp)}
-        finally{win.close()}
+        }catch(e){console.error(e);if(failures.length)console.error('Renderer errors:',failures);failed=true;console.error('Test data:',tmp)}
+        finally{
+            try{win.close()}catch{}
+            try{server.close();server.closeAllConnections?.()}catch{}
+            setTimeout(()=>{
+                if(!failed){try{fs.rmSync(tmp,{recursive:true,force:true})}catch{}}
+                process.exit(failed?1:0)
+            },1500)
+        }
     })
 })
-app.on('quit',()=>{server.close();if(failed)process.exit(1);fs.rmSync(tmp,{recursive:true,force:true})})
+app.on('quit',()=>{if(!failed){try{fs.rmSync(tmp,{recursive:true,force:true})}catch{}}process.exit(failed?1:0)})
 require('./main.cjs')

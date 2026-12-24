@@ -1,6 +1,9 @@
 """Serve one blocking urllib request over private pipes, so cancellation closes its socket."""
+import errno
 import json
 import re
+import socket
+import ssl
 import sys
 import time
 import urllib.error
@@ -124,8 +127,10 @@ def request(body, on_retry=None):
             return {"response": response.read().decode("utf-8")}
     except urllib.error.HTTPError as exc:
         with exc:
+            raw_err = exc.read(16_384)
+            text_err = raw_err.decode("utf-8", errors="replace")
+            detail = text_err.lower()
             if exc.code in {400, 404, 422}:
-                detail = exc.read(16_384).decode("utf-8", errors="replace").lower()
                 # Retry once without SSE only for an explicit capability rejection.
                 if (body["payload"].get("stream")
                         and re.search(r"\bstream(?:ing|_options)?\b", detail)
@@ -138,9 +143,31 @@ def request(body, on_retry=None):
                 if ("tools" in body["payload"] and re.search(r"\btools?\b|function.calling", detail)
                         and re.search(r"not support|unsupported|not allowed|unknown (field|parameter)|unrecognized", detail)):
                     return {"tools_unsupported": True}
-            return {"error": f"model endpoint returned HTTP {exc.code}"}
+            return {"error": f"model endpoint returned HTTP {exc.code}", "status": exc.code,
+                    "retry_after": exc.headers.get("Retry-After") if exc.headers else None,
+                    "phase": "headers", "body": text_err[:2000]}
     except (OSError, ValueError) as exc:
-        return {"error": f"Could not read the model endpoint response ({type(exc).__name__})."}
+        code = getattr(exc, "errno", None)
+        err_name = errno.errorcode.get(code) if type(code) is int and code > 0 else None
+        reason = getattr(exc, "reason", None)
+        reason_code = getattr(reason, "errno", None) if isinstance(reason, OSError) else None
+        reason_name = errno.errorcode.get(reason_code) if type(reason_code) is int and reason_code > 0 else None
+        names = {err_name, reason_name}
+        if isinstance(exc, ssl.SSLError) or isinstance(reason, ssl.SSLError):
+            kind = "tls"
+        elif isinstance(exc, socket.gaierror) or isinstance(reason, socket.gaierror) or names & {
+                "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN"}:
+            kind = "unreachable"
+        elif isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError) or "ETIMEDOUT" in names:
+            kind = "timeout"
+        elif "Incomplete model stream" in str(exc):
+            kind = "stream_incomplete"
+        elif isinstance(exc, ValueError):
+            kind = "decode"
+        else:
+            kind = "network"
+        return {"error": f"Could not read the model endpoint response ({type(exc).__name__}).",
+                "status": None, "error_kind": kind, "code": err_name or reason_name}
 
 
 if __name__ == "__main__":

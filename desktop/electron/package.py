@@ -40,8 +40,10 @@ def stage(platform,source,bundle):
         site=runtime/("Lib" if win else "lib/python3.11")/"site-packages"
     for f in ["package.json","main.cjs","preload.cjs","index.html","build/ui.js","build/ui.css","build/catalog.json"]:
         copy(HERE/f,res/"app"/f)
-    for f in ["cli.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/desktop.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/provider.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
+    for f in ["cli.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/pipeline.py","agents/research/desktop.py","agents/research/publication.py","agents/research/questions.py","agents/research/scoping.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/codex_cli.py","agents/llm/provider.py","agents/llm/policy.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/agents/subagents.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
         copy(ROOT/"oggi"/f,site/"oggi"/f)
+    for path in sorted((ROOT/"oggi/agents/runtime").glob("*.py")):
+        copy(path,site/"oggi/agents/runtime"/path.name)
     desk=site/"oggi/desktop"
     for name in ["__main__.py","app.py","canvas.py","design.py","panels.py","widgets.py","mark.png"]:
         (desk/name).unlink(missing_ok=True)

@@ -3,7 +3,8 @@ import json
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from . import online,relevance,visual,typeset,paper_analysis as charts
+from hashlib import sha256
+from . import online,pipeline,relevance,visual,typeset,paper_analysis as charts
 
 _READ = ("Read the figures from the actual pixels, using captions for context. Enumerate each supplied page or "
          "figure, note panels, comparisons, encodings and limitations. Explain how the evidence supports or "
@@ -125,12 +126,17 @@ def prepare(cycle):
                 j["references"].append(dict(doi=note["doi"],title=note["title"],excerpt=note["abstract"][:800]))
             cycle.publish()
     for name in j.get("visual_files",[]):
-        from .desktop import _file
-        file=_file(cycle.root,name)
-        if file.stat().st_size>32_000_000:
-            cycle.event("图件过大",file.name)
+        from .desktop import visual_file
+        expected=j.get("approved_visual_digests",{}).get(name)
+        try:
+            file,raw=visual_file(cycle.root,name)
+        except (OSError,ValueError) as exc:
+            if expected:
+                raise pipeline.StepConstraintError("无法读取已批准的图件："+name) from exc
+            cycle.event("图件不可用",name)
             continue
-        raw=file.read_bytes()
+        if expected and sha256(raw).hexdigest()!=expected:
+            raise pipeline.StepConstraintError("已批准的图件发生变化："+name)
         pages=visual.page_images(raw) if file.suffix.lower()==".pdf" else [(1,raw)]
         for k,page in pages:
             cycle.check()

@@ -87,7 +87,7 @@ def audit(cycle,context):
     if 'science_audits' not in j:
         j['science_audits']=[]
     reviewers=list(range(1,len(cycle.routes))) or [0]
-    maximum=(j.get("discovery") or {}).get("batches",2)
+    maximum=j.get("question_batches") or (j.get("discovery") or {}).get("batches",2)
     for attempt in range(len(j['science_audits'])+1,maximum+1):
         if j.get('discovery'):
             j['round']=attempt

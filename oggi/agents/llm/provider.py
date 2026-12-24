@@ -14,6 +14,7 @@ from . import actions, usage_log
 from .context import ToolReply
 from .deltas import AnswerStream
 from .http_worker import activity_text
+from .policy import ModelEndpointError, RetryConfig, run_with_policy, trim_messages
 from .settings import DEEPSEEK, DEEPSEEK_DEFAULT_EFFORT
 
 
@@ -44,14 +45,50 @@ def default_mode():
 
 
 def completion(mode, messages, model, cancel, *, api=None):
-    end = (api or {}).get("activity_end")
+    options = api or {}
+    end = options.get("activity_end")
     status = "failed"
-    try:
-        if mode in ("codex", "chatgpt"):
-            with usage_log.attempt(mode, model, api, cancel):
+
+    def attempt(state):
+        active = state.get("messages") if state.get("messages") is not None else messages
+        return _completion(mode, active, model, cancel, api=api)
+
+    def recover(failure, state):
+        current = state.get("messages") if state.get("messages") is not None else messages
+        hook = options.get("context_recover")
+        compacted = hook(current) if callable(hook) else None
+        if compacted is None:
+            compacted = trim_messages(current)
+        if not compacted or compacted == current:
+            return False
+        state["messages"] = list(compacted)
+        return True
+
+    if mode != "api":
+        try:
+            if mode in ("codex", "chatgpt"):
+                with usage_log.attempt(mode, model, options, cancel):
+                    answer = _completion(mode, messages, model, cancel, api=api)
+            else:
                 answer = _completion(mode, messages, model, cancel, api=api)
-        else:
-            answer = _completion(mode, messages, model, cancel, api=api)
+            status = "completed"
+            return answer
+        finally:
+            if end:
+                end("cancelled" if cancel is not None and cancel.is_set() else status)
+
+    reset = options.get("answer_reset")
+    on_event = options.get("retry_event")
+    sleeper = options.get("retry_sleeper")
+    try:
+        answer = run_with_policy(
+            attempt, cancel=cancel, config=RetryConfig.from_api(options),
+            recover=recover, validate=options.get("response_validator") if callable(options.get("response_validator")) else None,
+            on_reset=reset if callable(reset) else None,
+            on_event=on_event if callable(on_event) else None,
+            sleeper=sleeper if callable(sleeper) else None,
+            rng=options.get("retry_rng"), initial_messages=messages,
+        )
         status = "completed"
         return answer
     finally:
@@ -126,7 +163,7 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
                 except queue.Empty:
                     continue
                 if envelope is None:
-                    raise RuntimeError("Model HTTP request worker exited unexpectedly.")
+                    raise ModelEndpointError("Model HTTP request worker exited unexpectedly.", kind="stream_incomplete")
                 if envelope.get("stream_retry"):
                     usage_log.retry()
                     continue
@@ -145,7 +182,10 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
         if envelope.get("tools_unsupported"):
             raise ToolsUnsupported("This model does not accept native tools.")
         if "error" in envelope:
-            raise RuntimeError(envelope["error"])
+            raise ModelEndpointError(
+                envelope["error"], status=envelope.get("status"),
+                retry_after=envelope.get("retry_after"), kind=envelope.get("error_kind"),
+                code=envelope.get("code"), phase=envelope.get("phase"), body=envelope.get("body", ""))
         return envelope["response"]
 
 

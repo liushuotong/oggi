@@ -47,6 +47,17 @@ def _file(root, path):
     return f
 
 
+def visual_file(root, name):
+    file = _file(root, name)
+    if any(part.startswith(".") for part in file.relative_to(root).parts):
+        raise ValueError("请选择非隐藏图片或 PDF")
+    with file.open("rb") as stream:
+        data = stream.read(32_000_001)
+    if len(data) > 32_000_000:
+        raise ValueError("请选择不超过 32 MB 的图片或 PDF")
+    return file, data
+
+
 def _report(root, rid):
     home=root/".oggi"/"research"
     db=home/"journal.sqlite3"
@@ -181,6 +192,8 @@ def _ask(session, route, prompt, data):
     except InterruptedError:
         raise
     except Exception as exc:
+        if getattr(exc,"policy_exhausted",False):
+            raise ValueError("模型端点持续不可用，自动重试已用尽，可稍后继续研究") from None
         transient=re.search(r"HTTP (408|429|500|502|503|504)\b",str(exc))
         if transient or isinstance(exc,(TimeoutError,ConnectionError)):
             raise TemporaryModelError(label+" · "+(transient[0] if transient else "连接超时或中断")) from None

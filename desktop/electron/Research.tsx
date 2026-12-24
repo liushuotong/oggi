@@ -1,6 +1,8 @@
 import React,{useEffect,useState} from 'react'
-import {ArrowUpRight,ChevronDown,Plus,ClipboardCheck,FilePlus2,FileText,FlaskConical,Folder,FolderOpen,Lightbulb,RefreshCw,ScrollText,X} from 'lucide-react'
+import {ArrowUpRight,ChevronDown,Plus,ClipboardCheck,FilePlus2,FileText,FlaskConical,Folder,FolderOpen,Lightbulb,RefreshCw,ScrollText,SlidersHorizontal,Workflow,X} from 'lucide-react'
 import './research.css'
+import {ResearchPipeline,pipelineRequest} from './ResearchPipeline'
+import {LimitFields,LimitEditorModal} from './ResearchLimits'
 import {ResearchImage} from './RichText'
 
 const filename=(path:string)=>path.split(/[\\/]/).pop()
@@ -36,25 +38,29 @@ function Team({a,t,info,send,draft,change,entries,team}){
    const agy=pick.id==='antigravity'
    const choices=[...new Set([...(entry?.choices||[]),pick.model])]
    const role=i?t('审阅 ','Review ')+i:t('主笔','Lead')
+   const providerLabel=entry?.label||(pick.id==='current'?t('当前对话','Current chat'):t('未连接','Unavailable'))
    return <div className="researchPick" key={i}>
-    <small>{role}</small>
-    <div className="researchSelect"><span>{entry?.label||(pick.id==='current'?t('当前对话','Current chat'):t('未连接','Unavailable'))}</span><ChevronDown/>
-    <select value={pick.id} aria-label={role+t('供应商',' provider')} onChange={e=>{
-     const x=entries.find(v=>v.id===e.target.value)
-     const model=x.choices.find(m=>!selected({id:x.id,model:m}))??x.choices[0]
-     setTeam(i,{id:x.id,model})
-    }}>
-     {!entry&&<option value={pick.id}>{pick.id==='current'?t('当前对话','Current chat'):t('连接已移除','Unavailable')}</option>}
-     {entries.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
-    </select></div>
-    <div className="researchSelect"><span>{pick.model||t('默认模型','Default model')}</span><ChevronDown/>
-    <select aria-label={role+t('模型',' model')} value={pick.model} title={pick.model} onChange={e=>setTeam(i,{id:pick.id,model:e.target.value})}>
-     {choices.map(m=><option key={m} value={m}>{m||t('默认模型','Default model')}</option>)}
-    </select></div>
-    {entry?<button className="icon" aria-label={t('获取模型','Load models')} title={t('获取模型','Load models')} disabled={!!loading}
+    <div className="researchPickHead"><small className="grow">{role}</small>
+     {entry&&<button className="icon" aria-label={t('获取模型','Load models')} title={t('获取模型','Load models')} disabled={!!loading}
       onClick={()=>{Load(pick.id);agy?info('research_models'):send('desktop_profile_models',{id:pick.id})}}>
-      <RefreshCw className={loading===pick.id?'loadingModels':''}/></button>:<span/>}
-    {i>0&&<button className="icon" aria-label={t('移除审阅','Remove reviewer')} onClick={()=>setTeam(i,null)}><X/></button>}
+      <RefreshCw className={loading===pick.id?'loadingModels':''}/></button>}
+     {i>0&&<button className="icon" aria-label={t('移除审阅','Remove reviewer')} title={t('移除审阅','Remove reviewer')} onClick={()=>setTeam(i,null)}><X/></button>}
+    </div>
+    <div className="researchPickSelects">
+     <div className="researchSelect"><span title={providerLabel}>{providerLabel}</span><ChevronDown/>
+      <select value={pick.id} aria-label={role+t('供应商',' provider')} onChange={e=>{
+       const x=entries.find(v=>v.id===e.target.value)
+       const model=x.choices.find(m=>!selected({id:x.id,model:m}))??x.choices[0]
+       setTeam(i,{id:x.id,model})
+      }}>
+       {!entry&&<option value={pick.id}>{pick.id==='current'?t('当前对话','Current chat'):t('连接已移除','Unavailable')}</option>}
+       {entries.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
+      </select></div>
+     <div className="researchSelect"><span title={pick.model||t('默认模型','Default model')}>{pick.model||t('默认模型','Default model')}</span><ChevronDown/>
+      <select aria-label={role+t('模型',' model')} value={pick.model} title={pick.model} onChange={e=>setTeam(i,{id:pick.id,model:e.target.value})}>
+       {choices.map(m=><option key={m} value={m}>{m||t('默认模型','Default model')}</option>)}
+      </select></div>
+    </div>
    </div>
   })}
   {a.info.research_models?.models?.length===0&&<small>{t('获取失败，请检查 Antigravity 登录状态。','Check Antigravity sign-in.')}</small>}
@@ -65,7 +71,7 @@ function Team({a,t,info,send,draft,change,entries,team}){
  </section>
 }
 
-export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal}){
+export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal,openPipeline}){
  const options=[
   ['auto',RefreshCw,t('自主迭代','Research cycle')],
   ['outline',Lightbulb,t('研究设计','Study design')],
@@ -73,12 +79,14 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
   ['draft',FileText,t('论文草稿','Manuscript')],
   ['review',ClipboardCheck,t('稿件审阅','Review')]
  ]
- const draft={action:'auto',question:'',reviewers:[],parallel:true,files:[],history:false,run:'',data:'',query:'',language:t('zh','en'),...a.researchDrafts?.[a.sid]}
+ const draft={action:'auto',question:'',reviewers:[],parallel:true,files:[],history:false,run:'',data:'',query:'',limit:3,minutes:30,budget:null,question_batches:2,language:t('zh','en'),...a.researchDrafts?.[a.sid]}
  const change=patch=>update({...draft,...patch})
  const [replace,Replace]=useState(false)
  const [reason,Reason]=useState('')
  const [selected,Select]=useState('')
  const [decision,Decide]=useState('')
+ const [draftBusy,setDraftBusy]=useState(false)
+ const [draftErr,setDraftErr]=useState('')
  const state=a.info.research?.workspace===a.cwd?a.info.research:{}
  const entries=modelOptions(a,state)
  const active=entries.find(x=>x.active)
@@ -106,7 +114,19 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
   sendTask({...draft,author,parallel:team.length>2&&draft.parallel,run:hasRun?draft.run:'',replace,message})
  }
  const refresh=()=>info('research')
- useEffect(()=>{refresh();send('desktop_profiles')},[a.cwd,a.sid])
+ useEffect(()=>{refresh();send('desktop_profiles');info('research_pipeline')},[a.cwd,a.sid])
+ const pstats=a.info.research_pipeline?.workspace===a.cwd?a.info.research_pipeline.stats:null
+ const canAuto=!!(draft.question.trim()||draft.files.length||hasRun)&&!duplicate&&!missing
+ const openDraftApproval=async()=>{
+  setDraftBusy(true);setDraftErr('')
+  try{
+   const message=draft.question.trim()||t('根据所选材料自主研究','Research the selected materials')
+   const res=await pipelineRequest('draft',{...draft,author,parallel:team.length>2&&draft.parallel,
+     run:hasRun?draft.run:'',replace,message,workspace:a.cwd,session:a.sid})
+   openPipeline&&openPipeline(res.active_draft?.draft_id||'')
+  }catch(e){setDraftErr(e.message||String(e))}
+  finally{setDraftBusy(false)}
+ }
  return <section className="research scroll">
   <div className="flex researchTitle"><h2 className="grow">{t('自主研究','Research')}</h2>
    <small className="clip" title={a.cwd}><Folder/>{filename(a.cwd)}</small>
@@ -142,12 +162,27 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
       {duplicate&&<small role="alert">{t('每个角色请选择不同的模型。','Choose a different model for each role.')}</small>}
       {missing&&<small role="alert">{t('连接已移除，请重新选择模型。','Select an available model.')}</small>}
       {!canWrite&&<small>{t('请选择项目材料或已完成的研究。','Choose sources or a completed study.')}</small>}
-      {auto&&<small>{t('默认最多 3 轮、30 分钟。可在要求里指定轮数、时间和 Token 预算。','Default limits are 3 rounds and 30 minutes. Specify limits in your message.')}</small>}
+      {auto&&<LimitFields t={t} values={draft} onChange={change}/>}
       <div className="researchNote"><small>{t('所选模型会收到要求和材料。各版文稿保存在项目的 manuscripts 目录。','All selected models receive the request and sources. Versions are saved under manuscripts.')}</small></div>
      </>}
+     {auto&&<div className="researchNote col ppPreStartNote">
+      <div className="flex wrap"><b className="grow">{t('流程与逐步 Skills','Pipeline & step skills')}</b>
+       {pstats&&<small className="muted">{pstats.steps_with_skills} {t('步已绑技能 · ','bound · ')}{pstats.steps_customized} {t('步自定义','custom')}</small>}
+       <button type="button" onClick={()=>openPipeline&&openPipeline('')}><Workflow/>{t('查看流程 / 编辑 Skills','Flow & skills')}</button>
+      </div>
+      <small>{t('每个小步骤都有独立的技能与硬校验入口。推荐先生成流程草案，在流程图上逐项确认后再批准执行。','Every substep has its own skill and hard-check settings. Generate a draft to review and approve before execution.')}</small>
+     </div>}
+     {auto&&draftErr&&<div className="ppError" role="alert">{draftErr}</div>}
      {hasPlan&&test&&<label><input type="checkbox" checked={replace} onChange={()=>Replace(!replace)}/>{t('替换当前待审计划','Replace the pending plan')}</label>}
-     <button className="primary" onClick={start} disabled={locked||(!draft.question.trim()&&!(auto&&(draft.files.length||hasRun)))||(test?(!draft.data||!state.configured||hasPlan&&!replace):!canWrite||duplicate||missing)}>
-      {auto?t('启动自主研究','Start research'):test?t('在项目对话中预览计划','Preview in project chat'):t('在项目对话中生成','Generate in project chat')+' · '+(team.length===1?1:team.length+1)+t(' 次调用',' calls')}<ArrowUpRight/></button>
+     <div className="researchActions">
+     {auto?<>
+      <button className="primary" onClick={openDraftApproval} disabled={locked||draftBusy||!canAuto}>
+       {draftBusy?t('正在生成流程草案…','Building draft…'):t('预览流程并审批','Preview flow & approve')}<ArrowUpRight/></button>
+      <button className="outline" onClick={start} disabled={locked||draftBusy||!canAuto} title={t('按当前项目默认流程配置立即执行，不经过草案审批','Run immediately without draft approval')}>
+       {t('直接启动自主研究','Start research now')}</button>
+     </>:<button className="primary" onClick={start} disabled={locked||(!draft.question.trim()&&!(auto&&(draft.files.length||hasRun)))||(test?(!draft.data||!state.configured||hasPlan&&!replace):!canWrite||duplicate||missing)}>
+      {test?t('在项目对话中预览计划','Preview in project chat'):t('在项目对话中生成','Generate in project chat')+' · '+(team.length===1?1:team.length+1)+t(' 次调用',' calls')}<ArrowUpRight/></button>}
+     </div>
     </section>
    </div>
    <div className="col">
@@ -190,8 +225,9 @@ const statusNames={
 function clock(ts){
  return new Date(ts*1000).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
 }
-export function ResearchProgress({a,t,info,jump,view,reveal}){
+export function ResearchProgress({a,t,info,jump,view,reveal,browse,changeView}){
  const [choice,Choose]=useState('')
+ const [editLimits,setEditLimits]=useState(false)
  const [now,Tick]=useState(Date.now())
  const data=a.info.research?.workspace===a.cwd?a.info.research:{}
  const jobs=[...(data.cycles||[])]
@@ -216,17 +252,49 @@ export function ResearchProgress({a,t,info,jump,view,reveal}){
  const events=job?.events||[]
  const timeline=events.filter(x=>x.model==null).slice().reverse()
  const images=(job?.files||[]).filter(n=>n.endsWith('.png'))
- const plates=images.filter(n=>/-Fig\d+(-v2)?\.png$/.test(n))
+ const plates=images.filter(n=>/-Fig\d+(?:-v\d+)?\.png$/.test(n))
  const [round,chooseRound]=useState('')
- const pdfs=job?.files?.filter(n=>/-draft\.pdf$/.test(n))||[]
- const versions=pdfs.map(n=>n.split('-')[2]).sort().reverse()
+ const pdfs=job?.files?.filter(n=>/-draft(?:-v\d+)?\.pdf$/.test(n))||[]
+ const versions=[...new Set(pdfs.map(n=>n.split('-')[2]))].sort().reverse()
  const current=versions.includes(round)?round:versions[0]
  const figures=(plates.length?plates:images).filter(n=>!current||n.split('-')[2]===current)
  const openPDF=n=>window.oggi.call('researchPDF',n)
  const versionLabel=r=>r==='supp'?t('补充分析','Supplement'):t('第 '+Number(r.slice(1))+' 轮','Round '+Number(r.slice(1)))
  const discovery=job?.files?.some(n=>n.endsWith('-landscape.md'))
  const outputs=(job?.files||[]).filter(n=>!images.includes(n.replace(/\.(svg|pdf)$/i,'.png')))
- return <section className="research scroll monitor">
+ const viewMode=a.researchViewMode||'flow'
+ const currentPdf=current?pdfs.filter(n=>n.split('-')[2]===current).at(-1):''
+ const overviewCard=job&&<section className="card overview">
+  <div className="flex wrap"><span className={'jobState '+job.state}>{title(job.state)}</span>
+   <b className="grow break">{job.stage}</b><button disabled={a.busy&&job.session!==a.sid} onClick={()=>jump(job.session)}>{t('回到对话','Open chat')}<ArrowUpRight/></button>
+  </div>
+  <p>{job.goal||t('根据所选材料提出假设','Discover hypotheses from sources')}</p>
+  {discovery&&<div className="flex wrap studyPapers">{outputs.filter(n=>/-(landscape|mechanisms|questions-\d+)\.md$/.test(n)).map(n=>
+    <button className="outline" key={n} onClick={()=>view(n)}><FileText/>{n.endsWith('-landscape.md')?t('检索范围','Sources'):n.endsWith('-mechanisms.md')?t('机制与反例','Mechanisms'):t('选题审核 ','Review ')+n.match(/questions-(\d+)/)?.[1]}</button>)}</div>}
+  <div className="jobStats">{[[t('迭代轮次','Round'),job.limit==null?job.round+' / ∞':job.round+' / '+job.limit],[t('运行时间','Elapsed'),Math.floor(elapsed/60)+t(' 分 ','m ')+elapsed%60+t(' 秒','s')],[t('模型调用','Calls'),job.calls],['Tokens',job.tokens.toLocaleString()+(job.budget?' / '+job.budget.toLocaleString():'')]].map(([name,value])=><div key={name}><small>{name}</small><b>{value}</b></div>)}</div>
+  <div className="jobLimitBar flex wrap"><small className="grow">{t('上限：','Limits: ')}{job.limit==null?t('轮数不限','unlimited rounds'):t('最多 '+job.limit+' 轮','max '+job.limit+' rounds')}{' · '}{job.minutes==null?t('时间不限','unlimited time'):t(job.minutes+' 分钟',job.minutes+' min')}{' · '}{job.budget?t(job.budget.toLocaleString()+' tokens',job.budget.toLocaleString()+' tokens'):t('Token 不限','unlimited tokens')}</small>
+   <button onClick={()=>setEditLimits(true)}><SlidersHorizontal/>{t('调整上限','Adjust limits')}</button></div>
+  {!!job.unknown&&<small>{job.unknown}{t(' 次调用未报告完整用量',' calls without usage')}</small>}
+ </section>
+ const modelCard=job&&<section className="card col"><b>{t('模型进度','Model activity')}</b>
+  {job.models.map((label,i)=>{
+   const ev=events.findLast(x=>x.model===i)
+   return <div className="actor" key={i}><small>{i?t('审阅 ','Reviewer ')+i:t('主笔','Lead')}</small><span>{label}</span>
+     <small>{ev?ev.stage+' · '+(live||ev.detail!=='运行中'?ev.detail:title(job.state)):t('等待中','Waiting')}</small></div>
+  })}</section>
+ const figuresCard=job&&figures.length>0&&<section className="card col researchCharts"><b>{t('论文图件','Figures')} · {figures.length}</b>
+  {figures.map((name,i)=><div key={name}>
+   <ResearchImage name={name} alt={'Figure '+(i+1)}/>
+   <div className="flex"><small className="grow">{t('图 ','Fig. ')}{i+1}</small>
+   {['pdf','svg','png'].map(ext=><button key={ext} onClick={()=>ext==='pdf'?openPDF(name.replace(/png$/,ext)):reveal(name.replace(/png$/,ext))}>{ext.toUpperCase()}</button>)}</div>
+  </div>)}</section>
+ const outputsCard=job&&<section className="card col researchList"><b>{t('分析与文稿','Outputs')} · {outputs.length}</b>
+  {!job.files.length&&<small>{t('生成后可在这里查看。','Files appear here as they are saved.')}</small>}
+  {outputs.slice().reverse().map(n=><div className="flex" key={n}><FileText/>
+   <button className="grow break" onClick={()=>n.endsWith('.md')?view(n):n.endsWith('.pdf')?openPDF(n):reveal(n)} title={n}>{n.replace(/^research-[a-f0-9]+-supp-/,t('补充分析 · ','Supplement · ')).replace(/-code-review.md$/,t('-代码复核','-Code review')).replace(/^research-[a-f0-9]+-r0?(\d+)-/,t('第 $1 轮 · ','Round $1 · ')).replace('landscape.md',t('文献筛选','Study selection')).replace('mechanisms.md',t('机制与反例','Mechanisms')).replace(/prior-art-(\d+)\.md$/,t('独立查新 $1','Prior art $1')).replace(/questions-(\d+).md$/,t('选题审核 $1','Question review $1')).replace('draft.pdf',t('论文 PDF','Manuscript PDF')).replace('draft.tex',t('LaTeX 源文件','LaTeX source')).replace('draft.md',t('工作稿','Draft')).replace('review.md',t('审阅意见','Review'))}</button>
+   <button className="icon" onClick={()=>reveal(n)} title={t('定位文件','Show in folder')}><FolderOpen/></button></div>)}</section>
+ return <>
+ <section className="research scroll monitor">
   <header className="flex researchTitle"><h2 className="grow">{t('自主研究','Research')}</h2>
    <small title={a.cwd} className="clip"><Folder/>{filename(a.cwd)}</small>
    <button className="icon" title={t('刷新进度','Refresh')} onClick={()=>info('research')}><RefreshCw/></button>
@@ -234,27 +302,26 @@ export function ResearchProgress({a,t,info,jump,view,reveal}){
   {jobs.length>1&&<div className="flex wrap jobSwitch">{jobs.map(j=><button className={job===j?'active':''} key={j.id} title={j.goal} onClick={()=>Choose(j.id)}>
    <span className="clip">{j.goal||t('项目研究','Project study')}</span><small>{title(j.state)}</small></button>)}</div>}
   {a.info.research?.error&&<small>{a.info.research.error}</small>}
-  {!job?<div className="researchBlank"><FlaskConical/><h2>{t('暂无自主研究任务','No research runs yet')}</h2>
+  <div className="ppViewBar"><div className="researchSegments">
+   <button aria-pressed={viewMode==='flow'} onClick={()=>changeView&&changeView('flow')}>{t('流程与 Skills','Flow & skills')}</button>
+   <button aria-pressed={viewMode==='timeline'} onClick={()=>changeView&&changeView('timeline')}>{t('迭代时间线','Activity timeline')}</button>
+  </div><small className="grow">{t('每个小步骤都可点击配置技能与硬限制；核心审稿关卡不可关闭。','Click any substep to configure its skills and hard checks.')}</small></div>
+  {job&&overviewCard}
+  {viewMode==='flow'?<>
+   {!job&&<section className="card ppNotice"><div className="flex wrap"><span className="grow">{t('暂无运行记录，可先配置流程；也可以在下方直接查看每个小步骤。','No runs yet. Configure substep skills and constraints below.')}</span><button onClick={()=>jump(a.sid)}>{t('返回项目对话','Back to chat')}</button></div></section>}
+   <ResearchPipeline a={a} t={t} job={job} view={view} reveal={reveal} browse={browse}/>
+   {job&&<div className="researchGrid ppBottomGrid"><div className="col">{modelCard}{outputsCard}</div><div className="col">{figuresCard}</div></div>}
+  </>:!job?<div className="researchBlank"><FlaskConical/><h2>{t('暂无自主研究任务','No research runs yet')}</h2>
    <p>{t('在项目对话里说明研究目标、参考论文或目标期刊。这里会显示每轮进度。','Describe your goal in project chat. Follow each round here.')}</p>
    <button className="outline" onClick={()=>jump(a.sid)}>{t('返回项目对话','Back to chat')}<ArrowUpRight/></button></div>:
    <>
-    <section className="card overview">
-     <div className="flex wrap"><span className={'jobState '+job.state}>{title(job.state)}</span>
-      <b className="grow break">{job.stage}</b><button disabled={a.busy&&job.session!==a.sid} onClick={()=>jump(job.session)}>{t('回到对话','Open chat')}<ArrowUpRight/></button>
-     </div>
-     <p>{job.goal||t('根据所选材料提出假设','Discover hypotheses from sources')}</p>
-     {discovery&&<div className="flex wrap studyPapers">{outputs.filter(n=>/-(landscape|mechanisms|questions-\d+)\.md$/.test(n)).map(n=>
-       <button className="outline" key={n} onClick={()=>view(n)}><FileText/>{n.endsWith('-landscape.md')?t('检索范围','Sources'):n.endsWith('-mechanisms.md')?t('机制与反例','Mechanisms'):t('选题审核 ','Review ')+n.match(/questions-(\d+)/)?.[1]}</button>)}</div>}
-     <div className="jobStats">{[[t('迭代轮次','Round'),job.round+' / '+job.limit],[t('运行时间','Elapsed'),Math.floor(elapsed/60)+t(' 分 ','m ')+elapsed%60+t(' 秒','s')],[t('模型调用','Calls'),job.calls],['Tokens',job.tokens.toLocaleString()+(job.budget?' / '+job.budget.toLocaleString():'')]].map(([name,value])=><div key={name}><small>{name}</small><b>{value}</b></div>)}</div>
-     {!!job.unknown&&<small>{job.unknown}{t(' 次调用未报告完整用量',' calls without usage')}</small>}
-    </section>
     {current&&<section className="flex card plateVersion">
      <b className="grow">{t('论文与图版','Manuscript and figures')}</b>
      <select aria-label={t('选择文稿版本','Manuscript version')} value={current} onChange={e=>chooseRound(e.target.value)}>
       {versions.map(v=><option key={v} value={v}>{versionLabel(v)}</option>)}
      </select>
-     <button className="primary" onClick={()=>openPDF(pdfs.find(n=>n.split('-')[2]===current))}>{t('打开 PDF','Open PDF')}</button>
-     <button onClick={()=>reveal(pdfs.find(n=>n.split('-')[2]===current).replace(/pdf$/,'tex'))}>LaTeX</button>
+     <button className="primary" onClick={()=>openPDF(currentPdf)}>{t('打开 PDF','Open PDF')}</button>
+     <button onClick={()=>reveal(currentPdf.replace(/pdf$/,'tex'))}>LaTeX</button>
     </section>}
     <div className="researchGrid">
      <section className="card col timeline"><b>{t('迭代记录','Activity')}</b>
@@ -262,29 +329,11 @@ export function ResearchProgress({a,t,info,jump,view,reveal}){
        <b className="grow">{ev.stage}</b><small>{clock(ev.time)}</small></div>
        {ev.detail&&<p>{ev.detail}</p>}</div>)}
      </section>
-     <div className="col">
-      <section className="card col"><b>{t('模型进度','Model activity')}</b>
-       {job.models.map((label,i)=>{
-        const ev=events.findLast(x=>x.model===i)
-        return <div className="actor" key={i}><small>{i?t('审阅 ','Reviewer ')+i:t('主笔','Lead')}</small><span>{label}</span>
-          <small>{ev?ev.stage+' · '+(live||ev.detail!=='运行中'?ev.detail:title(job.state)):t('等待中','Waiting')}</small></div>
-       })}</section>
-      {figures.length>0&&<section className="card col researchCharts"><b>{t('论文图件','Figures')} · {figures.length}</b>
-       {figures.map((name,i)=><div key={name}>
-        <ResearchImage name={name} alt={'Figure '+(i+1)}/>
-        <div className="flex"><small className="grow">{t('图 ','Fig. ')}{i+1}</small>
-        {['pdf','svg','png'].map(ext=><button key={ext} onClick={()=>ext==='pdf'?openPDF(name.replace(/png$/,ext)):reveal(name.replace(/png$/,ext))}>{ext.toUpperCase()}</button>)}</div>
-       </div>)}
-      </section>}
-      <section className="card col researchList"><b>{t('分析与文稿','Outputs')} · {outputs.length}</b>
-       {!job.files.length&&<small>{t('生成后可在这里查看。','Files appear here as they are saved.')}</small>}
-       {outputs.slice().reverse().map(n=><div className="flex" key={n}><FileText/>
-        <button className="grow break" onClick={()=>n.endsWith('.md')?view(n):n.endsWith('.pdf')?openPDF(n):reveal(n)} title={n}>{n.replace(/^research-[a-f0-9]+-supp-/,t('补充分析 · ','Supplement · ')).replace(/-code-review.md$/,t('-代码复核','-Code review')).replace(/^research-[a-f0-9]+-r0?(\d+)-/,t('第 $1 轮 · ','Round $1 · ')).replace('landscape.md',t('文献筛选','Study selection')).replace('mechanisms.md',t('机制与反例','Mechanisms')).replace(/prior-art-(\d+)\.md$/,t('独立查新 $1','Prior art $1')).replace(/questions-(\d+).md$/,t('选题审核 $1','Question review $1')).replace('draft.pdf',t('论文 PDF','Manuscript PDF')).replace('draft.tex',t('LaTeX 源文件','LaTeX source')).replace('draft.md',t('工作稿','Draft')).replace('review.md',t('审阅意见','Review'))}</button>
-        <button className="icon" onClick={()=>reveal(n)} title={t('定位文件','Show in folder')}><FolderOpen/></button></div>)}
-      </section>
-     </div>
+     <div className="col">{modelCard}{figuresCard}{outputsCard}</div>
     </div>
    </>}
   {!!data.runs?.length&&<section className="card col studyProgress"><b>{t('假设检验记录','Hypothesis tests')}</b>{data.runs.map(x=><div className="flex" key={x.run_id}><span className="grow break">{x.question}</span><small>{x.state} · {x.stage}</small></div>)}</section>}
  </section>
+ {editLimits&&job&&<LimitEditorModal a={a} t={t} job={job} info={info} onClose={()=>setEditLimits(false)}/>}
+ </>
 }

@@ -1,6 +1,6 @@
 *{box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
 .shell{--bg:#fff;--side:#f6f6f6;--soft:#f4f4f4;--hi:#ebebeb;--edge:#dedede;--text:#202020;--muted:#717171;--overlay:#fff;--sub:#f8f8f8;--shadow:0 12px 46px #0002;color-scheme:light;display:flex;height:100vh;line-height:1.5;background:var(--bg);color:var(--text);user-select:none}
-.dark{color-scheme:dark;--bg:#191919;--side:#202020;--soft:#252525;--hi:#323232;--edge:#393939;--text:#e8e8e8;--muted:#aaa;--overlay:#242424;--sub:#151515;--shadow:0 15px 54px #0006}
+.dark{color-scheme:dark;--bg:#191919;--side:#202020;--soft:#252525;--hi:#323232;--edge:#393939;--text:#f5f5f5;--muted:#d4d4d4;--overlay:#242424;--sub:#151515;--shadow:0 15px 54px #0006}
 .drag{-webkit-app-region:drag}button,input,select,textarea,.nodrag{-webkit-app-region:no-drag}
 button,textarea,select,input{font:inherit;color:inherit;background:transparent;border:none;outline:none;min-width:0}
 button{display:inline-flex;align-items:center;gap:8px;cursor:pointer;border-radius:9px;padding:7px 10px;line-height:1.35;text-align:left;transition:background .13s,color .13s,opacity .13s}
@@ -54,6 +54,8 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font
 .fill{background:#0986fa;border-radius:24px 0 0 24px;width:var(--pos);height:100%;transition:width .19s cubic-bezier(.22,.83,.27,1)}
 .knob{position:absolute;top:50%;height:28px;width:28px;left:var(--pos);background:white;box-shadow:0 1px 4px #0002;border-radius:50%;transform:translate(-50%,-50%);transition:left .19s cubic-bezier(.22,.83,.27,1),scale .12s}
 .ticks{position:absolute;inset:0 12px;display:flex;justify-content:space-between;align-items:center}.ticks i{width:4px;height:4px;border-radius:50%;background:#aaa9}.dark .ticks i{background:#ffffff55}.dragging .knob,.dragging .fill{transition:none}.dragging .knob{box-shadow:0 1px 6px #0004,0 0 0 3px #278efa35}.value{width:65px;text-align:right}.chosen{color:var(--muted);font-size:13px;padding:0 0 8px}.chosen span{background:var(--hi);border-radius:6px;padding:2px 7px}
+@keyframes effortSwap{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+@keyframes effortBack{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
 @keyframes raisePanel{from{opacity:0;transform:translateY(12px) scale(.965)}to{opacity:1;transform:none}}
 @keyframes floatUp{from{opacity:0;transform:translateY(8px) scale(.9)}to{opacity:1;transform:none}}
 @keyframes enterPage{from{opacity:.25;transform:translateX(12px)}to{opacity:1;transform:none}}
@@ -64,6 +66,9 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font
 .shell:not(.still) .welcome{animation:raisePanel .38s ease-out}
 .shell:not(.still) aside{transition:margin-left .24s cubic-bezier(.25,.85,.38,1),opacity .2s}
 .shell:not(.still) .knob,.shell:not(.still) .fill{transition-timing-function:cubic-bezier(.3,1.45,.46,1)}
+.shell:not(.still) .effortCard .modelPicker{animation:effortSwap .2s cubic-bezier(.2,.85,.34,1)}
+.shell:not(.still) .effortCard .center{animation:effortBack .18s ease-out}
+.effortCard .center button svg{transition:transform .18s ease-out}.effortCard .center button:hover svg{transform:translateX(3px)}
 .shell:not(.still) .msg.user{animation:raisePanel .18s ease-out}
 }
 .shell.hidden aside{margin-left:-232px;opacity:0;pointer-events:none}
@@ -218,3 +223,15 @@ button.activityHead{padding:4px 8px 4px 3px;margin-left:-3px}
 .trajDetail{margin:6px 0 0;padding:10px 12px;background:var(--bg);border:1px solid var(--edge);border-radius:10px;max-height:52vh;overflow:auto;white-space:pre-wrap}
 @media(max-width:1000px){.trajBody{flex-direction:column}.trajInspector{width:100%;max-height:40vh}}
 .options,.suggestions,.serverChecks,.skillShortcuts,.chosen,.pConfirm,.limitEdit,.trajInspector,.nextSteps{animation:show .16s}
+
+/* Readability refinements (palette and card language preserved) */
+input::placeholder,textarea::placeholder{color:#686868;opacity:1}
+.dark input::placeholder,.dark textarea::placeholder{color:#c8c8c8;opacity:1}
+.activity pre{color:var(--text);font-size:.93em;line-height:1.62}
+.activityHead .duration{opacity:.95}
+.dark .trajRow.request .trajKind{color:#d0d0d0}
+.runtimePanel{margin-top:28px;padding-top:18px;border-top:1px solid var(--edge)}.runtimePanel>h3{margin:0}.runtimeTabs{margin:12px 0;flex-wrap:wrap}.runtimeTabs button{display:flex;align-items:center;gap:5px}.runtimeTabs svg{width:14px;height:14px}.runtimeList{display:flex;flex-direction:column;gap:9px;margin-top:12px}.runtimeItem{padding:12px 14px;border:1px solid var(--edge);border-radius:12px;background:var(--soft);min-width:0}.runtimeItem.selected{border-color:var(--muted)}.runtimeItem p{margin:8px 0;white-space:pre-wrap;max-height:180px;overflow:auto;line-height:1.6}.runtimeItemHead{display:flex;width:100%;padding:0;gap:12px}.runtimeItemHead b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.runtimeStatus{flex:none;font-size:.82em;color:var(--muted)}.runtimeStatus.running,.runtimeStatus.active,.runtimeStatus.reviewing{color:#547fa6}.runtimeStatus.completed,.runtimeStatus.complete{color:#387d61}.runtimeStatus.failed,.runtimeStatus.blocked,.runtimeError{color:#b75e55}.dark .runtimeStatus.running,.dark .runtimeStatus.active,.dark .runtimeStatus.reviewing{color:#a8d4ff}.dark .runtimeStatus.completed,.dark .runtimeStatus.complete{color:#9ddcbc}.dark .runtimeStatus.failed,.dark .runtimeStatus.blocked,.dark .runtimeError{color:#f0aaa1}.runtimeMessage,.goalForm,.runtimeRule{display:flex;flex-direction:column;gap:10px;margin-top:14px;padding:14px;border-radius:12px;background:var(--soft)}.runtimeMessage input,.goalForm input,.runtimeRule input{background:var(--bg);border:1px solid var(--edge)}.runtimeMessages{max-height:240px;overflow:auto}.runtimeMessages>div{padding:8px 0;border-top:1px solid var(--edge)}.runtimeMessages p{margin:4px 0;white-space:pre-wrap}.goalForm label{display:flex;flex-direction:column;gap:5px}.goalForm button{align-self:flex-start}.goalVerdict{padding:9px 11px;margin:10px 0;border-radius:9px;background:var(--bg)}
+@media(max-width:700px){.runtimeRule .flex>select,.runtimeRule .flex>input{width:100%}.runtimeItemHead{align-items:flex-start}.runtimeTabs button{padding:5px 8px}}
+.graph .react-flow__node-default{display:grid;place-items:center;text-align:center;line-height:1.35;padding:6px 10px}
+.graph .react-flow__node-default span{display:block;width:100%;text-align:center;overflow-wrap:anywhere}
+.shell.dark{--text:#f5f5f5;--muted:#d4d4d4}

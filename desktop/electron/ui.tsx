@@ -1,11 +1,13 @@
 import {Research,ResearchProgress} from './Research'
+import {handlePipelineEvent} from './ResearchPipeline'
+import {RuntimeSettings} from './RuntimeSettings'
 import {Connections} from "./Connections"
 import {ArrowUpRight,FlaskConical,Zap,RotateCcw,ChevronsUpDown,HardDrive,Leaf,Sparkles} from "lucide-react"
 import React,{useEffect as effect,useState as state,useRef as ref,useMemo as memo} from 'react'
 import {createRoot} from 'react-dom/client'
 import {RichText,NextSteps,copyText} from './RichText'
 import {PanelLeft,SquarePen,Search,History,FolderPlus,Settings,Settings2,Folder,FolderOpen,ChevronLeft,ChevronDown,ChevronRight,ChevronUp,Check,Circle,CircleCheck,Ellipsis,Copy,Trash2,Archive,Plus,ArrowUp,Square,X,Sun,Moon,Monitor,ChartColumn,Server,Box,Database,FileText,GitBranch,Terminal as TerminalIcon,Workflow,Users,Activity,Clock,Plug,File,FilePlus2,Undo2,Upload,Download,RefreshCw,AlignLeft,Save,PanelRight,FolderTree,Info,Globe,BookOpen,Play,ArrowRight,Pencil,Braces,SlidersHorizontal,MessageSquare,Command} from 'lucide-react'
-import {ReactFlow,Controls,Background,MarkerType,ReactFlowProvider,useReactFlow,Handle,Position} from '@xyflow/react'
+import {ReactFlow,Controls,Background,MarkerType,ReactFlowProvider,useReactFlow,useNodesInitialized,Handle,Position} from '@xyflow/react'
 import * as dagre from '@dagrejs/dagre'
 import {Terminal} from '@xterm/xterm'
 import {FitAddon} from '@xterm/addon-fit'
@@ -45,6 +47,9 @@ function chatAction(item,action,title=''){
  send('desktop_chat_action',{...item,source:item.area,action,title});set({menu:''})
 }
 const nav=(panel)=>{set({panel,popup:'',menu:'',search:false})}
+function openResearchFlow(draftId=''){
+ set({page:'auto',autoTab:'research',researchViewMode:'flow',researchDraftOpen:draftId||'',researchChat:null,popup:'',plan:false,menu:''})
+}
 function openResearch(question=''){
  const {sid,researchDrafts}=store
  if(!sid)return
@@ -174,14 +179,26 @@ function receive({event_type:k,payload:p}){
  if(k==='state_snapshot'){
   const cwd=p.session.workspace,sid=p.session.session_id,projects=[cwd,...a.projects.filter(x=>x!==cwd)].slice(0,20)
   p.commands=p.commands?.map(c=>c.name==='discover'?{...c,description:t('独立选题与查新 · 可用 --through 限定年份','Discover questions · use --through for a year cutoff')}:c.name==='web'?{...c,description:t('联网检索公开网页和论文','Search the web and literature')}:c.name==='compact'?{...c,description:t('压缩上下文，保留原始聊天记录','Compact context locally')}:c.name==='login'?{...c,description:t('登录 ChatGPT','Sign in to ChatGPT')}:c)
-  set({s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[]})
+  set({s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[],...(cwd!==a.cwd?{runtimeCursor:0,runtimeEvents:[],runtimeUnread:0}:{}),...(sid!==a.sid?{runtime:null,runtimeUnread:0}:{})})
   if(!a.ready)set({stream:[],checkChoices:[],nextSteps:[],design:{},popup:'',researchMode:null,plan:false,queued:0})
   if(cwd!==a.cwd||sid!==a.sid||!a.ready){pref({folder:cwd,projects});send('desktop_history',{paths:projects})}
   if(sid!==a.sid||a.s.active_model_profile_id!==p.active_model_profile_id||a.s.thinking_effort!==p.thinking_effort){if(p.thinking_effort||p.active_model_profile_id?.startsWith('chatgpt/'))info('effort_levels')}
   if(!a.ready||sid!==a.sid||cwd!==a.cwd||a.s.active_model_profile_id!==p.active_model_profile_id)info('context')
-  if(!a.ready||sid!==a.sid){info('research');if(a.sid&&a.sid!==sid)set({picks:[]})}
+  if(!a.ready||sid!==a.sid){info('research');if(a.sid&&a.sid!==sid)set({picks:[],researchDraftOpen:''})}
+ }
+ if(k==='desktop_runtime'){
+  if(p.error)err(p.error)
+  else if(p.session===a.sid)set({runtime:p})
+ }
+ if(k==='runtime_sync'){
+  if(p.workspace&&p.workspace!==a.cwd)return
+  const events=[...(a.runtimeEvents||[]),...(p.events||[])].slice(-200)
+  set({runtimeEvents:events,runtimeCursor:Math.max(a.runtimeCursor||0,p.cursor||0),runtimeUnread:p.messages?.length||0})
+  if((p.events?.length||p.messages?.length)&&a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid})
  }
  if(k==='research_progress')set({liveResearch:p})
+ if(k==='desktop_research_pipeline'){handlePipelineEvent(p);if(p.spec)set({info:{...a.info,research_pipeline:p}})}
+ if(k==='research_plan_draft'&&p.session===a.sid)set({researchDraftOpen:p.draft_id,page:'auto',autoTab:'research',researchViewMode:'flow',researchChat:null,popup:'',plan:false})
  if(k==='context_compacting'&&p.session===a.sid)set({compacting:p.active})
  if(k==='context_compacted'&&p.session===a.sid)set({stream:[...a.stream,{role:'compacted',summary:p.summary,automatic:p.automatic,method:p.method||'local'}]})
  if(k==='cache_usage'&&(!p.session||p.session===a.sid))set({s:{...a.s,cache_usage:p}})
@@ -193,7 +210,7 @@ function receive({event_type:k,payload:p}){
  if(k==='transcript_reset')set({checkChoices:[],nextSteps:[],stream:[],design:{},popup:'',steps:[],researchMode:null,plan:false,queued:0})
  if(k==='turn_started')set({checkChoices:[],nextSteps:[],stage:null,busy:true,begin:Date.now()})
  if(k==='progress_delta')set({stage:{...p,start:Date.now()}})
- if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(a.page==='trajectory')info('trajectory');if(a.page==='auto'||a.researchChat)info('research')}
+ if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(a.page==='trajectory')info('trajectory');if(a.page==='auto'||a.researchChat)info('research');if(a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid})}
  if(k==='queued_input_update')set({queued:p.count})
  if(k==='planbox_update')set({steps:p.items||[],plan:true})
  if(k==='desktop_design')set({design:p,designBusy:false})
@@ -289,8 +306,8 @@ function setup(){
  call('start').then(({cwd,home,prefs,catalog})=>{
   const projects=Array.from(new Set([cwd,...(prefs.projects||[])]))
   set({cwd,home,prefs,catalog,projects,hello:greeting(),tab:prefs.section||'projects'})
-  send('desktop_history',{paths:projects});send('desktop_poll');info('context')
-  setInterval(()=>{if(!store.busy&&!store.designBusy)send('desktop_poll')},3500)
+  send('desktop_history',{paths:projects});send('desktop_poll',{after:0});info('context')
+  setInterval(()=>{if(!store.busy&&!store.designBusy)send('desktop_poll',{after:store.runtimeCursor||0})},3500)
  })
 }
 function Icon({i:I,label,click,disabled=false,cls=''}){
@@ -571,10 +588,11 @@ function Chat({a}){
    <div className="scroll flex wrap">{a.checkChoices.map(x=><button key={x.message} onClick={()=>ask(x.message)}><Server/>{x.target} · {x.action}</button>)}</div>}
   </div>:<NextSteps a={a} t={t} accept={value=>{draft(value);box.current?.focus()}} resume={openChat}/>}
  <div className="composer">
- {a.liveResearch&&a.liveResearch.session===a.sid&&a.liveResearch.workspace===a.cwd&&<button className="researchLink" onClick={()=>set({page:'auto',autoTab:'research',plan:false,popup:''})}>
-  <FlaskConical/>{t('自主研究','Research')} · {t('第 ','Round ')}{a.liveResearch.round}{t(' 轮','')} · {a.liveResearch.stage}<ChevronRight/></button>}
+ {a.liveResearch&&a.liveResearch.session===a.sid&&a.liveResearch.workspace===a.cwd&&<button className="researchLink" title={a.liveResearch.stage} onClick={()=>set({page:'auto',autoTab:'research',plan:false,popup:''})}>
+  <FlaskConical/><span className="clip grow">{t('自主研究','Research')} · {t('第 ','Round ')}{a.liveResearch.round}{t(' 轮','')} · {a.liveResearch.stage}</span><ChevronRight/></button>}
  {!!a.sid&&a.researchMode===a.sid&&<div className="flex researchPrompt"><FlaskConical/><b>{t('自主研究','Research')}</b><small className="grow">{t('默认 3 轮 · 可指定联网检索、期刊和参考论文','3 rounds · Specify public search, journal and references')}</small>
    <button onClick={()=>openResearch(d)}>{t('材料与模型','Sources and models')}<ChevronRight/></button>
+   <button onClick={()=>openResearchFlow('')}><Workflow/>{t('流程与 Skills','Flow & skills')}</button>
    <Icon i={X} label={t('退出自主研究模式','Exit research mode')} click={()=>set({researchMode:null})}/></div>}
  {a.popup==='meter'&&<Meter a={a}/>}
  {a.picks?.length>0&&<div className="flex wrap chosen"><Users/>{a.picks.map(x=><span key={x.id+x.model}>{x.label} · {x.model||'Codex'}</span>)}<Icon i={X} label={t('取消多模型','Clear models')} click={()=>set({picks:[]})}/></div>}
@@ -927,8 +945,8 @@ function SkillLibrary({a}){
     <button disabled={busy} onClick={()=>{Q('');Import(true);skillAction('codex')}}><Download/>{t('从 Codex 导入','Import from Codex')}</button>}
    <button className="primary" disabled={busy} onClick={()=>browse(a.home,path=>{Import(false);Q('');skillAction('install',path)},'skill')}><Plus/>{t('安装本地技能','Install local skill')}</button>
   </div>
-  <small>{t('选择 SKILL.md 或所在文件夹。只导入说明，脚本和依赖需另行安装。','Select SKILL.md or its folder. Only instructions are imported. Install any dependencies separately.')}</small>
-  <div className="presetSearch"><Search/><input className="grow" placeholder={t('搜索技能','Search skills')} value={term} onChange={e=>Q(e.target.value)}/><Icon i={RefreshCw} label={t('刷新技能','Refresh skills')} click={refresh}/></div>
+  <small>{t('选择 SKILL.md 或所在文件夹。文件夹会连同参考文件和脚本一起安装，脚本不会自动运行。','Select SKILL.md or its folder. Folders include references and scripts; scripts never run automatically.')}</small>
+  <div className="presetSearch"><Search/><input className="grow bare" placeholder={t('搜索技能','Search skills')} value={term} onChange={e=>Q(e.target.value)}/><Icon i={RefreshCw} label={t('刷新技能','Refresh skills')} click={refresh}/></div>
   {a.skillStatus&&<small className="skillStatus" role="status">{a.skillStatus}</small>}
   <div className="card skillList">
    {importing?choices.map(name=>{
@@ -1008,7 +1026,7 @@ function checkNodes(rows){
  return rows
 }
 function Board({a}){
- const flow=useReactFlow(),preset=a.catalog[t('zh','en')],data=a.design||{}
+ const flow=useReactFlow(),nodesReady=useNodesInitialized(),graphBox=ref(null),preset=a.catalog[t('zh','en')],data=a.design||{}
  const [review,Review]=state(false),[focus,F]=state(null),[msg,M]=state(''),[tax,T]=state(false),[species,S]=state(''),[modules,U]=state(false),[positions,Z]=state({})
  const key=a.sid, board=a.boards[key],rows=board?.rows||data.nodes||preset,undo=board?.undo||[]
  const [naming,Name]=state(false),[name,Title]=state(board?.name||''),[signature,Request]=state('')
@@ -1042,12 +1060,17 @@ function Board({a}){
  function remove(id){save(rows.filter(x=>x.id!==id).map(x=>({...x,parents:[...new Set(x.parents.flatMap(k=>k===id?rows.find(v=>v.id===id).parents:[k]))]})))}
  const layout=memo(()=>{
  if(!rows.length)return {nodes:[],edges:[]}
- const g=new dagre.graphlib.Graph();g.setGraph({nodesep:28,ranksep:32,marginx:16,marginy:16});g.setDefaultEdgeLabel(()=>({}))
+ const g=new dagre.graphlib.Graph();g.setGraph({nodesep:36,ranksep:34,marginx:32,marginy:24});g.setDefaultEdgeLabel(()=>({}))
  rows.forEach(x=>g.setNode(x.id,{width:178,height:48}))
  rows.forEach(x=>x.parents.forEach(y=>g.setEdge(y,x.id)));dagre.layout(g)
  return {nodes:rows.map(x=>({id:x.id,position:{x:g.node(x.id).x-89,y:g.node(x.id).y-24},data:{label:<span title={x.detail}>{x.title}</span>},style:{width:178,height:48}})),edges:rows.flatMap(x=>x.parents.map(y=>({id:y+':'+x.id,source:y,target:x.id,type:'smoothstep',markerEnd:{type:MarkerType.ArrowClosed}})))}
  },[rows])
- effect(()=>{const timer=setTimeout(()=>flow.fitView({padding:0.12,duration:a.prefs.motion===false?0:160,maxZoom:1.15}),70);return ()=>clearTimeout(timer)},[rows,tax,modules])
+ effect(()=>{
+  if(!nodesReady)return
+  const duration=a.prefs.motion===false?0:100
+  const timers=[60,200,400].map(ms=>setTimeout(()=>flow.fitView({padding:0.2,maxZoom:1,duration}),ms))
+  return ()=>timers.forEach(clearTimeout)
+ },[nodesReady,rows,tax,modules,a.prefs.motion])
  const sendDesign=()=>{if(!msg.trim()||a.designBusy||a.busy)return;send('desktop_design_turn',{message:msg+(board?'\n'+t('基于当前流程修订','Revise the existing design')+JSON.stringify(rows):'')});M('');set({designBusy:true})}
  const end=ref(null)
  effect(()=>{end.current?.scrollIntoView({block:'nearest'})},[data.discussion,a.designBusy])
@@ -1087,9 +1110,9 @@ function Board({a}){
  {tax&&<div className="flex"><input className="grow" placeholder={t('用逗号分隔物种名','Comma-separated species')} value={species} onChange={e=>S(e.target.value)}/><button disabled={!species.trim()||a.busy||a.designBusy} onClick={()=>{send('desktop_design_turn',{message:t('物种改为','Replace species: ')+species});set({designBusy:true});T(false)}}>{t('应用','Apply')}</button></div>}
  {modules&&<div className="flex wrap">{preset.slice(3,7).map(x=>{const on=rows.some(y=>y.id===x.id);return <button key={x.id} className={on?'active':''} onClick={()=>on?remove(x.id):add(x)}>{on?<Check/>:<Plus/>}{x.title}</button>})}<button onClick={()=>save(preset)}>{t('恢复示例','Example')}</button></div>}
  {naming&&<form className="wrap flowName" onSubmit={e=>{e.preventDefault();persist()}}><input className="grow" autoFocus required maxLength={100} value={name} placeholder={t('工作流名称','Workflow name')} onChange={e=>Title(e.target.value)}/><button type="button" onClick={()=>Name(false)}>{t('取消','Cancel')}</button>{board?.id&&<button type="button" onClick={()=>persist(true)}>{t('另存为','Save as')}</button>}<button className="primary" disabled={!name.trim()}>{t('保存','Save')}</button></form>}
- <div className="graph grow">
+ <div className="graph grow" ref={graphBox}>
  {!rows.length&&!focus&&<div className="blankFlow"><button className="primary" onClick={newStep}><Plus/>{t("添加第一个步骤","Add first step")}</button></div>}
- <ReactFlow key={JSON.stringify(rows)} defaultNodes={layout.nodes} defaultEdges={layout.edges} fitView fitViewOptions={{maxZoom:1.15,padding:.12}} minZoom={.2} maxZoom={2} deleteKeyCode={null} onNodeClick={(_,n)=>F(rows.find(x=>x.id===n.id))} onConnect={({source,target})=>save(rows.map(x=>x.id===target?{...x,parents:[...new Set([...x.parents,source])]}:x))} onEdgeDoubleClick={(_,e)=>save(rows.map(x=>x.id===e.target?{...x,parents:x.parents.filter(k=>k!==e.source)}:x))}>
+ <ReactFlow key={JSON.stringify(rows)} defaultNodes={layout.nodes} defaultEdges={layout.edges} fitView fitViewOptions={{maxZoom:1,padding:.2}} minZoom={.2} maxZoom={2} deleteKeyCode={null} onNodeClick={(_,n)=>F(rows.find(x=>x.id===n.id))} onConnect={({source,target})=>save(rows.map(x=>x.id===target?{...x,parents:[...new Set([...x.parents,source])]}:x))} onEdgeDoubleClick={(_,e)=>save(rows.map(x=>x.id===e.target?{...x,parents:x.parents.filter(k=>k!==e.source)}:x))}>
  <Background gap={19} size={1} color="var(--edge)"/><Controls showInteractive={false}/></ReactFlow>
  {focus&&<div className="pop editor col"><div className="flex"><b className="grow">{t('编辑步骤','Edit step')}</b><Icon i={X} label={t('关闭','Close')} click={()=>F(null)}/></div><select value={focus.tool||''} aria-label={t('选择工具','Select tool')} onChange={e=>{
   const tool=tools.find(v=>v.name===e.target.value)
@@ -1110,6 +1133,7 @@ function Board({a}){
 }
 function ResearchPanel({a,close=null}){
  return <Research key={a.cwd+a.sid} a={a} t={t} info={info} send={send} browse={browse} close={close}
+   openPipeline={(draftId='')=>{if(close)close();openResearchFlow(draftId)}}
    sendTask={data=>{
     send('desktop_research',{...data,workspace:a.cwd,session:a.sid})
     if(close&&data.question)draft('')
@@ -1120,9 +1144,9 @@ function ResearchPanel({a,close=null}){
 }
 function Auto({a}){
  const [tab,T]=state(a.autoTab||'design')
- effect(()=>{if(a.autoTab==='design')T('design')},[a.boardKey,a.autoTab])
+ effect(()=>{if(a.autoTab)T(a.autoTab)},[a.boardKey,a.autoTab])
  return <div className="auto col"><Tabs value={tab} change={T} pairs={[['design',t('流程设计','Workflow design')],['research',t('自主研究','Research')],['plugins',t('插件调用','Plugins')],['jobs',t('定时任务','Scheduled tasks')]]}/>
- {tab==='research'?<ResearchProgress a={a} t={t} info={info}
+ {tab==='research'?<ResearchProgress a={a} t={t} info={info} browse={browse} changeView={v=>set({researchViewMode:v})}
   jump={id=>id===a.sid?set({page:'chat',plan:false}):openChat(a.cwd,id)}
   view={async name=>set({text:{markdown:await call('read','manuscripts/'+name)}})} reveal={name=>call('show','manuscripts/'+name)}/>:
    tab==='design'?<ReactFlowProvider><Board key={a.sid+String(a.boardKey)} a={a}/></ReactFlowProvider>:tab==='plugins'?<Plugins a={a}/>:<Scheduled a={a}/>}</div>
@@ -1204,7 +1228,7 @@ function SettingsPanel({a}){
  <small>oggi　3.3.0</small></>}
  {k==='usage'&&<Usage a={a}/>}{k==='models'&&<Connections a={a} t={t} send={send} pref={pref} nav={nav} changeView={connectionView} screen={providerView}/>}{k==='runtime'&&<Quick a={a}/>}{k==='tools'&&<Tools a={a}/>}{k==='genomes'&&<Genomes a={a}/>}{k==='plugins'&&<Plugins a={a} manage/>}
  {k==='instructions'&&<div className="col"><h2>AGENTS.md</h2><Tabs value={scope} change={Scope} pairs={[['project',t('当前项目','Current project')],['global',t('全局','Global')]]}/><small className="break">{path}</small><textarea rows={16} value={doc} onChange={e=>Doc(e.target.value)}/><button className="primary" disabled={!path} onClick={async()=>{await call('instructions',path,doc);send('list_instructions');close()}}>{t('保存','Save')}</button></div>}
- {k==='agents'&&<Agents a={a}/>}
+ {k==='agents'&&<><Agents a={a}/><RuntimeSettings a={a} t={t} send={send}/></>}
  {k==='workspace'&&<div className="col"><h2>{t('工作区','Workspace')}</h2><button onClick={()=>browse(a.cwd,path=>openChat(path),'folder')}><Folder/>{a.cwd}</button>
  <div className="flex wrap"><button onClick={()=>browse(a.cwd,async path=>set({text:await call('read',path)}))}><File/>{t('文件','Files')}</button>{['shell','tui'].map(mode=><button key={mode} onClick={()=>set({panel:'',terminal:mode})}><TerminalIcon/>{mode==='shell'?t('终端','Terminal'):'TUI'}</button>)}<button onClick={()=>set({plan:true,panel:'',page:'chat'})}><AlignLeft/>{t('分析计划','Plan')}</button></div>
  <h3>Git</h3><div className="flex wrap">{['status','diff','log'].map(x=><button key={x} onClick={async()=>G(await call('git',x)||t('没有改动','Clean'))}><GitBranch/>{x}</button>)}
