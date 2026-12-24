@@ -15,6 +15,20 @@ SPILL_THRESHOLD = 16000
 SPILL_PREVIEW = 8000
 _BLOCKED_PARTS = {".git", ".ssh", ".gnupg", ".aws"}
 _BLOCKED_NAMES = {".env", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "credentials.json"}
+_CODE_SUFFIXES = {".py", ".pyi", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".rs", ".go", ".java", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".swift", ".kt", ".kts", ".scala", ".sh", ".bash", ".zsh", ".fish", ".ps1"}
+_HIGH_CONFIDENCE_PRIVATE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\bsk-[a-zA-Z0-9_-]{16,}"
+    r"|\bgh[pousr]_[a-zA-Z0-9]{20,}|\bgithub_pat_\w{22,}|\bBearer\s+[a-zA-Z0-9._-]{12,}", re.I)
+_CODE_CREDENTIAL_LITERAL = re.compile(
+    r"(?:api[_-]?key|password|secret|token)[\"']?\s*[:=]\s*([\"'])([^\"']{12,})\1", re.I)
+
+
+def _contains_private(path, text):
+    if _HIGH_CONFIDENCE_PRIVATE.search(text):
+        return True
+    if path.suffix.lower() in _CODE_SUFFIXES:
+        return bool(_CODE_CREDENTIAL_LITERAL.search(text))
+    return bool(_PRIVATE.search(text))
 
 
 def _safe_path(workspace, name):
@@ -53,7 +67,7 @@ def read_text(workspace, name, offset=0, length=DEFAULT_READ_CHARS, *, permissio
     if b"\0" in data:
         raise ValueError("二进制文件不支持 read_text")
     text = data.decode("utf-8-sig")
-    if _PRIVATE.search(text):
+    if _contains_private(path, text):
         raise ValueError("此文件可能包含凭据")
     if offset > len(text):
         raise ValueError("offset 超出文件长度")

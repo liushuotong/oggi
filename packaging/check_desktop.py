@@ -24,7 +24,7 @@ assert not (site/"oggi/desktop/app.py").exists()
 assert (site/"oggi/agents/tui_bridge.py").is_file()
 assert (site/"oggi/agents/research/pipeline.py").is_file()
 assert (site/"oggi/agents/llm/policy.py").is_file()
-for name in ("store.py", "permissions.py", "text.py", "goals.py", "desktop.py"):
+for name in ("store.py", "permissions.py", "text.py", "goals.py", "verification.py", "desktop.py"):
     assert (site/"oggi/agents/runtime"/name).is_file(), name
 assert (site/"oggi/desktop/extras.py").is_file()
 print("Electron frontend and local bridge verified")

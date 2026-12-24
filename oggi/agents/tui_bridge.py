@@ -362,8 +362,10 @@ def main():
                     after = data.get("after", 0)
                     if type(after) is not int or after < 0:
                         after = 0
+                    recovered = session.runtime.recover_agents()
                     packet = session.runtime.sync(after=after, recipient=session.session_id)
-                    emit("runtime_sync", {**packet, "workspace": str(session.workspace), "session": session.session_id})
+                    emit("runtime_sync", {**packet, "recovered": recovered,
+                                          "workspace": str(session.workspace), "session": session.session_id})
             elif kind == "desktop_history":
                 from .agents import chat_records
                 emit("desktop_history", {"items":chat_records.catalog(data.get("paths",[str(session.workspace)]))})

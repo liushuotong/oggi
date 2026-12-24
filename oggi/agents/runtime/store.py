@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+AGENT_LEASE_MS = 20000
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS metadata (
     key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -43,6 +44,8 @@ CREATE TABLE IF NOT EXISTS agents (
     report TEXT NOT NULL DEFAULT '',
     error TEXT NOT NULL DEFAULT '',
     attempt INTEGER NOT NULL DEFAULT 0,
+    owner TEXT NOT NULL DEFAULT '',
+    heartbeat_ms INTEGER NOT NULL DEFAULT 0,
     created_ms INTEGER NOT NULL,
     updated_ms INTEGER NOT NULL
 );
@@ -55,6 +58,7 @@ CREATE TABLE IF NOT EXISTS goals (
     status TEXT NOT NULL,
     turn_limit INTEGER,
     turns INTEGER NOT NULL DEFAULT 0,
+    machine_checks TEXT NOT NULL DEFAULT '[]',
     verdict TEXT NOT NULL DEFAULT '',
     created_ms INTEGER NOT NULL,
     updated_ms INTEGER NOT NULL
@@ -90,6 +94,13 @@ def _row(row):
     return dict(row) if row is not None else None
 
 
+def _goal_row(row):
+    item = _row(row)
+    if item is not None:
+        item["machine_checks"] = json.loads(item["machine_checks"])
+    return item
+
+
 class RuntimeStore:
     def __init__(self, workspace, path=None):
         workspace = Path(workspace).resolve()
@@ -98,6 +109,7 @@ class RuntimeStore:
             folder = uuid5(NAMESPACE_URL, workspace.as_uri()).hex
             path = root / "oggi" / "sessions" / folder / "runtime.sqlite3"
         self.path = Path(path)
+        self.owner = uuid4().hex
         self._ready = False
         self._init_lock = threading.Lock()
 
@@ -117,6 +129,14 @@ class RuntimeStore:
             with sqlite3.connect(self.path, timeout=3) as db:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.executescript(_SCHEMA)
+                columns = {row[1] for row in db.execute("PRAGMA table_info(agents)")}
+                for name, definition in (("owner", "TEXT NOT NULL DEFAULT ''"),
+                                         ("heartbeat_ms", "INTEGER NOT NULL DEFAULT 0")):
+                    if name not in columns:
+                        db.execute(f"ALTER TABLE agents ADD COLUMN {name} {definition}")
+                goal_columns = {row[1] for row in db.execute("PRAGMA table_info(goals)")}
+                if "machine_checks" not in goal_columns:
+                    db.execute("ALTER TABLE goals ADD COLUMN machine_checks TEXT NOT NULL DEFAULT '[]'")
             self._ready = True
 
     @contextmanager
@@ -227,8 +247,8 @@ class RuntimeStore:
         agent_id = _id(agent_id or "agent-" + uuid4().hex, "agent ID")
         now = _now()
         with self._db() as db:
-            db.execute("INSERT INTO agents(id,session,task,status,created_ms,updated_ms) VALUES(?,?,?,?,?,?)",
-                       (agent_id, session, task, "queued", now, now))
+            db.execute("INSERT INTO agents(id,session,task,status,owner,heartbeat_ms,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?)",
+                       (agent_id, session, task, "queued", self.owner, now, now, now))
         return self.agent(agent_id)
 
     def agent(self, agent_id):
@@ -250,10 +270,46 @@ class RuntimeStore:
             values.append(_text(error, "agent error", 2000, empty=True))
         if increment:
             assignments.append("attempt=attempt+1")
+        now = _now()
+        if status in {"queued", "running"}:
+            assignments.extend(("owner=?", "heartbeat_ms=?"))
+            values.extend((self.owner, now))
+        else:
+            assignments.extend(("owner=''", "heartbeat_ms=0"))
         assignments.append("updated_ms=?")
-        values.extend((_now(), _id(agent_id, "agent ID")))
+        values.extend((now, _id(agent_id, "agent ID")))
         with self._db() as db:
-            db.execute(f"UPDATE agents SET {','.join(assignments)} WHERE id=?", values)
+            if status == "queued":
+                values.append(self.owner)
+                cur = db.execute(f"UPDATE agents SET {','.join(assignments)} WHERE id=? AND (owner=? OR owner='')", values)
+            else:
+                values.append(self.owner)
+                cur = db.execute(f"UPDATE agents SET {','.join(assignments)} WHERE id=? AND owner=?", values)
+            if cur.rowcount != 1:
+                raise ValueError("Subagent lease changed before status update.")
+        return self.agent(agent_id)
+
+    def complete_agent(self, agent_id, report, *, session, inbox_ids):
+        agent_id = _id(agent_id, "agent ID")
+        session = _id(session, "session")
+        report = _text(report, "agent report", 12000)
+        if not isinstance(inbox_ids, (list, tuple)) or len(inbox_ids) > 500:
+            raise ValueError("Invalid inbox receipt list.")
+        ids = [_id(value, "message ID") for value in dict.fromkeys(inbox_ids)]
+        now = _now()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT status,owner FROM agents WHERE id=?", (agent_id,)).fetchone()
+            if current is None or current["status"] != "running" or current["owner"] != self.owner:
+                raise ValueError("Subagent lease changed before report commit.")
+            db.execute("UPDATE agents SET status='completed',report=?,error='',owner='',heartbeat_ms=0,updated_ms=? WHERE id=?",
+                       (report, now, agent_id))
+            db.execute("INSERT INTO inbox(message_id,session,sender,recipient,kind,body,created_ms) VALUES(?,?,?,?,?,?,?)",
+                       (uuid4().hex, session, agent_id, session, "report", report, now))
+            if ids:
+                marks = ",".join("?" for _ in ids)
+                db.execute(f"UPDATE inbox SET read_ms=? WHERE recipient=? AND read_ms IS NULL AND message_id IN ({marks})",
+                           (now, agent_id, *ids))
         return self.agent(agent_id)
 
     def agents(self, *, session=None, limit=100):
@@ -264,23 +320,39 @@ class RuntimeStore:
             rows = db.execute(f"SELECT * FROM agents WHERE {where} ORDER BY updated_ms DESC LIMIT ?", (*args, limit)).fetchall()
         return [_row(row) for row in rows]
 
-    def recover_agents(self):
+    def heartbeat_agent(self, agent_id, *, now=None):
+        stamp = _now() if now is None else now
+        if type(stamp) is not int or stamp < 0:
+            raise ValueError("Invalid heartbeat.")
         with self._db() as db:
-            cur = db.execute("UPDATE agents SET status='paused',error=?,updated_ms=? WHERE status IN ('queued','running')",
-                             ("应用重启后等待恢复", _now()))
+            cur = db.execute("UPDATE agents SET heartbeat_ms=? WHERE id=? AND owner=? AND status IN ('queued','running')",
+                             (stamp, _id(agent_id, "agent ID"), self.owner))
+        return cur.rowcount == 1
+
+    def recover_agents(self, *, now=None, lease_ms=AGENT_LEASE_MS):
+        stamp = _now() if now is None else now
+        if type(stamp) is not int or type(lease_ms) is not int or lease_ms < 1000:
+            raise ValueError("Invalid agent lease.")
+        with self._db() as db:
+            cur = db.execute("UPDATE agents SET status='paused',error=?,owner='',heartbeat_ms=0,updated_ms=? "
+                             "WHERE status IN ('queued','running') AND (owner='' OR heartbeat_ms=0 OR heartbeat_ms<=?)",
+                             ("进程失联，等待恢复", stamp, stamp - lease_ms))
         return cur.rowcount
 
-    def create_goal(self, objective, criterion, *, session, turn_limit=None, goal_id=None):
+    def create_goal(self, objective, criterion, *, session, turn_limit=None, goal_id=None, machine_checks=None):
         objective = _text(objective, "goal objective", 8000)
         criterion = _text(criterion, "completion criterion", 8000)
         session = _id(session, "session")
         if turn_limit is not None and (type(turn_limit) is not int or not 1 <= turn_limit <= 100000):
             raise ValueError("Invalid goal turn limit.")
+        if machine_checks is not None and not isinstance(machine_checks, list):
+            raise ValueError("Invalid goal machine checks.")
         goal_id = _id(goal_id or "goal-" + uuid4().hex, "goal ID")
         now = _now()
+        checks = json.dumps(machine_checks or [], ensure_ascii=False, separators=(",", ":"))
         with self._db() as db:
-            db.execute("INSERT INTO goals(id,session,objective,criterion,status,turn_limit,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?)",
-                       (goal_id, session, objective, criterion, "active", turn_limit, now, now))
+            db.execute("INSERT INTO goals(id,session,objective,criterion,status,turn_limit,machine_checks,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?)",
+                       (goal_id, session, objective, criterion, "active", turn_limit, checks, now, now))
         return self.goal(goal_id)
 
     def goal(self, goal_id):
@@ -288,20 +360,24 @@ class RuntimeStore:
             row = db.execute("SELECT * FROM goals WHERE id=?", (_id(goal_id, "goal ID"),)).fetchone()
         if row is None:
             raise ValueError("Goal not found.")
-        return _row(row)
+        return _goal_row(row)
 
     def goals(self, *, session=None, limit=100):
         where, args = ("session=?", [_id(session, "session")]) if session else ("1=1", [])
         with self._db() as db:
             rows = db.execute(f"SELECT * FROM goals WHERE {where} ORDER BY updated_ms DESC LIMIT ?", (*args, limit)).fetchall()
-        return [_row(row) for row in rows]
+        return [_goal_row(row) for row in rows]
 
     def update_goal(self, goal_id, **fields):
-        allowed = {"status", "turn_limit", "turns", "verdict"}
+        allowed = {"status", "turn_limit", "turns", "verdict", "machine_checks"}
         if not fields or fields.keys() - allowed:
             raise ValueError("Invalid goal update.")
         if "status" in fields and fields["status"] not in {"active", "paused", "blocked", "reviewing", "complete"}:
             raise ValueError("Invalid goal status.")
+        if "machine_checks" in fields:
+            if not isinstance(fields["machine_checks"], list):
+                raise ValueError("Invalid goal machine checks.")
+            fields["machine_checks"] = json.dumps(fields["machine_checks"], ensure_ascii=False, separators=(",", ":"))
         assignments = ",".join(f"{key}=?" for key in fields)
         with self._db() as db:
             db.execute(f"UPDATE goals SET {assignments},updated_ms=? WHERE id=?",

@@ -646,6 +646,9 @@ class Session:
         command = message.split(maxsplit=1)[:1]
         if not command:
             return
+        if not command[0].startswith("/"):
+            from ..runtime.goals import GoalController
+            GoalController(self.runtime).ensure_turn_allowed(self.session_id)
         before = len(self.history)
         try:
             self._turn(message, allow_run=allow_run)

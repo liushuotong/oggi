@@ -150,9 +150,10 @@ def investigations(session, tasks, *, agent_ids=None, record_user=True):
     if record_user:
         session.say("\n".join(tasks), "user")
 
-    def ask(task, usage, agent_id=""):
+    def ask(task, usage, agent_id="", inbox_ids=None):
         api = dict(session.api) if session.mode == "api" else {}
-        api.update(effort=session.effort, observe_usage=usage, permission_check=policy.require)
+        api.update(effort=session.effort, observe_usage=usage, permission_check=policy.require,
+                   _inbox_outbox=inbox_ids if isinstance(inbox_ids, list) else [])
         previous = session.runtime.agent(agent_id) if agent_id else None
         history = ([{"role": "assistant", "content": "Earlier report for this assignment:\n" + previous["report"]}]
                    if previous and previous["report"] else [])

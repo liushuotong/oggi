@@ -31,6 +31,10 @@ def payload(session, agent_id=""):
 def handle(session, data):
     from .goals import GoalController
 
+    if data.get("session", session.session_id) != session.session_id:
+        raise ValueError("会话已切换，请刷新后重试")
+    if data.get("workspace", str(session.workspace)) != str(session.workspace):
+        raise ValueError("工作区已切换，请刷新后重试")
     action = data.get("action", "get")
     store = session.runtime
     if action == "get":
@@ -59,7 +63,10 @@ def handle(session, data):
                    sender=session.session_id, message_id=data.get("message_id") or None)
     elif action == "create_goal":
         GoalController(store).create(data.get("objective", ""), data.get("criterion", ""),
-                                     session=session.session_id, turn_limit=data.get("turn_limit"))
+                                     session=session.session_id, turn_limit=data.get("turn_limit"),
+                                     machine_checks=data.get("machine_checks"))
+    elif action == "set_goal_checks":
+        GoalController(store).set_checks(data.get("id", ""), data.get("machine_checks"), session=session.session_id)
     elif action == "goal_status":
         GoalController(store).set_status(data.get("id", ""), data.get("status"), session=session.session_id)
     else:

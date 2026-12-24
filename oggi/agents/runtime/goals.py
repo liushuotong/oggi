@@ -2,17 +2,20 @@
 import json
 
 from ..llm import provider
+from . import verification
 
 
 class GoalController:
     def __init__(self, store):
         self.store = store
 
-    def create(self, objective, criterion, *, session, turn_limit=None):
+    def create(self, objective, criterion, *, session, turn_limit=None, machine_checks=None):
         existing = self.store.goals(session=session)
         if any(item["status"] in {"active", "reviewing"} for item in existing):
             raise ValueError("当前会话已有进行中的 Goal，请先暂停或完成验证。")
-        goal = self.store.create_goal(objective, criterion, session=session, turn_limit=turn_limit)
+        checks = verification.validate_checks(machine_checks)
+        goal = self.store.create_goal(objective, criterion, session=session, turn_limit=turn_limit,
+                                      machine_checks=checks)
         self.store.append("goal", {"goal": goal}, session=session)
         return goal
 
@@ -29,6 +32,20 @@ class GoalController:
         goal = self.store.update_goal(goal_id, status=status)
         self.store.append("goal", {"goal": goal}, session=session)
         return goal
+
+    def set_checks(self, goal_id, checks, *, session):
+        goal = self.store.goal(goal_id)
+        if goal["session"] != session:
+            raise ValueError("Goal 不属于当前会话")
+        if goal["status"] in {"complete", "reviewing"}:
+            raise ValueError("当前 Goal 状态不可修改验收规则")
+        goal = self.store.update_goal(goal_id, machine_checks=verification.validate_checks(checks))
+        self.store.append("goal", {"goal": goal}, session=session)
+        return goal
+
+    def ensure_turn_allowed(self, session):
+        if any(goal["status"] == "blocked" for goal in self.store.goals(session=session)):
+            raise ValueError("Goal 已达到轮数上限。请验收、暂停或在设置中继续 Goal。")
 
     def tick(self, session):
         for goal in self.store.goals(session=session):
@@ -51,8 +68,12 @@ class GoalController:
             raise ValueError("Goal 已完成")
         return self.store.update_goal(goal_id, status="reviewing", verdict="")
 
-    def finish_review(self, goal_id, verdict):
-        complete = validate_verdict(verdict)
+    def finish_review(self, goal_id, verdict, machine_results):
+        model_complete = validate_verdict(verdict)
+        machine_complete = bool(machine_results) and all(item["passed"] for item in machine_results)
+        complete = model_complete and machine_complete
+        verdict = {**verdict, "model_complete": model_complete, "complete": complete,
+                   "machine_checks": machine_results}
         body = json.dumps(verdict, ensure_ascii=False)
         result = self.store.add_goal_review(goal_id, complete, body)
         if not complete and result["turn_limit"] is not None and result["turns"] >= result["turn_limit"]:
@@ -78,16 +99,35 @@ def validate_verdict(value):
 
 def judge(session, goal_id):
     controller = GoalController(session.runtime)
+    goal = session.runtime.goal(goal_id)
+    if goal["session"] != session.session_id:
+        raise ValueError("Goal 不属于当前会话")
+    if goal["status"] == "complete":
+        raise ValueError("Goal 已完成")
+    machine_results = verification.evaluate(session, goal)
+    if not machine_results:
+        session.runtime.update_goal(goal_id, verdict="验收失败：请至少配置一项本地验收规则")
+        raise ValueError("请至少配置一项 Goal 本地验收规则")
+    if not all(item["passed"] for item in machine_results):
+        goal = controller.begin_review(goal_id, session=session.session_id)
+        verdict = {"complete": False, "evidence": "本地验收未通过，未请求模型裁判。",
+                   "checks": [{"criterion": "本地验收", "passed": False,
+                               "evidence": "; ".join(item["evidence"] for item in machine_results if not item["passed"])[:2000]}]}
+        result = controller.finish_review(goal_id, verdict, machine_results)
+        session.runtime.append("goal", {"goal": result}, session=session.session_id)
+        session.notice("Goal 本地验收未通过，结果已保存。")
+        return result
     goal = controller.begin_review(goal_id, session=session.session_id)
-    if goal["status"] == "blocked":
-        return goal
     if session.mode == "api" and not session.model:
-        session.runtime.update_goal(goal_id, status="active", verdict="验收失败：请先配置 Goal 裁判使用的模型")
+        exhausted = goal["turn_limit"] is not None and goal["turns"] >= goal["turn_limit"]
+        session.runtime.update_goal(goal_id, status="blocked" if exhausted else "active",
+                                    verdict="验收失败：请先配置 Goal 裁判使用的模型")
         raise ValueError("请先配置 Goal 裁判使用的模型")
     history = [{"role": item["role"], "content": item["content"][:3000]}
                for item in session.history[-20:]]
     packet = {"objective": goal["objective"], "completion_criterion": goal["criterion"],
-              "turns": goal["turns"], "dialogue": history, "latest_result": session.result}
+              "turns": goal["turns"], "machine_checks": machine_results,
+              "dialogue": history, "latest_result": session.result}
     prompt = [
         {"role": "system", "content": (
             "You are an independent completion referee for oggi. Evaluate only the supplied evidence. "
@@ -110,10 +150,14 @@ def judge(session, goal_id):
         verdict = json.loads(provider.unwrap_json(response))
         if session.mode == "codex" and isinstance(verdict, dict) and verdict.get("action") == "reply":
             verdict = json.loads(verdict["text"])
-        result = controller.finish_review(goal_id, verdict)
+        machine_results = verification.evaluate(session, session.runtime.goal(goal_id))
+        result = controller.finish_review(goal_id, verdict, machine_results)
     except Exception as exc:
-        if session.runtime.goal(goal_id)["status"] == "reviewing":
-            session.runtime.update_goal(goal_id, status="active", verdict="验收失败：" + str(exc)[:800])
+        current = session.runtime.goal(goal_id)
+        if current["status"] == "reviewing":
+            exhausted = current["turn_limit"] is not None and current["turns"] >= current["turn_limit"]
+            session.runtime.update_goal(goal_id, status="blocked" if exhausted else "active",
+                                        verdict="验收失败：" + str(exc)[:800])
         raise
     session.runtime.append("goal", {"goal": result}, session=session.session_id)
     session.notice("Goal 验收完成。" if result["status"] == "complete" else "Goal 尚需继续，验收意见已保存。")

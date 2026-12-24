@@ -194,7 +194,7 @@ function receive({event_type:k,payload:p}){
   if(p.workspace&&p.workspace!==a.cwd)return
   const events=[...(a.runtimeEvents||[]),...(p.events||[])].slice(-200)
   set({runtimeEvents:events,runtimeCursor:Math.max(a.runtimeCursor||0,p.cursor||0),runtimeUnread:p.messages?.length||0})
-  if((p.events?.length||p.messages?.length)&&a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid})
+  if((p.events?.length||p.messages?.length||p.recovered)&&a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid})
  }
  if(k==='research_progress')set({liveResearch:p})
  if(k==='desktop_research_pipeline'){handlePipelineEvent(p);if(p.spec)set({info:{...a.info,research_pipeline:p}})}

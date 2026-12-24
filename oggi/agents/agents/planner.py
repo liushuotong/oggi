@@ -312,7 +312,7 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
         from ..llm.settings import load
         api = load()
     api = dict(api or {})
-    inbox_ids = []
+    inbox_ids = api.get("_inbox_outbox") if isinstance(api.get("_inbox_outbox"), list) else []
     if _subagent and _runtime is not None and _agent_id:
         rows = _runtime.inbox(_agent_id, unread_only=True)
         if rows:
@@ -405,8 +405,6 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
     def finish(answer, decision):
         if context is not None:
             context.remember(messages, start)
-        if _subagent and _runtime is not None and _agent_id and inbox_ids:
-            _runtime.ack(inbox_ids, _agent_id)
         return plain_prose(answer), decision
 
     def progress(message, phase="activity"):
@@ -593,8 +591,9 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
         return observation, failed
 
     reads = {"table","sources", "list", "find", "read_text", "result", "check", "help", "mcp"}
-    def investigate(task, usage_observer, agent_id=""):
+    def investigate(task, usage_observer, agent_id="", inbox_ids=None):
         child_api = dict(api)
+        child_api["_inbox_outbox"] = inbox_ids if isinstance(inbox_ids, list) else []
         child_api.pop("model_activity", None)
         child_api.pop("activity_end",None)
         child_api.pop("answer_delta",None)

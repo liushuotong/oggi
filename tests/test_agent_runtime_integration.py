@@ -12,6 +12,8 @@ from oggi.agents.agents.conversation import Session
 from oggi.agents.agents.desktop_workflow import investigations, resume_investigation
 from oggi.agents.agents.planner import converse
 from oggi.agents.runtime.permissions import PermissionPolicy
+from oggi.agents.runtime.goals import GoalController
+from oggi.agents.runtime.desktop import handle as runtime_handle
 
 
 class RuntimeIntegrationTests(unittest.TestCase):
@@ -86,6 +88,27 @@ class RuntimeIntegrationTests(unittest.TestCase):
             answer, _ = converse("Read", [], [], self.root, "test", None, threading.Event(),
                                  {**self.api, "permission_check": deny})
         self.assertEqual(answer, "permission denied")
+
+    def test_stale_runtime_command_cannot_write_into_current_session(self):
+        session = Session(self.root, lambda *_: None, mode="api")
+        request = {"action": "create_goal", "session": "0" * 32,
+                   "objective": "stale", "criterion": "reject this"}
+        with self.assertRaisesRegex(ValueError, "会话已切换"):
+            runtime_handle(session, request)
+        self.assertEqual(session.runtime.goals(session=session.session_id), [])
+
+    def test_goal_turn_limit_stops_further_work(self):
+        session = Session(self.root, lambda *_: None, mode="api")
+        session.model = ""
+        GoalController(session.runtime).create("limited", "stop after one turn", session=session.session_id,
+                                               turn_limit=1)
+        session.turn("first ordinary message")
+        goal = session.runtime.goals(session=session.session_id)[0]
+        self.assertEqual((goal["status"], goal["turns"]), ("blocked", 1))
+        before = len(session.history)
+        with self.assertRaisesRegex(ValueError, "轮数上限"):
+            session.turn("second ordinary message")
+        self.assertEqual(len(session.history), before)
 
     def test_read_only_mode_blocks_execution_before_executor(self):
         session = Session(self.root, lambda *_: None, mode="api")

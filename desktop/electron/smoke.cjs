@@ -557,6 +557,7 @@ app.on('browser-window-created',async (_,win)=>{
             await js("Array.from(document.querySelectorAll('.runtimeTabs button')).find(b=>b.innerText.trim()==='Goal').click()")
             await waitFor('.goalForm')
             await js(`(()=>{const fields=document.querySelectorAll('.goalForm textarea');const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;setter.call(fields[0],'Verify durable runtime');fields[0].dispatchEvent(new Event('input',{bubbles:true}));setter.call(fields[1],'The independent referee returns one evidenced passing check');fields[1].dispatchEvent(new Event('input',{bubbles:true}))})()`)
+            await js(`(()=>{const el=document.querySelector('.goalMachine input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'sample.txt');el.dispatchEvent(new Event('input',{bubbles:true}))})()`)
             await js("document.querySelector('.goalForm .primary').click()")
             await waitFor('.runtimeList .runtimeItem')
             await js("Array.from(document.querySelectorAll('.runtimeList button')).find(b=>b.innerText.includes('独立验收')).click()")

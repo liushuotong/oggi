@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import threading
@@ -76,14 +77,62 @@ class RuntimeStoreTests(unittest.TestCase):
         self.assertEqual(saved["mode"], "read_only")
         self.assertEqual(len(saved["rules"]), 3)
 
-    def test_interrupted_agents_recover_only_by_explicit_transition(self):
+    def test_legacy_runtime_tables_gain_lease_and_machine_check_columns(self):
+        path = self.root / "legacy.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.executescript("""
+                CREATE TABLE agents (id TEXT PRIMARY KEY,session TEXT NOT NULL,task TEXT NOT NULL,status TEXT NOT NULL,
+                    report TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',attempt INTEGER NOT NULL DEFAULT 0,
+                    created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL);
+                CREATE TABLE goals (id TEXT PRIMARY KEY,session TEXT NOT NULL,objective TEXT NOT NULL,criterion TEXT NOT NULL,
+                    status TEXT NOT NULL,turn_limit INTEGER,turns INTEGER NOT NULL DEFAULT 0,verdict TEXT NOT NULL DEFAULT '',
+                    created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL);
+                INSERT INTO agents(id,session,task,status,created_ms,updated_ms) VALUES
+                    ('legacy-agent','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','legacy','running',1,1);
+                INSERT INTO goals(id,session,objective,criterion,status,created_ms,updated_ms) VALUES
+                    ('legacy-goal','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','objective','criterion','active',1,1);
+            """)
+        store = RuntimeStore(self.root, path=path)
+        self.assertEqual(store.goal("legacy-goal")["machine_checks"], [])
+        self.assertEqual(store.recover_agents(), 1)
+        self.assertEqual(store.agent("legacy-agent")["status"], "paused")
+
+    def test_interrupted_agents_recover_only_after_lease_expiry(self):
         agent = self.store.create_agent("inspect source", session=self.session)
-        self.store.update_agent(agent["id"], status="running")
-        self.assertEqual(self.store.recover_agents(), 1)
+        running = self.store.update_agent(agent["id"], status="running")
+        other_process = RuntimeStore(self.root)
+        self.assertEqual(other_process.recover_agents(), 0)
+        self.assertEqual(self.store.agent(agent["id"])["status"], "running")
+        self.assertTrue(self.store.heartbeat_agent(agent["id"], now=running["heartbeat_ms"] + 10000))
+        self.assertEqual(other_process.recover_agents(now=running["heartbeat_ms"] + 15000), 0)
+        self.assertEqual(other_process.recover_agents(now=running["heartbeat_ms"] + 31000), 1)
         paused = self.store.agent(agent["id"])
-        self.assertEqual(paused["status"], "paused")
+        self.assertEqual((paused["status"], paused["owner"]), ("paused", ""))
+        with self.assertRaisesRegex(ValueError, "lease changed"):
+            self.store.update_agent(agent["id"], status="failed", error="late failure")
+        self.assertEqual(self.store.agent(agent["id"])["status"], "paused")
         resumed = self.store.update_agent(agent["id"], status="queued", increment=True)
         self.assertEqual((resumed["status"], resumed["attempt"]), ("queued", 1))
+
+    def test_report_notification_and_inbox_receipt_commit_atomically(self):
+        agent = self.store.create_agent("inspect source", session=self.session)
+        self.store.update_agent(agent["id"], status="running")
+        self.store.send(agent["id"], "check alternative", session=self.session,
+                        sender=self.session, message_id="instruction-one")
+        with self.store._db() as db:
+            db.execute("CREATE TRIGGER reject_report BEFORE INSERT ON inbox WHEN NEW.kind='report' BEGIN SELECT RAISE(ABORT,'rejected report'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.complete_agent(agent["id"], "report", session=self.session,
+                                      inbox_ids=["instruction-one"])
+        self.assertEqual(self.store.agent(agent["id"])["status"], "running")
+        self.assertEqual(len(self.store.inbox(agent["id"], unread_only=True)), 1)
+        with self.store._db() as db:
+            db.execute("DROP TRIGGER reject_report")
+        saved = self.store.complete_agent(agent["id"], "report", session=self.session,
+                                          inbox_ids=["instruction-one"])
+        self.assertEqual((saved["status"], saved["report"]), ("completed", "report"))
+        self.assertEqual(self.store.inbox(agent["id"], unread_only=True), [])
+        self.assertEqual(self.store.inbox(self.session)[0]["body"], "report")
 
     def test_goal_requires_explicit_criterion_and_enforces_turn_limit(self):
         goals = GoalController(self.store)
@@ -109,8 +158,11 @@ class RuntimeStoreTests(unittest.TestCase):
             validate_verdict({"complete": True, "evidence": "self declared", "checks": []})
 
         from types import SimpleNamespace
-        goal = GoalController(self.store).create("Inspect code", "Tests pass", session=self.session)
-        session = SimpleNamespace(runtime=self.store, session_id=self.session, mode="api", model="judge-model",
+        (self.root / "evidence.txt").write_text("verified artifact")
+        goal = GoalController(self.store).create("Inspect code", "Tests pass", session=self.session,
+                                                 machine_checks=[{"type": "file_exists", "path": "evidence.txt"}])
+        session = SimpleNamespace(runtime=self.store, session_id=self.session, workspace=self.root,
+                                  mode="api", model="judge-model",
                                   api={"base_url": "http://localhost", "api_key": ""}, effort="high",
                                   history=[{"role": "assistant", "content": "Tests pass: 494"}],
                                   result={"status": "completed"}, cancel=threading.Event(), notices=[])
@@ -121,6 +173,32 @@ class RuntimeStoreTests(unittest.TestCase):
         self.assertEqual(call.call_args.args[0], "api")
         self.assertIn("independent completion referee", call.call_args.args[1][0]["content"])
         self.assertTrue(self.store.goal_reviews(goal["id"])[0]["complete"])
+
+    def test_model_cannot_complete_goal_when_local_evidence_fails(self):
+        from types import SimpleNamespace
+        goal = GoalController(self.store).create("Inspect code", "Artifact exists", session=self.session,
+                                                 machine_checks=[{"type": "file_exists", "path": "missing.txt"}])
+        session = SimpleNamespace(runtime=self.store, session_id=self.session, workspace=self.root,
+                                  mode="api", model="judge-model", api={}, effort="default",
+                                  history=[], result=None, cancel=threading.Event(), notices=[])
+        session.notice = session.notices.append
+        with patch("oggi.agents.runtime.goals.provider.completion") as call:
+            result = judge(session, goal["id"])
+        call.assert_not_called()
+        self.assertEqual(result["status"], "active")
+        verdict = json.loads(result["verdict"])
+        self.assertFalse(verdict["complete"])
+        self.assertFalse(verdict["machine_checks"][0]["passed"])
+
+    def test_goal_without_machine_checks_cannot_be_model_completed(self):
+        from types import SimpleNamespace
+        goal = GoalController(self.store).create("Inspect code", "Self reported", session=self.session)
+        session = SimpleNamespace(runtime=self.store, session_id=self.session, workspace=self.root,
+                                  mode="api", model="judge-model", api={}, effort="default",
+                                  history=[], result=None, cancel=threading.Event())
+        with self.assertRaisesRegex(ValueError, "本地验收规则"):
+            judge(session, goal["id"])
+        self.assertEqual(self.store.goal(goal["id"])["status"], "active")
 
 
 class TextObservationTests(unittest.TestCase):
@@ -143,6 +221,11 @@ class TextObservationTests(unittest.TestCase):
                     read_text(root, name)
             with self.assertRaises(ValueError):
                 read_text(root, "notes.txt", offset=-1)
+            (root / "safe.py").write_text('payload = {"api_key": api_key}\ntoken = data.get("token")\n')
+            self.assertIn("api_key", json.loads(read_text(root, "safe.py"))["content"])
+            (root / "hardcoded.py").write_text('api_key = "actual-secret-value"\n')
+            with self.assertRaisesRegex(ValueError, "凭据"):
+                read_text(root, "hardcoded.py")
 
     def test_large_observation_is_fully_spilled_and_readable_by_offset(self):
         with tempfile.TemporaryDirectory() as tmp:
