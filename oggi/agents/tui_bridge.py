@@ -359,6 +359,9 @@ def main():
                     if worker is None:
                         poll_link()
                 if gui:
+                    if (data.get("session", session.session_id) != session.session_id or
+                            data.get("workspace", str(session.workspace)) != str(session.workspace)):
+                        continue
                     after = data.get("after", 0)
                     if type(after) is not int or after < 0:
                         after = 0
@@ -521,7 +524,8 @@ def main():
                 action=data.get("action","get")
                 if action in {"resume_agent","verify_goal"}:
                     with turns:
-                        if worker is not None or data.get("session",session.session_id)!=session.session_id:
+                        if (worker is not None or data.get("session") != session.session_id or
+                                data.get("workspace", str(session.workspace)) != str(session.workspace)):
                             emit("desktop_error",{"message":"当前会话已切换或任务仍在运行。"})
                             continue
                         session.cancel.clear()

@@ -110,6 +110,49 @@ class RuntimeIntegrationTests(unittest.TestCase):
             session.turn("second ordinary message")
         self.assertEqual(len(session.history), before)
 
+    def test_resume_without_model_preserves_task_and_attempt(self):
+        session = Session(self.root, lambda *_: None, mode="api")
+        session.model = ""
+        agent = session.runtime.create_agent("inspect", session=session.session_id)
+        before = session.runtime.update_agent(agent["id"], status="paused", error="retry later")
+        with self.assertRaisesRegex(ValueError, "Configure a model"):
+            resume_investigation(session, agent["id"])
+        self.assertEqual(session.runtime.agent(agent["id"]), before)
+
+    def test_mark_all_covers_multiple_pages_and_respects_recipient(self):
+        session = Session(self.root, lambda *_: None, mode="api")
+        sid, store = session.session_id, session.runtime
+        for _ in range(105):
+            store.send(sid, "sample", session=sid)
+        store.send("other", "independent", session="other")
+        self.assertEqual(store.sync(recipient=sid)["unread"], 105)
+        self.assertEqual(runtime_handle(session, {"action":"ack", "ids":[]})["unread"], 105)
+        self.assertEqual(runtime_handle(session, {"action":"ack"})["unread"], 0)
+        self.assertEqual(store.unread_count("other"), 1)
+
+    def test_runtime_cursor_is_per_conversation(self):
+        store = Session(self.root, lambda *_: None, mode="api").runtime
+        store.append("progress", {}, session="a")
+        b = store.append("progress", {}, session="b")
+        self.assertEqual(store.sync(recipient="b", limit=1)["events"], [b])
+        self.assertEqual(store.sync(recipient="a", after=b["seq"])["events"], [])
+
+    def test_collect_reports_accepts_opaque_and_keyword_only_callbacks(self):
+        from oggi.agents.agents.subagents import collect_reports
+
+        class Opaque:
+            __signature__ = "unavailable"
+
+            def __call__(self, task, usage):
+                return task
+
+        def two_args(task, usage, *, optional=None):
+            return task
+
+        for callback in (Opaque(), two_args):
+            reports = collect_reports(["sample"], callback, lambda *_: None, threading.Event(), None)
+            self.assertEqual(reports[0]["report"], "sample")
+
     def test_read_only_mode_blocks_execution_before_executor(self):
         session = Session(self.root, lambda *_: None, mode="api")
         (self.root / "input.fa").write_text(">a\nAAA\n")

@@ -179,7 +179,7 @@ function receive({event_type:k,payload:p}){
  if(k==='state_snapshot'){
   const cwd=p.session.workspace,sid=p.session.session_id,projects=[cwd,...a.projects.filter(x=>x!==cwd)].slice(0,20)
   p.commands=p.commands?.map(c=>c.name==='discover'?{...c,description:t('独立选题与查新 · 可用 --through 限定年份','Discover questions · use --through for a year cutoff')}:c.name==='web'?{...c,description:t('联网检索公开网页和论文','Search the web and literature')}:c.name==='compact'?{...c,description:t('压缩上下文，保留原始聊天记录','Compact context locally')}:c.name==='login'?{...c,description:t('登录 ChatGPT','Sign in to ChatGPT')}:c)
-  set({s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[],...(cwd!==a.cwd?{runtimeCursor:0,runtimeEvents:[],runtimeUnread:0}:{}),...(sid!==a.sid?{runtime:null,runtimeUnread:0}:{})})
+  set({s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[],...(cwd!==a.cwd||sid!==a.sid?{runtime:null,runtimeCursor:0,runtimeEvents:[],runtimeUnread:0}:{})})
   if(!a.ready)set({stream:[],checkChoices:[],nextSteps:[],design:{},popup:'',researchMode:null,plan:false,queued:0})
   if(cwd!==a.cwd||sid!==a.sid||!a.ready){pref({folder:cwd,projects});send('desktop_history',{paths:projects})}
   if(sid!==a.sid||a.s.active_model_profile_id!==p.active_model_profile_id||a.s.thinking_effort!==p.thinking_effort){if(p.thinking_effort||p.active_model_profile_id?.startsWith('chatgpt/'))info('effort_levels')}
@@ -187,14 +187,15 @@ function receive({event_type:k,payload:p}){
   if(!a.ready||sid!==a.sid){info('research');if(a.sid&&a.sid!==sid)set({picks:[],researchDraftOpen:''})}
  }
  if(k==='desktop_runtime'){
+  if(p.session!==a.sid||p.workspace&&p.workspace!==a.cwd)return
   if(p.error)err(p.error)
-  else if(p.session===a.sid)set({runtime:p})
+  else set({runtime:p,runtimeUnread:p.unread})
  }
  if(k==='runtime_sync'){
-  if(p.workspace&&p.workspace!==a.cwd)return
+  if(p.workspace!==a.cwd||p.session!==a.sid)return
   const events=[...(a.runtimeEvents||[]),...(p.events||[])].slice(-200)
-  set({runtimeEvents:events,runtimeCursor:Math.max(a.runtimeCursor||0,p.cursor||0),runtimeUnread:p.messages?.length||0})
-  if((p.events?.length||p.messages?.length||p.recovered)&&a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid})
+  set({runtimeEvents:events,runtimeCursor:Math.max(a.runtimeCursor||0,p.cursor||0),runtimeUnread:p.unread})
+  if((p.events?.length||p.unread!==a.runtimeUnread||p.recovered)&&a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})
  }
  if(k==='research_progress')set({liveResearch:p})
  if(k==='desktop_research_pipeline'){handlePipelineEvent(p);if(p.spec)set({info:{...a.info,research_pipeline:p}})}
@@ -210,7 +211,7 @@ function receive({event_type:k,payload:p}){
  if(k==='transcript_reset')set({checkChoices:[],nextSteps:[],stream:[],design:{},popup:'',steps:[],researchMode:null,plan:false,queued:0})
  if(k==='turn_started')set({checkChoices:[],nextSteps:[],stage:null,busy:true,begin:Date.now()})
  if(k==='progress_delta')set({stage:{...p,start:Date.now()}})
- if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(a.page==='trajectory')info('trajectory');if(a.page==='auto'||a.researchChat)info('research');if(a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid})}
+ if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(a.page==='trajectory')info('trajectory');if(a.page==='auto'||a.researchChat)info('research');if(a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})}
  if(k==='queued_input_update')set({queued:p.count})
  if(k==='planbox_update')set({steps:p.items||[],plan:true})
  if(k==='desktop_design')set({design:p,designBusy:false})
@@ -307,7 +308,7 @@ function setup(){
   const projects=Array.from(new Set([cwd,...(prefs.projects||[])]))
   set({cwd,home,prefs,catalog,projects,hello:greeting(),tab:prefs.section||'projects'})
   send('desktop_history',{paths:projects});send('desktop_poll',{after:0});info('context')
-  setInterval(()=>{if(!store.busy&&!store.designBusy)send('desktop_poll',{after:store.runtimeCursor||0})},3500)
+  setInterval(()=>{if(!store.busy&&!store.designBusy)send('desktop_poll',{after:store.runtimeCursor||0,session:store.sid,workspace:store.cwd})},3500)
  })
 }
 function Icon({i:I,label,click,disabled=false,cls=''}){
@@ -1228,7 +1229,7 @@ function SettingsPanel({a}){
  <small>oggi　3.3.0</small></>}
  {k==='usage'&&<Usage a={a}/>}{k==='models'&&<Connections a={a} t={t} send={send} pref={pref} nav={nav} changeView={connectionView} screen={providerView}/>}{k==='runtime'&&<Quick a={a}/>}{k==='tools'&&<Tools a={a}/>}{k==='genomes'&&<Genomes a={a}/>}{k==='plugins'&&<Plugins a={a} manage/>}
  {k==='instructions'&&<div className="col"><h2>AGENTS.md</h2><Tabs value={scope} change={Scope} pairs={[['project',t('当前项目','Current project')],['global',t('全局','Global')]]}/><small className="break">{path}</small><textarea rows={16} value={doc} onChange={e=>Doc(e.target.value)}/><button className="primary" disabled={!path} onClick={async()=>{await call('instructions',path,doc);send('list_instructions');close()}}>{t('保存','Save')}</button></div>}
- {k==='agents'&&<><Agents a={a}/><RuntimeSettings a={a} t={t} send={send}/></>}
+ {k==='agents'&&<><Agents a={a}/><RuntimeSettings key={JSON.stringify([a.cwd,a.sid])} a={a} t={t} send={send}/></>}
  {k==='workspace'&&<div className="col"><h2>{t('工作区','Workspace')}</h2><button onClick={()=>browse(a.cwd,path=>openChat(path),'folder')}><Folder/>{a.cwd}</button>
  <div className="flex wrap"><button onClick={()=>browse(a.cwd,async path=>set({text:await call('read',path)}))}><File/>{t('文件','Files')}</button>{['shell','tui'].map(mode=><button key={mode} onClick={()=>set({panel:'',terminal:mode})}><TerminalIcon/>{mode==='shell'?t('终端','Terminal'):'TUI'}</button>)}<button onClick={()=>set({plan:true,panel:'',page:'chat'})}><AlignLeft/>{t('分析计划','Plan')}</button></div>
  <h3>Git</h3><div className="flex wrap">{['status','diff','log'].map(x=><button key={x} onClick={async()=>G(await call('git',x)||t('没有改动','Clean'))}><GitBranch/>{x}</button>)}

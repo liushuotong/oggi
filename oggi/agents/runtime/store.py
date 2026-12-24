@@ -129,6 +129,7 @@ class RuntimeStore:
             with sqlite3.connect(self.path, timeout=3) as db:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.executescript(_SCHEMA)
+                db.execute("BEGIN IMMEDIATE")
                 columns = {row[1] for row in db.execute("PRAGMA table_info(agents)")}
                 for name, definition in (("owner", "TEXT NOT NULL DEFAULT ''"),
                                          ("heartbeat_ms", "INTEGER NOT NULL DEFAULT 0")):
@@ -209,6 +210,17 @@ class RuntimeStore:
                               (recipient, limit)).fetchall()
         return [_row(row) for row in rows]
 
+    def unread_count(self, recipient):
+        with self._db() as db:
+            return db.execute("SELECT count(*) FROM inbox WHERE recipient=? AND read_ms IS NULL",
+                              (_id(recipient, "recipient"),)).fetchone()[0]
+
+    def ack_all(self, recipient):
+        with self._db() as db:
+            cur = db.execute("UPDATE inbox SET read_ms=? WHERE recipient=? AND read_ms IS NULL",
+                             (_now(), _id(recipient, "recipient")))
+        return cur.rowcount
+
     def ack(self, message_ids, recipient):
         if not isinstance(message_ids, (list, tuple)) or len(message_ids) > 500:
             raise ValueError("Invalid message list.")
@@ -222,9 +234,10 @@ class RuntimeStore:
         return cur.rowcount
 
     def sync(self, *, after=0, recipient, limit=100):
-        events = self.events(after=after, limit=limit)
+        events = self.events(after=after, session=recipient, limit=limit)
         cursor = events[-1]["seq"] if events else after
-        return {"events": events, "cursor": cursor, "messages": self.inbox(recipient, unread_only=True, limit=100)}
+        return {"events": events, "cursor": cursor, "unread": self.unread_count(recipient),
+                "messages": self.inbox(recipient, unread_only=True, limit=100)}
 
     def get_metadata(self, key, default=None):
         key = _id(key, "metadata key")
@@ -299,7 +312,7 @@ class RuntimeStore:
         now = _now()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
-            current = db.execute("SELECT status,owner FROM agents WHERE id=?", (agent_id,)).fetchone()
+            current = db.execute("SELECT status,owner FROM agents WHERE id=? AND session=?", (agent_id, session)).fetchone()
             if current is None or current["status"] != "running" or current["owner"] != self.owner:
                 raise ValueError("Subagent lease changed before report commit.")
             db.execute("UPDATE agents SET status='completed',report=?,error='',owner='',heartbeat_ms=0,updated_ms=? WHERE id=?",
@@ -308,8 +321,8 @@ class RuntimeStore:
                        (uuid4().hex, session, agent_id, session, "report", report, now))
             if ids:
                 marks = ",".join("?" for _ in ids)
-                db.execute(f"UPDATE inbox SET read_ms=? WHERE recipient=? AND read_ms IS NULL AND message_id IN ({marks})",
-                           (now, agent_id, *ids))
+                db.execute(f"UPDATE inbox SET read_ms=? WHERE recipient=? AND session=? AND read_ms IS NULL AND message_id IN ({marks})",
+                           (now, agent_id, session, *ids))
         return self.agent(agent_id)
 
     def agents(self, *, session=None, limit=100):

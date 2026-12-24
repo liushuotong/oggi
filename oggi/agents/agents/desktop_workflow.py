@@ -146,6 +146,10 @@ def investigations(session, tasks, *, agent_ids=None, record_user=True):
     policy = session.permission_policy
     for task in tasks:
         policy.require("delegate", task, approved=True)
+    if agent_ids is not None:
+        if len(tasks) != 1 or len(agent_ids) != 1:
+            raise ValueError("Resume one assignment at a time.")
+        session.runtime.update_agent(agent_ids[0], status="queued", error="", increment=True)
     session.review_id = None
     if record_user:
         session.say("\n".join(tasks), "user")
@@ -178,8 +182,6 @@ def resume_investigation(session, agent_id):
         raise ValueError("子代理不属于当前会话")
     if agent["status"] in {"queued", "running"}:
         raise ValueError("子代理已在运行")
-    session.permission_policy.require("delegate", agent["task"], approved=True)
-    session.runtime.update_agent(agent_id, status="queued", error="", increment=True)
     investigations(session, [agent["task"]], agent_ids=[agent_id], record_user=False)
 
 

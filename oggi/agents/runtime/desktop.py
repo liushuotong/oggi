@@ -18,6 +18,7 @@ def payload(session, agent_id=""):
               "permissions": session.permission_policy.load(),
               "agents": store.agents(session=session.session_id),
               "goals": [_goal(row) for row in store.goals(session=session.session_id)],
+              "unread": store.unread_count(session.session_id),
               "inbox": store.inbox(session.session_id, limit=100)}
     if agent_id:
         agent = store.agent(agent_id)
@@ -51,10 +52,10 @@ def handle(session, data):
             agent = store.agent(recipient)
             if agent["session"] != session.session_id:
                 raise ValueError("子代理不属于当前会话")
-        ids = data.get("ids")
-        if not ids:
-            ids = [row["message_id"] for row in store.inbox(recipient, unread_only=True)]
-        store.ack(ids, recipient)
+        if "ids" in data:
+            store.ack(data["ids"], recipient)
+        else:
+            store.ack_all(recipient)
     elif action == "send":
         agent = store.agent(data.get("agent_id", ""))
         if agent["session"] != session.session_id:

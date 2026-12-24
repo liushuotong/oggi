@@ -6,12 +6,18 @@ import threading
 
 def collect_reports(tasks, ask, progress, cancel, observe_usage, *, runtime=None, session_id="", agent_ids=None):
     try:
-        parameters = list(inspect.signature(ask).parameters.values())
-        variable = any(p.kind == p.VAR_POSITIONAL for p in parameters)
-        with_inbox = variable or len(parameters) >= 4
-        with_ids = variable or len(parameters) >= 3
+        signature = inspect.signature(ask)
     except (TypeError, ValueError):
-        with_ids = False
+        signature = None
+    arity = 2
+    if signature is not None:
+        for size in (4, 3):
+            try:
+                signature.bind(*([None] * size))
+            except TypeError:
+                continue
+            arity = size
+            break
 
     def investigate(task, agent_id):
         usage = []
@@ -34,12 +40,9 @@ def collect_reports(tasks, ask, progress, cancel, observe_usage, *, runtime=None
                 heartbeat_thread = threading.Thread(target=heartbeat, name="oggi-agent-heartbeat", daemon=True)
                 heartbeat_thread.start()
             observer = lambda hit, miss: usage.append((hit, miss))
-            if with_inbox:
-                report = ask(task, observer, agent_id, inbox_ids)
-            elif with_ids:
-                report = ask(task, observer, agent_id)
-            else:
-                report = ask(task, observer)
+            report = ask(*(task, observer, agent_id, inbox_ids)[:arity])
+            if cancel.is_set():
+                raise InterruptedError("Cancelled")
             result = {"task": task, "status": "reported", "report": report[:6000]}
             if agent_id:
                 result["id"] = agent_id
@@ -63,7 +66,7 @@ def collect_reports(tasks, ask, progress, cancel, observe_usage, *, runtime=None
         finally:
             if heartbeat_stop is not None:
                 heartbeat_stop.set()
-            if heartbeat_thread is not None:
+            if heartbeat_thread is not None and heartbeat_thread.is_alive():
                 heartbeat_thread.join(timeout=1)
         return result, usage
 
