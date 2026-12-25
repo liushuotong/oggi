@@ -36,6 +36,7 @@ function start(){
  fs.mkdirSync(cwd,{recursive:true})
  cwd=fs.realpathSync(cwd)
  prefs.projects=Array.from(new Set((prefs.projects||[]).filter(exists).map(x=>fs.realpathSync(x))))
+ if(Array.isArray(prefs.collapsedProjects))prefs.collapsedProjects=prefs.projects.filter(x=>prefs.collapsedProjects.includes(x))
  const child=spawn(python,['-B','-P','-m','oggi.agents.tui_bridge','--startup-config',JSON.stringify({workspace:cwd,desktop:true})],{cwd,env,windowsHide:true})
  bridge=child
  child.stdin.on('error',()=>{})
@@ -75,7 +76,7 @@ ipcMain.handle('request',async(e,name,a,b)=>{
   await shell.openExternal(url.href);return
  }
  case 'save':
-  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','shortcuts'])if(key in a)prefs[key]=a[key]
+  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','shortcuts','collapsedProjects'])if(key in a)prefs[key]=a[key]
   await io.mkdir(p.dirname(cfg),{recursive:true,mode:0o700});fs.writeFileSync(cfg+'.next',JSON.stringify(prefs),{mode:0o600});fs.renameSync(cfg+'.next',cfg);return
  case 'dir':{
   const path=dirPath(a||cwd)
@@ -163,7 +164,7 @@ if(!app.requestSingleInstanceLock())app.quit()
 app.on('second-instance',()=>{window?.show();window?.focus()})
 app.whenReady().then(()=>{
  session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false))
- window=new BrowserWindow({width:1190,height:802,minWidth:880,minHeight:610,backgroundColor:(typeof prefs.dark==='boolean'?prefs.dark:nativeTheme.shouldUseDarkColors)?'#191919':'#ffffff',
+ window=new BrowserWindow({width:1190,height:802,minWidth:1080,minHeight:700,backgroundColor:(typeof prefs.dark==='boolean'?prefs.dark:nativeTheme.shouldUseDarkColors)?'#191919':'#ffffff',
  title:'oggi',titleBarStyle:mac?'hiddenInset':'default',trafficLightPosition:mac?{x:16,y:15}:undefined,autoHideMenuBar:true,
  webPreferences:{preload:p.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}})
  window.webContents.on('will-navigate',e=>e.preventDefault())

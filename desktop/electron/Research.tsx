@@ -166,12 +166,12 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
       <div className="researchNote"><small>{t('所选模型会收到要求和材料。各版文稿保存在项目的 manuscripts 目录。','All selected models receive the request and sources. Versions are saved under manuscripts.')}</small></div>
      </>}
      {auto&&<div className="researchNote col ppPreStartNote">
-      <div className="flex wrap"><b className="grow">{t('流程与逐步 Skills','Pipeline & step skills')}</b>
+      <div className="flex wrap"><b className="grow">{t('流程与技能','Pipeline & step skills')}</b>
        {pstats&&<small className="muted">{pstats.steps_with_skills} {t('步已绑技能 · ','bound · ')}{pstats.steps_customized} {t('步自定义','custom')}</small>}
-       <button type="button" onClick={()=>openPipeline&&openPipeline('')}><Workflow/>{t('查看流程 / 编辑 Skills','Flow & skills')}</button>
+       <button type="button" onClick={()=>openPipeline&&openPipeline('')}><Workflow/>{t('配置流程与技能','Flow & skills')}</button>
       </div>
       <label>{t('分析工作流','Analysis workflow')}<select aria-label={t('分析工作流','Analysis workflow')} value={draft.workflow_id} onChange={e=>change({workflow_id:e.target.value})}><option value="">{t('不附加工作流','No workflow')}</option>{(a.workflows||[]).map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
-      <small>{t('每个小步骤都有独立的技能与硬校验入口。推荐先生成流程草案，在流程图上逐项确认后再批准执行。','Every substep has its own skill and hard-check settings. Generate a draft to review and approve before execution.')}</small>
+      <small>{t('先生成流程草案，再逐项确认技能与验收条件。批准后开始执行。','Every substep has its own skill and hard-check settings. Generate a draft to review and approve before execution.')}</small>
      </div>}
      {auto&&draftErr&&<div className="ppError" role="alert">{draftErr}</div>}
      {hasPlan&&test&&<label><input type="checkbox" checked={replace} onChange={()=>Replace(!replace)}/>{t('替换当前待审计划','Replace the pending plan')}</label>}
@@ -304,13 +304,14 @@ export function ResearchProgress({a,t,info,jump,view,reveal,browse,changeView}){
    <span className="clip">{j.goal||t('项目研究','Project study')}</span><small>{title(j.state)}</small></button>)}</div>}
   {a.info.research?.error&&<small>{a.info.research.error}</small>}
   <div className="ppViewBar"><div className="researchSegments">
-   <button aria-pressed={viewMode==='flow'} onClick={()=>changeView&&changeView('flow')}>{t('流程与 Skills','Flow & skills')}</button>
+   <button aria-pressed={viewMode==='flow'} onClick={()=>changeView&&changeView('flow')}>{t('流程与技能','Flow & skills')}</button>
    <button aria-pressed={viewMode==='timeline'} onClick={()=>changeView&&changeView('timeline')}>{t('迭代时间线','Activity timeline')}</button>
-  </div><small className="grow">{t('每个小步骤都可点击配置技能与硬限制；核心审稿关卡不可关闭。','Click any substep to configure its skills and hard checks.')}</small></div>
+  </div>
+   {viewMode==='flow'&&!job&&<button className="outline" onClick={()=>jump(a.sid)}>{t('返回项目对话','Back to chat')}<ArrowUpRight/></button>}
+  </div>
   {job&&overviewCard}
   {viewMode==='flow'?<>
-   {!job&&<section className="card ppNotice"><div className="flex wrap"><span className="grow">{t('暂无运行记录，可先配置流程；也可以在下方直接查看每个小步骤。','No runs yet. Configure substep skills and constraints below.')}</span><button onClick={()=>jump(a.sid)}>{t('返回项目对话','Back to chat')}</button></div></section>}
-   <ResearchPipeline a={a} t={t} job={job} view={view} reveal={reveal} browse={browse}/>
+   <ResearchPipeline a={a} t={t} job={job} view={view} reveal={reveal} browse={browse} onGoChat={()=>jump(a.sid)}/>
    {job&&<div className="researchGrid ppBottomGrid"><div className="col">{modelCard}{outputsCard}</div><div className="col">{figuresCard}</div></div>}
   </>:!job?<div className="researchBlank"><FlaskConical/><h2>{t('暂无自主研究任务','No research runs yet')}</h2>
    <p>{t('在项目对话里说明研究目标、参考论文或目标期刊。这里会显示每轮进度。','Describe your goal in project chat. Follow each round here.')}</p>

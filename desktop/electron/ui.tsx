@@ -3,12 +3,12 @@ import {handlePipelineEvent} from './ResearchPipeline'
 import {ShortcutSettings,shortcutAction} from './Shortcuts'
 import {ProjectGoals,RuntimeSettings} from './RuntimeSettings'
 import {Connections} from "./Connections"
-import {ArrowUpRight,FlaskConical,Zap,RotateCcw,ChevronsUpDown,HardDrive,Leaf,Sparkles} from "lucide-react"
+import {ArrowUpRight,FlaskConical,Zap,RotateCcw,ChevronsUpDown,ChevronsDownUp,HardDrive,Leaf,Sparkles} from "lucide-react"
 import React,{useEffect as effect,useState as state,useRef as ref,useMemo as memo} from 'react'
 import {createRoot} from 'react-dom/client'
 import {RichText,NextSteps,copyText} from './RichText'
 import {PanelLeft,SquarePen,Search,History,FolderPlus,Settings,Settings2,Folder,FolderOpen,ChevronLeft,ChevronDown,ChevronRight,ChevronUp,Check,Circle,CircleCheck,Ellipsis,Copy,Trash2,Archive,Plus,ArrowUp,Square,X,Sun,Moon,Monitor,ChartColumn,Server,Box,Database,FileText,GitBranch,Terminal as TerminalIcon,Workflow,Users,Target,Clock,Plug,File,FilePlus2,Undo2,Upload,Download,RefreshCw,AlignLeft,Save,PanelRight,FolderTree,Info,Globe,BookOpen,Play,ArrowRight,Pencil,Braces,SlidersHorizontal,MessageSquare,Command} from 'lucide-react'
-import {ReactFlow,Controls,Background,MarkerType,ReactFlowProvider,useReactFlow,useNodesInitialized,Handle,Position} from '@xyflow/react'
+import {ReactFlow,Controls,Background,MarkerType,ReactFlowProvider,useReactFlow,useNodesInitialized,useViewportStore,Handle,Position} from '@xyflow/react'
 import * as dagre from '@dagrejs/dagre'
 import {Terminal} from '@xterm/xterm'
 import {FitAddon} from '@xterm/addon-fit'
@@ -350,7 +350,17 @@ function SidebarDivider({a}){
 }
 
 function Sidebar({a}){
- const [fold,toggle]=state({}),[edit,rename]=state(''),[title,write]=state('')
+ const [edit,rename]=state(''),[title,write]=state('')
+ const folded=new Set<string>(Array.isArray(a.prefs.collapsedProjects)?a.prefs.collapsedProjects:[])
+ function foldProjects(paths){
+  set({menu:''})
+  pref({collapsedProjects:paths})
+ }
+ function toggleProject(path){
+  if(folded.has(path))folded.delete(path)
+  else folded.add(path)
+  foldProjects(a.projects.filter(p=>folded.has(p)))
+ }
  const folder=()=>browse(a.cwd,path=>openChat(path),'folder')
  const item=(k,I,name,action)=> <button className={'nav '+(a.page===k&&!a.panel?'active':'')} onClick={action}><I/>{name}</button>
  function row(r){
@@ -372,13 +382,39 @@ function Sidebar({a}){
  {item('auto',History,t('自动化','Automations'),()=>set({page:'auto',autoTab:a.liveResearch?.state==='running'?'research':'design',popup:'',plan:false}))}
  {item('search',Search,t('搜索','Search'),()=>set({search:true}))}
  <Tabs value={a.tab} change={section=>{set({tab:section});pref({section})}} pairs={[['open',t('进行中','Active')],['done',t('已完成','Done')],['projects',t('项目','Projects')]]}/>
- <div className="flex muted sub"><span className="grow">{t('项目','Projects')}</span><Icon i={FolderPlus} label={t('添加文件夹','Add folder')} click={folder}/></div>
- <div className="scroll grow">{a.tab==='projects'?a.projects.map(path=><div key={path} className="project">
- <div className={'flex '+(a.cwd===path?'active':'')}><button className="grow clip" title={path} onClick={()=>{if(path!==a.cwd)openChat(path,list.find(x=>x.path===path)?.id||'new');else toggle({...fold,[path]:!fold[path]})}}>{fold[path]?<ChevronRight/>:<ChevronDown/>}<Folder/>{file(path)}</button>
- <Icon i={Plus} label={t('新建对话','New chat')} click={()=>openChat(path)}/>
- <Icon i={Ellipsis} label={t('项目操作','Project actions')} click={()=>set({menu:a.menu===path?'':path})}/></div>
- {a.menu===path&&<div className="options">{a.cwd===path&&<button onClick={()=>nav('goals')}><Target/>{t('目标模式','Goal mode')}</button>}<button onClick={()=>call('show',path)}>{t('在文件管理器中显示','Reveal folder')}</button><button disabled={a.cwd===path} onClick={()=>{const projects=a.projects.filter(x=>x!==path);set({projects,menu:''});pref({projects});send('desktop_history',{paths:projects})}}>{t('从列表移除','Remove from list')}</button></div>}
- {!fold[path]&&list.filter(x=>x.path===path).map(row)}</div>):list.filter(r=>r.completed===(a.tab==='done')).map(row)}</div>
+ <div className="flex muted sub projectActions">
+  <span className="grow">{t('项目','Projects')}</span>
+  {a.tab==='projects'&&<>
+   <Icon i={ChevronsUpDown} label={t('全部展开','Expand all')} disabled={!a.projects.some(p=>folded.has(p))} click={()=>foldProjects([])}/>
+   <Icon i={ChevronsDownUp} label={t('全部收起','Collapse all')} disabled={a.projects.every(p=>folded.has(p))} click={()=>foldProjects(a.projects)}/>
+  </>}
+  <Icon i={FolderPlus} label={t('添加文件夹','Add folder')} click={folder}/>
+ </div>
+ <div className="scroll grow sidebarList" key={a.tab}>{a.tab==='projects'?a.projects.map(path=>{
+  const expanded=!folded.has(path),chats=list.filter(x=>x.path===path)
+  return <div key={path} className="project">
+   <div className={'flex '+(a.cwd===path?'active':'')}>
+    <button className="projectToggle grow clip" title={path} aria-expanded={expanded} onClick={()=>toggleProject(path)}>
+     <ChevronRight className="projectArrow"/><Folder/><span className="clip">{file(path)}</span>
+    </button>
+    <Icon i={Plus} label={t('新建对话','New chat')} click={()=>openChat(path)}/>
+    <Icon i={Ellipsis} label={t('项目操作','Project actions')} click={()=>set({menu:a.menu===path?'':path})}/>
+   </div>
+   {a.menu===path&&<div className="options">
+    {a.cwd===path?<button onClick={()=>nav('goals')}><Target/>{t('目标模式','Goal mode')}</button>:
+     <button disabled={a.busy||a.designBusy} onClick={()=>openChat(path,chats[0]?.id||'new')}>{t('打开项目','Open project')}</button>}
+    <button onClick={()=>call('show',path)}>{t('在文件管理器中显示','Reveal folder')}</button>
+    <button disabled={a.cwd===path} onClick={()=>{
+     const projects=a.projects.filter(x=>x!==path)
+     set({projects,menu:''});pref({projects,collapsedProjects:projects.filter(x=>folded.has(x))})
+     send('desktop_history',{paths:projects})
+    }}>{t('从列表移除','Remove from list')}</button>
+   </div>}
+   <div className="projectChats" inert={!expanded||undefined} aria-hidden={!expanded}>
+    <div>{chats.length?chats.map(row):<small className="projectEmpty">{t('暂无对话','No chats yet')}</small>}</div>
+   </div>
+  </div>
+ }):list.filter(r=>r.completed===(a.tab==='done')).map(row)}</div>
  <div className="sidefoot flex"><button className="sideAction grow" onClick={()=>nav('general')}><Settings/>{t('设置','Settings')}</button><button className="sideAction" title={t('工作区','Workspace')} aria-label={t('工作区','Workspace')} onClick={()=>nav('workspace')}><FolderTree/></button></div></aside>
 }
 function Finder({a}){
@@ -624,7 +660,7 @@ function Chat({a}){
   <FlaskConical/><span className="clip grow">{t('自主研究','Research')} · {t('第 ','Round ')}{a.liveResearch.round}{t(' 轮','')} · {a.liveResearch.stage}</span><ChevronRight/></button>}
  {!!a.sid&&a.researchMode===a.sid&&<div className="flex researchPrompt"><FlaskConical/><b>{t('自主研究','Research')}</b><small className="grow">{t('默认 3 轮 · 可指定联网检索、期刊和参考论文','3 rounds · Specify public search, journal and references')}</small>
    <button onClick={()=>openResearch(d)}>{t('材料与模型','Sources and models')}<ChevronRight/></button>
-   <button onClick={()=>openResearchFlow('')}><Workflow/>{t('流程与 Skills','Flow & skills')}</button>
+   <button onClick={()=>openResearchFlow('')}><Workflow/>{t('流程与技能','Flow & skills')}</button>
    <Icon i={X} label={t('退出自主研究模式','Exit research mode')} click={()=>set({researchMode:null})}/></div>}
  {!!(a.queued&&a.queuedItems?.length)&&<small className="block" role="status">{t('等待处理','Waiting')} · {a.queuedItems.map(x=>(x.priority?t('优先 ','Next '):'')+'#'+x.id).join(' · ')}</small>}
  {a.popup==='meter'&&<Meter a={a}/>}
@@ -1149,7 +1185,7 @@ function checkNodes(rows){
  return rows
 }
 function Board({a}){
- const flow=useReactFlow(),nodesReady=useNodesInitialized(),graphBox=ref(null),preset=a.catalog[t('zh','en')],data=a.design||{}
+ const flow=useReactFlow(),nodesReady=useNodesInitialized(),preset=a.catalog[t('zh','en')],data=a.design||{}
  const [review,Review]=state(false),[focus,F]=state(null),[msg,M]=state(''),[tax,T]=state(false),[species,S]=state(''),[modules,U]=state(false),[positions,Z]=state({}),[lib,L]=state(false)
  const key=a.sid, board=a.boards[key],rows=board?.rows||data.nodes||preset,undo=board?.undo||[]
  const [naming,Name]=state(false),[name,Title]=state(board?.name||''),[signature,Request]=state('')
@@ -1190,12 +1226,13 @@ function Board({a}){
  rows.forEach(x=>x.parents.forEach(y=>g.setEdge(y,x.id)));dagre.layout(g)
  return {nodes:rows.map(x=>({id:x.id,position:{x:g.node(x.id).x-89,y:g.node(x.id).y-24},data:{label:<span title={x.detail}>{x.title}</span>},style:{width:178,height:48}})),edges:rows.flatMap(x=>x.parents.map(y=>({id:y+':'+x.id,source:y,target:x.id,type:'smoothstep',markerEnd:{type:MarkerType.ArrowClosed}})))}
  },[rows])
+ const graphWidth=useViewportStore(s=>s.width),graphHeight=useViewportStore(s=>s.height)
  effect(()=>{
-  if(!nodesReady)return
-  const duration=a.prefs.motion===false?0:100
-  const timers=[60,200,400].map(ms=>setTimeout(()=>flow.fitView({padding:0.2,maxZoom:1,duration}),ms))
-  return ()=>timers.forEach(clearTimeout)
- },[nodesReady,rows,tax,modules,a.prefs.motion])
+  if(!nodesReady||!graphWidth||!graphHeight)return
+  const duration=a.prefs.motion===false||matchMedia('(prefers-reduced-motion: reduce)').matches?0:100
+  const timer=setTimeout(()=>flow.fitView({padding:16,maxZoom:1,duration}),60)
+  return ()=>clearTimeout(timer)
+ },[nodesReady,rows,graphWidth,graphHeight,flow,a.prefs.motion])
  const sendDesign=()=>{if(!msg.trim()||a.designBusy||a.busy)return;send('desktop_design_turn',{message:msg+(board?'\n'+t('基于当前流程修订','Revise the existing design')+JSON.stringify(rows):'')});M('');set({designBusy:true})}
  const end=ref(null)
  effect(()=>{end.current?.scrollIntoView({block:'nearest'})},[data.discussion,a.designBusy])
@@ -1226,7 +1263,7 @@ function Board({a}){
  <small>{t("下一步由 AI 核对文件和工具。执行分析前仍需确认。","AI will check files and tools. Execution needs a separate confirmation.")}</small>
  <div className="flex end"><button onClick={async()=>err(t("已保存至 ","Saved to ")+await call("export",{version:1,name:board?.name||"",nodes:rows}))}><Download/>{t("导出","Export")}</button>
  <button className="primary" disabled={a.designBusy||a.busy||!a.ready} onClick={()=>ask('/workflow '+t('核对工作区文件，准备工作流并列出缺少的信息。','Check workspace files, prepare the workflow and identify missing information.')+'\n'+JSON.stringify({...data,discussion:undefined,reply:undefined,nodes:rows}))}>{t("让 AI 生成计划","Generate plan with AI")}<ArrowRight/></button></div></section>}
- <div className="flex wrap"><h3 className="grow clip" title={board?.name}>{board?.name||t('流程预览','Workflow preview')}</h3>
+ <div className="flex wrap previewHead"><h3 className="grow clip" title={board?.name}>{board?.name||t('流程预览','Workflow preview')}</h3>
  <button onClick={()=>L(!lib)}><Workflow/>{t('工作流库','Library')}</button><button onClick={()=>{T(!tax);U(false);S((data.species||[]).join(', '))}}>{t('物种','Species')}{data.species?.length?' · '+data.species.length:''}<ChevronDown/></button>
  <button onClick={()=>{U(!modules);T(false)}}>{t('模块','Modules')}<ChevronDown/></button>
  <Icon i={Plus} label={t('添加步骤','Add step')} click={newStep}/>
@@ -1236,9 +1273,9 @@ function Board({a}){
  {modules&&<div className="flex wrap">{preset.slice(3,7).map(x=>{const on=rows.some(y=>y.id===x.id);return <button key={x.id} className={on?'active':''} onClick={()=>on?remove(x.id):add(x)}>{on?<Check/>:<Plus/>}{x.title}</button>})}<button onClick={()=>save(preset)}>{t('恢复示例','Example')}</button></div>}
  {naming&&<form className="wrap flowName" onSubmit={e=>{e.preventDefault();persist()}}><input className="grow" autoFocus required maxLength={100} value={name} placeholder={t('工作流名称','Workflow name')} onChange={e=>Title(e.target.value)}/><button type="button" onClick={()=>Name(false)}>{t('取消','Cancel')}</button>{board?.id&&<button type="button" onClick={()=>persist(true)}>{t('另存为','Save as')}</button>}<button className="primary" disabled={!name.trim()}>{t('保存','Save')}</button></form>}
  {lib&&<Modal cls="workflowLibModal" close={()=>L(false)}><div className="col"><div className="flex"><h3 className="grow" style={{margin:0}}>{t('工作流库','Workflow library')}</h3><Icon i={X} label={t('关闭','Close')} click={()=>L(false)}/></div><WorkflowList a={a} flows={workflowFlows()} inspect={entry=>{const kind=entry.name.split(':')[1],row=workflowFlows().find(f=>f[0]===kind);if(!row)return;const tools=a.catalog.groups.flatMap(g=>g.tools),lang=t('zh','en'),[k,title,seq]=row;const nodes=seq.split(' → ').map((id,i,ids)=>{const tool=tools.find(x=>x.name===id);let parents=i?[ids[i-1]]:[];if(k==='combined'&&id==='busco')parents=[];if(k==='combined'&&id==='cluster')parents=['identify','subcoli','species-tree'];if(k==='family'&&id==='cluster')parents=['identify','subcoli'];return {id,parents,tool:id,args:'',title:tool?.[lang]||id,detail:tool?.['purpose_'+lang]||title}});L(false);loadBoard({name:title,nodes})}}/></div></Modal>}
- <div className="graph grow" ref={graphBox}>
+ <div className="graph grow">
  {!rows.length&&!focus&&<div className="blankFlow"><button className="primary" onClick={newStep}><Plus/>{t("添加第一个步骤","Add first step")}</button></div>}
- <ReactFlow key={JSON.stringify(rows)} defaultNodes={layout.nodes} defaultEdges={layout.edges} fitView fitViewOptions={{maxZoom:1,padding:.2}} minZoom={.2} maxZoom={2} deleteKeyCode={null} onNodeClick={(_,n)=>F(rows.find(x=>x.id===n.id))} onConnect={({source,target})=>save(rows.map(x=>x.id===target?{...x,parents:[...new Set([...x.parents,source])]}:x))} onEdgeDoubleClick={(_,e)=>save(rows.map(x=>x.id===e.target?{...x,parents:x.parents.filter(k=>k!==e.source)}:x))}>
+ <ReactFlow key={JSON.stringify(rows)} defaultNodes={layout.nodes} defaultEdges={layout.edges} fitView fitViewOptions={{maxZoom:1,padding:16}} minZoom={.2} maxZoom={2} deleteKeyCode={null} onNodeClick={(_,n)=>F(rows.find(x=>x.id===n.id))} onConnect={({source,target})=>save(rows.map(x=>x.id===target?{...x,parents:[...new Set([...x.parents,source])]}:x))} onEdgeDoubleClick={(_,e)=>save(rows.map(x=>x.id===e.target?{...x,parents:x.parents.filter(k=>k!==e.source)}:x))}>
  <Background gap={19} size={1} color="var(--edge)"/><Controls showInteractive={false}/></ReactFlow>
  {focus&&<div className="pop editor col"><div className="flex"><b className="grow">{t('编辑步骤','Edit step')}</b><Icon i={X} label={t('关闭','Close')} click={()=>F(null)}/></div><select value={focus.tool||''} aria-label={t('选择工具','Select tool')} onChange={e=>{
   const tool=tools.find(v=>v.name===e.target.value)
@@ -1252,7 +1289,7 @@ function Board({a}){
  <div className="scroll deps">{rows.filter(x=>x.id!==focus.id).map(x=><label key={x.id}><input type="checkbox" checked={focus.parents.includes(x.id)} onChange={e=>F({...focus,parents:e.target.checked?[...focus.parents,x.id]:focus.parents.filter(k=>k!==x.id)})}/>{x.title}</label>)}</div>
  <div className="flex">{rows.some(x=>x.id===focus.id)&&<button onClick={()=>remove(focus.id)}>{t('移除','Remove')}</button>}<div className="grow"/><button className="primary" onClick={()=>{const n={...focus,detail:focus.detail||focus.title};save(rows.some(x=>x.id===n.id)?rows.map(x=>x.id===n.id?n:x):[...rows,n])}}>{t('保存','Save')}</button></div></div>}
  </div>
- <div className="flex wrap"><Icon i={Upload} label={t('导入 JSON','Import JSON')} click={()=>browse(a.cwd,async x=>{const v=JSON.parse(await call('read',x));if(v.version!=null&&v.version!==1)throw Error(t('不支持此版本','Unsupported version'));loadBoard({name:typeof v.name==='string'?v.name:'',nodes:checkNodes(v.nodes)})})}/><Icon i={Download} label={t('导出 JSON','Export JSON')} click={async()=>err(t('已保存至 ','Saved in ')+await call('export',{version:1,name:board?.name||'',nodes:rows}))}/><small className="grow">{rows.length} {t('个步骤','steps')}</small>
+ <div className="flex wrap previewFoot"><Icon i={Upload} label={t('导入 JSON','Import JSON')} click={()=>browse(a.cwd,async x=>{const v=JSON.parse(await call('read',x));if(v.version!=null&&v.version!==1)throw Error(t('不支持此版本','Unsupported version'));loadBoard({name:typeof v.name==='string'?v.name:'',nodes:checkNodes(v.nodes)})})}/><Icon i={Download} label={t('导出 JSON','Export JSON')} click={async()=>err(t('已保存至 ','Saved in ')+await call('export',{version:1,name:board?.name||'',nodes:rows}))}/><small className="grow">{rows.length} {t('个步骤','steps')}</small>
  <button disabled={!!focus||!rows.length||a.designBusy} onClick={()=>{Title(board?.name||'');Name(!naming)}}><Save/>{t("保存工作流","Save workflow")}</button>
  <button className="primary" disabled={!rows.length||a.designBusy||!!focus} onClick={()=>Review(true)}>{t('准备工作流','Prepare workflow')}<ArrowRight/></button></div>
  </section></div>

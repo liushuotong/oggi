@@ -26,7 +26,12 @@ fs.mkdirSync(sampleSkill,{recursive:true})
 fs.writeFileSync(path.join(sampleSkill,'SKILL.md'),'---\nname: demo-notes\ndescription: 根据项目材料整理研究记录。\n---\nFollow the supplied outline.')
 fs.writeFileSync(path.join(tmp,'SKILL.md'),'---\nname: local-example\ndescription: 用于准备本地项目摘要。\n---\nUse project sources only.')
 fs.writeFileSync(path.join(tmp,'example-mcp.json'),JSON.stringify({mcpServers:{sample:{command:'example-not-executed'}}}))
-fs.writeFileSync(path.join(config,'desktop.json'), JSON.stringify({language:'zh',dark:true,folder:tmp}))
+const anotherProject=path.join(tmp,'another-project')
+fs.mkdirSync(path.join(anotherProject,'.oggi'),{recursive:true})
+fs.writeFileSync(path.join(anotherProject,'.oggi','session.json'),JSON.stringify({
+    version:1,workspace:fs.realpathSync(anotherProject),history:[{role:'user',content:'Other project chat'}],steps:[]
+}))
+fs.writeFileSync(path.join(config,'desktop.json'), JSON.stringify({language:'zh',dark:true,folder:tmp,projects:[anotherProject]}))
 let summaryCount=0,retained=false,failed=false
 const server=require('node:http').createServer((req,res)=>{
     let data=''
@@ -94,6 +99,7 @@ server.listen(0,'127.0.0.1',()=>{
 })
 app.on('browser-window-created',async (_,win)=>{
     win.hide()
+    win.webContents.setBackgroundThrottling(false)
     const js = code=>win.webContents.executeJavaScript(code).catch(e=>{throw Error(e.message+'\nJS: '+code)})
     const failures=[]
     win.webContents.on('console-message',event=>{if(event.level==='error')failures.push(event.message)})
@@ -101,6 +107,40 @@ app.on('browser-window-created',async (_,win)=>{
         try{
             for(let i=0;i<100&&!await js("!!document.querySelector('.modelButton')&&!document.querySelector('.top button:not(.icon)')");i++)await pause(100)
             assert.equal(await js("getComputedStyle(document.querySelector('.welcome')).animationName"),'none')
+            assert.deepEqual(win.getMinimumSize(),[1080,700])
+            const initialSize=win.getSize()
+            win.setSize(820,520)
+            await pause(120)
+            assert.deepEqual(win.getSize(),[1080,700])
+            const expanded=()=>js("Array.from(document.querySelectorAll('.projectToggle'),b=>b.getAttribute('aria-expanded')==='true')")
+            const heights=()=>js("Array.from(document.querySelectorAll('.projectChats'),e=>e.clientHeight)")
+            const projectButton=async selector=>{
+                await js("document.querySelector("+JSON.stringify(selector)+").click()")
+                await pause(330)
+            }
+            for(let i=0;i<60&&!await js("!!document.querySelector('.project .thread')");i++)await pause(50)
+            assert.deepEqual(await expanded(),[true,true])
+            const currentPath=await js("document.querySelector('.toolbar .clip').title")
+            await projectButton('.project:last-child .projectToggle')
+            assert.deepEqual(await expanded(),[true,false])
+            assert.equal(await js("document.querySelector('.toolbar .clip').title"),currentPath)
+            await projectButton('[aria-label=全部收起]')
+            assert.deepEqual(await heights(),[0,0])
+            assert.deepEqual(await expanded(),[false,false])
+            assert.equal(JSON.parse(fs.readFileSync(path.join(config,'desktop.json'))).collapsedProjects.length,2)
+            await projectButton('aside .tabs button:first-child')
+            await projectButton('aside .tabs button:last-child')
+            assert.deepEqual(await expanded(),[false,false])
+            await projectButton('[aria-label=全部展开]')
+            assert.deepEqual(await expanded(),[true,true])
+            assert((await heights()).every(h=>h>0))
+            assert.equal(await js("document.querySelector('.toolbar .clip').title"),currentPath)
+            assert(await js("document.querySelector('.project:last-child .thread').innerText.includes('Other project chat')"))
+            if(!await js("matchMedia('(prefers-reduced-motion: reduce)').matches")){
+                assert(await js("getComputedStyle(document.querySelector('.projectChats')).transitionProperty.includes('grid-template-rows')"))
+            }
+            win.setSize(...initialSize)
+            await pause(200)
             const width=()=>js("document.querySelector('aside').getBoundingClientRect().width")
             const original=await width()
             const point=await js("(()=>{const r=document.querySelector('.sidebarDivider').getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.height/2)}})()")
@@ -128,7 +168,18 @@ app.on('browser-window-created',async (_,win)=>{
                     assert.equal(await js('document.querySelectorAll(".heatLegend i").length'),5)
                     if(process.env.OGGI_QA_SHOT)fs.writeFileSync(process.env.OGGI_QA_SHOT+'.heat.png',(await win.webContents.capturePage()).resize({width:1050}).toPNG())
                 }
-                if(label==='自主研究')assert(await js("!!document.querySelector('.monitor')&&!document.querySelector('.monitor textarea')"))
+                if(label==='自主研究'){
+                    assert(await js("!!document.querySelector('.monitor')&&!document.querySelector('.monitor textarea')"))
+                    for(let i=0;i<50&&!await js("!!document.querySelector('.ppStage')");i++)await pause(60)
+                    win.setSize(1080,700)
+                    await js("document.querySelector('aside').style.setProperty('--sidebar-width','440px')")
+                    await pause(280)
+                    assert(await js("Array.from(document.querySelectorAll('.ppStageHead h3')).every(h=>h.clientWidth>220)"))
+                    assert(await js("document.querySelector('.ppStage').getBoundingClientRect().top-document.querySelector('.ppToolbar').getBoundingClientRect().bottom>=10"))
+                    assert(await js("document.querySelector('.monitor').scrollWidth<=document.querySelector('.monitor').clientWidth"))
+                    await js("document.querySelector('aside').style.removeProperty('--sidebar-width')")
+                    win.setSize(...initialSize)
+                }
                 if(label==='准备工作流')assert(content.includes('工作流草案'))
             }
             const waitFor=async selector=>{
@@ -203,7 +254,7 @@ app.on('browser-window-created',async (_,win)=>{
             await js("Array.from(document.querySelectorAll('.ppViewBar button')).find(b=>b.innerText.trim()==='迭代时间线').click()")
             await pause(150)
             assert(await js("!!document.querySelector('.monitor .timeline')"))
-            await js("Array.from(document.querySelectorAll('.ppViewBar button')).find(b=>b.innerText.trim()==='流程与 Skills').click()")
+            await js("Array.from(document.querySelectorAll('.ppViewBar button')).find(b=>b.innerText.trim()==='流程与技能').click()")
             await pause(150)
             assert.equal(await js("document.querySelectorAll('.monitor .ppStep').length"),24)
             await js("document.querySelector('.jobLimitBar button').click()")

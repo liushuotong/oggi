@@ -96,28 +96,30 @@
 .studyPapers{margin:10px 0 16px;gap:6px}.studyPapers button{font-size:.9em;padding:5px 9px}
 
 /* Structured research pipeline flow and per-substep skill/constraint editor */
-.research .ppToolbar,.research .ppFlowHost .ppToolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:11px 13px;margin:0 0 12px}
-.ppStats{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1;min-width:200px}
+.research .ppToolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;padding:16px 18px;margin:0 0 14px}
+.ppConfig{min-width:0;flex:1 1 auto}
+.ppConfig h3{margin:0 0 5px;font-size:1.04em}
+.ppStats{display:flex;flex-wrap:wrap;align-items:center;gap:5px 0;color:var(--muted);font-size:.88em}
+.ppStats span{white-space:nowrap}
+.ppStats span:not(:last-child)::after{content:"·";margin:0 .65em}
+.ppGuidance{flex-basis:100%;border-top:1px solid var(--edge);padding-top:10px}
 .ppPill{font-size:.8em;padding:3px 8px;border-radius:20px;background:var(--hi);color:var(--text);white-space:nowrap}
 .ppPill.ok{background:#34a37f22;color:#248363}
 .dark .ppPill.ok{color:#6fd6b1}
-.ppPill.info{background:#3b82f61c;color:#2b6cb0}
-.dark .ppPill.info{color:#8dbef5}
-.ppPill.mutedPill{color:var(--muted)}
-.ppTools{gap:6px}
-.ppTools button{font-size:.86em;padding:6px 9px;gap:5px}
+.ppToolbar .ppTools{gap:4px;max-width:100%}
+.ppTools button{font-size:.9em;padding:6px 9px;gap:6px;white-space:nowrap}
 .ppTools button svg{width:14px;height:14px}
 .ppTools button.danger,.ppDraftActions button.danger{color:#d9534f}
-.ppDraftSelect{max-width:230px;font-size:.85em;padding:5px 8px;border-radius:8px;border:1px solid var(--edge);background:var(--bg);color:var(--text)}
+.ppDraftSelect{max-width:min(100%,230px);font-size:.85em;padding:5px 8px;border-radius:8px;border:1px solid var(--edge);background:var(--bg);color:var(--text)}
 .research .ppDraftBanner{margin:0 0 12px;padding:14px 16px;border:1px solid #d99a2b88;background:var(--bg)}
 .ppDraftBanner p{margin:8px 0;line-height:1.55;white-space:pre-wrap;max-height:7em;overflow:auto}
 .ppDraftMeta{display:flex;flex-wrap:wrap;gap:14px;font-size:.88em;margin-bottom:6px}
 .ppDraftActions{margin-top:10px}
 .ppDraftActions svg,.ppPreStartNote svg,.ppLoading svg{width:15px;height:15px}
 .ppNotice{padding:8px 12px;border-radius:9px;background:var(--hi);font-size:.86em;line-height:1.5;margin-bottom:10px;align-items:center;gap:8px}
-.ppFlow{gap:0}
+.research .ppFlow{gap:0}
 .ppLoading{align-items:center;text-align:center;padding:40px 16px!important}
-.ppDownArrow{display:flex;justify-content:center;padding:4px 0;color:var(--muted)}
+.ppDownArrow{display:flex;justify-content:center;padding:9px 0;color:var(--muted)}
 .ppDownArrow svg{width:18px;height:18px}
 .research .ppFlowHost .ppStage,.research .ppStage{margin:0;padding:0;overflow:hidden;border-radius:14px;border:1px solid var(--edge);background:var(--bg)}
 .research .ppStage.stageLive{border-color:var(--muted)}
@@ -126,6 +128,7 @@
 .ppStageHead h3{margin:0;font-size:1.03em}
 .ppStageHead small{display:block;margin-top:3px;color:var(--muted);line-height:1.45}
 .ppStageNum{width:24px;height:24px;flex:0 0 24px;border-radius:50%;background:var(--bg);border:1px solid var(--edge);display:grid;place-items:center;font-size:.85em;font-weight:600}
+.ppStageMeta:empty{display:none}
 .ppStageMeta{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
 .ppBands{padding:11px 12px;display:flex;flex-direction:column;gap:10px}
 .ppBand{border:1px solid var(--edge);border-radius:11px;padding:9px;background:var(--soft)}
@@ -135,18 +138,19 @@
 .ppBandTitle small{font-size:.8em}
 .ppParallelTag{font-size:.78em;padding:2px 7px;border-radius:6px;background:var(--bg);border:1px solid var(--edge)}
 .ppLanes{display:flex;align-items:stretch;gap:6px}
-.ppLane{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:center}
+.ppLane{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:flex-start}
+.ppLane>.ppStep:only-child{flex:1}
 .ppLaneArrow{align-self:center;color:var(--muted);flex:0 0 20px;display:flex;justify-content:center}
 .ppLaneArrow svg{width:16px;height:16px}
 .ppLaneDown{display:flex;justify-content:center;color:var(--muted);height:19px;align-items:center}
 .ppLaneDown svg{width:14px;height:14px}
-.ppStep{background:var(--bg);border:1px solid var(--edge);border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;gap:6px;cursor:pointer;transition:border-color .15s,box-shadow .15s;text-align:left;outline:none}
+.ppStep{overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--edge);border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;gap:6px;cursor:pointer;transition:border-color .15s,box-shadow .15s;text-align:left;outline:none}
 .ppStep:hover,.ppStep:focus-visible{border-color:var(--muted);box-shadow:0 2px 8px #0002}
 .ppStep.running{border-color:#3b82f6;box-shadow:0 0 0 3px #3b82f622}
 .ppStep.st-paused{border-color:#d99a2b}
 .ppStep.st-failed{border-color:#d9534f}
 .ppStep.disabledStep{opacity:.62}
-.ppStepTop{display:flex;align-items:center;gap:5px;font-size:.76em;color:var(--muted)}
+.ppStepTop{display:flex;align-items:center;min-height:1.9em;flex-wrap:wrap;gap:5px;font-size:.76em;color:var(--muted)}
 .ppStatus{display:inline-flex;align-items:center;gap:5px}
 .ppStatus i{width:7px;height:7px;border-radius:50%;background:#b5b5b5;display:inline-block;flex-shrink:0}
 .ppStatus.st-running{color:#2b6cb0}
@@ -157,9 +161,9 @@
 .ppStatus.st-failed i{background:#d9534f}
 .ppKind{font-size:.95em}
 .ppStepTitle{font-size:.91em;line-height:1.35}
-.ppStepSummary{margin:0;font-size:.79em;color:var(--muted);line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.ppSkillArea{min-height:24px;display:flex;flex-wrap:wrap;align-items:center}
-.ppChips{display:flex;flex-wrap:wrap;gap:4px}
+.ppStepSummary{margin:0;color:var(--muted)}
+.ppSkillArea{margin-top:auto;min-height:24px;display:flex;flex-wrap:wrap;align-items:center}
+.ppChips{min-width:0;max-width:100%;display:flex;flex-wrap:wrap;gap:4px}
 .ppSkillChip{display:inline-flex;align-items:center;gap:3px;background:#3b82f618;color:#2f6bbf;border-radius:6px;padding:2px 6px;font-size:.77em;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dark .ppSkillChip{color:#8dbef5}
 .ppSkillChip svg{width:11px;height:11px;flex-shrink:0}
@@ -188,9 +192,9 @@
 .ppLoop{display:inline-block;margin-top:2px;font-size:.75em;color:var(--muted);background:var(--hi);padding:2px 6px;border-radius:5px;align-self:flex-start}
 .ppApprovedQ{margin:0 12px 12px;padding:10px 12px;border-radius:10px;background:#34a37f14;border:1px solid #34a37f40}
 .ppApprovedQ p{margin:4px 0 0;line-height:1.5}
-.ppViewBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+.ppViewBar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 14px}
 .ppViewBar .researchSegments{margin-bottom:0}
-.ppViewBar small{color:var(--muted)}
+.ppViewBar .outline{font-size:.9em}
 .ppBottomGrid{margin-top:14px}
 .ppOutputsCard{margin-bottom:14px!important}
 .ppLoading{margin-bottom:12px!important}
@@ -236,8 +240,20 @@
 .ppEditorFoot{display:flex;align-items:center;gap:8px;padding:12px 20px;border-top:1px solid var(--edge);flex-wrap:wrap;flex-shrink:0}
 .ppJsonArea{width:100%;font-family:ui-monospace,monospace;font-size:.84em}
 @media (max-width:700px){.ppGrid2{grid-template-columns:1fr}}
-@container (max-width:920px){.ppLanes{flex-wrap:wrap}.ppLane{flex:1 1 240px}.ppLaneArrow{display:none}}
-@container (max-width:680px){.ppBranches{grid-template-columns:1fr}.ppStageMeta{width:100%;justify-content:flex-start}}
+@container (max-width:920px){
+ .ppLanes{flex-wrap:wrap;gap:10px}
+ .ppLane{flex:1 1 max(200px,13em)}
+ .ppLaneArrow{display:none}
+}
+@container (max-width:680px){
+ .ppStageHead{flex-wrap:wrap;row-gap:7px}
+ .ppStageMeta{flex-basis:100%;padding-left:35px;justify-content:flex-start}
+ .ppToolbar .ppTools{flex-basis:100%;border-top:1px solid var(--edge);padding-top:8px}
+ .ppToolbar .ppTools button{padding:5px 6px}
+ .ppToolbar .ppGuidance{border:0;padding:0}
+ .ppViewBar .researchSegments{max-width:100%}
+}
+@container (max-width:680px){.ppBranches{grid-template-columns:1fr}}
 
 /* Readability and adjustable limit controls */
 .modal.researchModal{overflow:hidden;max-height:90vh}
@@ -256,7 +272,6 @@
 
 .dark .jobState.running,.dark .jobState.completed{color:#8ee8c5}
 .dark .ppPill.ok{color:#8ee8c5}
-.dark .ppPill.info{color:#a9d0ff}
 .dark .ppSkillChip{color:#a9d0ff;background:#3b82f628}
 .dark .ppStatus.st-running{color:#a9d0ff}
 .dark .ppError{color:#ffb3ac}

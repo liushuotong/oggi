@@ -158,7 +158,7 @@ function StepEditor({a,t,spec,stepId,baseOverrides,mode,draft,job,skillInfo,sugg
   <section className="modal ppEditorModal" role="dialog" aria-modal="true" aria-label={t(spec.title_zh,spec.title_en)}>
    <header className="ppEditorHead">
     <div className="grow">
-     <small className="muted">{stepId} · {actorLabel(spec.actor,t)}{spec.optional?t(' · 可选步骤',' · Optional'):t(' · 核心步骤',' · Core')}</small>
+     <small className="muted" title={stepId}>{actorLabel(spec.actor,t)}{spec.optional?t(' · 可选步骤',' · Optional'):t(' · 核心步骤',' · Core')}</small>
      <h3>{t(spec.title_zh,spec.title_en)}</h3>
     </div>
     <button className="icon" aria-label={t('关闭','Close')} onClick={onClose}><X/></button>
@@ -166,8 +166,8 @@ function StepEditor({a,t,spec,stepId,baseOverrides,mode,draft,job,skillInfo,sugg
    <div className="ppEditorBody scroll">
     {mode==='draft'&&<div className="ppNotice">{t('当前编辑流程草案。保存后会生成新的审批令牌，需重新点击“批准并启动”。','Editing a draft. Saving issues a new approval token for review.')}</div>}
     <section className="ppSection">
-     <div className="flex"><Plug/><b className="grow">{t('绑定 Skills（仅作用于本小步骤）','Bound skills (this substep only)')}</b><small className="muted">{form.skills.length} / 8</small></div>
-     <p className="ppHint">{t('默认留空则不加载任何技能。绑定的 SKILL.md 正文只注入本小步骤；模型按需申请 references/assets 文本参考文件，经本地只读与凭据校验后补发；技能脚本永远不会被执行。','Empty means no skills are loaded. SKILL.md bodies are injected only into this substep; models request reference text on demand and local code reads it safely. Skill scripts never run.')}</p>
+     <div className="flex"><Plug/><b className="grow">{t('为当前步骤绑定技能','Bound skills (this substep only)')}</b><small className="muted">{form.skills.length} / 8</small></div>
+     <p className="ppHint">{t('技能仅在当前步骤生效，留空则不加载。模型按需读取经本地检查的参考文本，不执行技能脚本。','Empty means no skills are loaded. SKILL.md bodies are injected only into this substep; models request reference text on demand and local code reads it safely. Skill scripts never run.')}</p>
      {!!form.skills.length&&<div className="ppSkillRows">
       {form.skills.map((ref,i)=><div className="ppSkillRow" key={ref}>
        <span className="ppSkillOrder">{i+1}</span>
@@ -193,8 +193,8 @@ function StepEditor({a,t,spec,stepId,baseOverrides,mode,draft,job,skillInfo,sugg
     </section>
 
     <section className="ppSection">
-     <b>{t('输出与行为硬限制（本地代码逐条检查）','Hard output and behavior limits (checked locally)')}</b>
-     <div className="ppHint">{t('未通过本地检查的回答不会进入缓存或传给下游；系统带着具体错误反馈要求模型重写。重试次数用完后暂停研究，调整本页配置后继续即可。','Rejected answers are never cached or passed downstream. After retries are exhausted the study pauses so you can adjust and resume.')}</div>
+     <b>{t('输出和行为限制','Hard output and behavior limits (checked locally)')}</b>
+     <div className="ppHint">{t('系统会逐条检查回答。未通过时，模型会根据反馈重试。达到重试上限后，研究暂停。','Rejected answers are never cached or passed downstream. After retries are exhausted the study pauses so you can adjust and resume.')}</div>
      <div className="ppGrid2">
       {spec.optional?<label className="ppCheck"><input type="checkbox" checked={form.enabled} onChange={e=>patch({enabled:e.target.checked})}/>{t('启用此可选步骤（仍受适用条件约束）','Enable optional step (conditions still apply)')}</label>:
        <div className="ppLocked">{t('核心步骤与独立审阅关卡不可关闭','Core and review gates cannot be disabled')}</div>}
@@ -405,12 +405,14 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
 
  return <div className="ppFlow col">
   <div className="ppToolbar card">
-   <div className="ppStats">
-    <span className="ppPill">{stats.steps_total} {t('个小步骤','substeps')}</span>
-    <span className={'ppPill '+(stats.steps_with_skills?'ok':'')}>{t('绑定技能','skills bound')}: {stats.steps_with_skills}</span>
-    <span className={'ppPill '+(stats.steps_customized?'info':'')}>{t('自定义限制','custom rules')}: {stats.steps_customized}</span>
-    {stats.disabled>0&&<span className="ppPill">{t('关闭可选步','disabled')}: {stats.disabled}</span>}
-    <span className="ppPill mutedPill">{inDraft?t('当前显示：待批准草案','Showing: draft'):t('当前显示：项目默认配置','Showing: project defaults')}</span>
+   <div className="ppConfig">
+    <h3>{inDraft?t('待批准草案','Pending draft'):t('项目默认配置','Project defaults')}</h3>
+    <div className="ppStats">
+     <span>{t('共 '+stats.steps_total+' 步',stats.steps_total+' steps')}</span>
+     <span>{t('已绑定技能 '+stats.steps_with_skills+' 步',stats.steps_with_skills+' with skills')}</span>
+     <span>{t('自定义 '+stats.steps_customized+' 步',stats.steps_customized+' customized')}</span>
+     {stats.disabled>0&&<span>{t('已关闭 '+stats.disabled+' 步',stats.disabled+' disabled')}</span>}
+    </div>
    </div>
    <div className="flex wrap ppTools">
     {!!pendingDrafts.length&&!inDraft&&<select className="ppDraftSelect" aria-label={t('打开待批准草案','Open pending draft')} value="" onChange={e=>{if(e.target.value)openDraft(e.target.value)}}>
@@ -420,8 +422,9 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
     <button onClick={()=>{setJsonText(JSON.stringify({version:1,steps:overrides.steps||{}},null,2));setIoErr('');setIoMode('export')}}><Download/>{t('导出 JSON','Export')}</button>
     <button onClick={()=>{setJsonText(JSON.stringify({version:1,steps:{}},null,2));setIoErr('');setIoMode('import')}}><Upload/>{t('导入 JSON','Import')}</button>
     {confirmReset?<><button onClick={()=>setConfirmReset(false)}>{t('取消','Cancel')}</button><button className="danger" onClick={resetAll}>{t('确认清空全部配置','Confirm clear all')}</button></>:
-     <button onClick={resetAll}><Trash2/>{inDraft?t('草案清空','Clear draft'):t('重置全部','Reset all')}</button>}
+     <button onClick={resetAll}><Trash2/>{inDraft?t('清空草案','Clear draft'):t('重置全部','Reset all')}</button>}
    </div>
+   <small className="ppGuidance">{!job&&!inDraft&&t('暂无运行记录。','No runs yet. ')}{t('点击步骤可配置技能和限制。核心审稿步骤始终开启。','Select a step to configure skills and limits. Required reviews stay enabled.')}</small>
   </div>
 
   {inDraft&&<section className="card ppDraftBanner">
@@ -470,7 +473,7 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
        return <div className={'ppBand'+(band.parallel?' parallel':'')} key={band.id}>
         {(stage.bands.length>1||band.title_zh)&&<div className="ppBandTitle"><b>{t(band.title_zh,band.title_en)}</b>
          {band.parallel&&<span className="ppParallelTag">∥ {t('并行分支','Parallel branches')}</span>}
-         {cols.length>1&&<small className="muted">{band.parallel?t('两条支线共同汇入论文写作','Both branches feed writing'):t('从左到右依次衔接','Left to right')}</small>}
+         {cols.length>1&&<small className="muted">{band.parallel?t('两条支线共同汇入论文写作','Both branches feed writing'):t('按顺序执行','Run in order')}</small>}
         </div>}
         <div className="ppLanes">
          {cols.map((lane,li)=><React.Fragment key={li}>
@@ -526,7 +529,7 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
 
   {ioMode&&<div className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)setIoMode('')}}>
    <section className="modal ppEditorModal ppIOModal" role="dialog">
-    <header className="ppEditorHead"><h3 className="grow">{ioMode==='export'?t('导出流程与 Skills 配置','Export pipeline & skills config'):t('导入流程与 Skills 配置','Import pipeline & skills config')}</h3>
+    <header className="ppEditorHead"><h3 className="grow">{ioMode==='export'?t('导出流程与技能配置','Export pipeline & skills config'):t('导入流程与技能配置','Import pipeline & skills config')}</h3>
      <button className="icon" aria-label={t('关闭','Close')} onClick={()=>setIoMode('')}><X/></button></header>
     <div className="ppEditorBody scroll">
      <p className="ppHint">{inDraft?t('JSON 应用到当前草案；保存后令牌会刷新。','JSON applies to the open draft and refreshes its token.'):t('JSON 保存到项目 .oggi/research-pipeline.json，下一次自主研究或继续研究时生效。','Saved to .oggi/research-pipeline.json and used by new or resumed studies.')}</p>
@@ -578,6 +581,7 @@ function renderStepCard(sid,job,overrides,data,t,open){
   className={'ppStep st-'+status+(!cfg.enabled?' disabledStep':'')}>
   <div className="ppStepTop">
    <span className={'ppStatus st-'+status}><i/>{statusLabel(status,t,job)}</span>
+   {spec.optional&&<span className="ppBadge opt">{t('可选','Optional')}</span>}
    <span className="grow"/>
    <span className="ppKind">{kindShort(spec.kind,t)}</span>
   </div>
@@ -585,15 +589,14 @@ function renderStepCard(sid,job,overrides,data,t,open){
   <p className="ppStepSummary">{t(spec.summary_zh,spec.summary_en)}</p>
   <div className="ppSkillArea">
    {skills.length?<div className="ppChips">{skills.map(r=><span className="ppSkillChip" key={r} title={r}><Plug/><span className="ppChipText">{shortSkill(r)}</span></span>)}</div>:
-    <span className="ppEmptySkill"><Plus/>{t('绑定 Skills','Add skills')}</span>}
+    <span className="ppEmptySkill"><Plus/>{t('绑定技能','Add skills')}</span>}
   </div>
   <div className="ppMetaRow">
    <span>{actorLabel(spec.actor,t)}{st.round?t(' · R',' · R')+st.round:''}</span>
    {missing>0&&<span className="ppMissing">{t('技能缺失','Missing skill')}</span>}
    {!!files&&<span>{t('产物 ','Files ')}{files}</span>}
   </div>
-  {(badges.length>0||spec.optional)&&<div className="ppBadges">
-   {spec.optional&&<span className="ppBadge opt">{t('可选','Optional')}</span>}
+  {badges.length>0&&<div className="ppBadges">
    {badges.map(b=><span className="ppBadge" key={b}>{b}</span>)}
   </div>}
  </div>
