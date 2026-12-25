@@ -75,7 +75,7 @@ ipcMain.handle('request',async(e,name,a,b)=>{
   await shell.openExternal(url.href);return
  }
  case 'save':
-  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth'])if(key in a)prefs[key]=a[key]
+  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','shortcuts'])if(key in a)prefs[key]=a[key]
   await io.mkdir(p.dirname(cfg),{recursive:true,mode:0o700});fs.writeFileSync(cfg+'.next',JSON.stringify(prefs),{mode:0o600});fs.renameSync(cfg+'.next',cfg);return
  case 'dir':{
   const path=dirPath(a||cwd)

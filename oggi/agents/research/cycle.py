@@ -569,7 +569,7 @@ class Cycle:
                 cache.pop(key,None)
                 meta.pop(key,None)
                 invalidated=True
-        if invalidated and sid and STEP_MAP[sid].stage=="iterate":
+        if invalidated and sid and pipeline.STEP_MAP[sid].stage=="iterate":
             _invalidate_downstream_cache(j,sid)
         if sid and bundles:
             st=j.setdefault("step_states",{}).setdefault(sid,{})

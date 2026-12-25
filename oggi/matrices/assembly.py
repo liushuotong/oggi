@@ -1,6 +1,5 @@
 import math
 import os
-import sys
 import numpy as np
 import pandas as pd
 
@@ -87,7 +86,7 @@ def _parse_newick(text):
 def read_tree(tree_in):
     if isinstance(tree_in, Node):
         return tree_in
-    if isinstance(tree_in, str if sys.version_info[0] >= 3 else basestring):
+    if isinstance(tree_in, str):
         s = tree_in.lstrip()
         if s.startswith("("):
             return _parse_newick(tree_in)

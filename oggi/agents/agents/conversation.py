@@ -650,9 +650,10 @@ class Session:
         command = message.split(maxsplit=1)[:1]
         if not command:
             return
+        goal = None
         if not command[0].startswith("/"):
             from ..runtime.goals import GoalController
-            GoalController(self.runtime).ensure_turn_allowed(self.session_id)
+            goal = GoalController(self.runtime).ensure_turn_allowed(self.session_id)
         before = len(self.history)
         try:
             self._turn(message, allow_run=allow_run)
@@ -662,9 +663,8 @@ class Session:
                     self.auto_compact()
                 finally:
                     checkpoint.autosave(self)
-            if not command[0].startswith("/"):
-                from ..runtime.goals import GoalController
-                GoalController(self.runtime).tick(self.session_id)
+            if goal:
+                self.runtime.tick_goal(goal["id"])
 
     def _summarize(self, previous, history, before):
         from ..llm import provider
@@ -1063,6 +1063,7 @@ class Session:
         self.result = {"status": record["status"], "manifest": str(path), "steps": [
             {key: item[key] for key in ("tool", "status", "outputs", "stdout", "log", "error", "selection_status") if key in item}
             for item in record["steps"]]}
+        self.runtime.set_metadata("project.last_run", {"status": record["status"], "manifest": str(path)})
         if record["status"] == "completed":
             self.steps = []
             self.emit("planbox_update", self.planbox())

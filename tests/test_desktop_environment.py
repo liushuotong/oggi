@@ -72,6 +72,14 @@ class DesktopEnvironment(unittest.TestCase):
         self.assertEqual(dict(os.environ), before)
         self.assertEqual(registry.command("identify", ["--help"]), original)
 
+    def test_choose_only_the_requested_discovered_interpreter(self):
+        other = self.prefix / "another" / "bin" / "python"
+        with patch.object(diagnostics, "_interpreters", return_value=[(other, False), (self.python, False)]):
+            with self.assertRaises(ValueError):
+                environment.apply(self.session, "conda", "/unknown")
+            selected = environment.apply(self.session, "conda", str(self.python))
+            self.assertEqual(selected["python"], str(self.python))
+
     def test_rejected_selections_do_not_change_existing_state(self):
         s = self.session
         before = dict(os.environ)

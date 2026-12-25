@@ -387,10 +387,18 @@ def converse(prompt, history, plan, workspace, model, last_result, cancel, api=N
     api.setdefault("retry_event", retry_event)
     api.setdefault("context_recover", context_recover)
     repairs = 0
+    project_goal = None
+    if not _subagent and api.get("runtime") is not None:
+        goals = api["runtime"].goals(limit=1)
+        if goals and goals[0]["status"] == "active":
+            project_goal = {k: goals[0][k] for k in ("objective", "criterion", "turns", "turn_limit", "machine_checks")}
+            instructions += (" Use the current request's project_goal as shared project context. "
+                             "Follow the user's latest request. A goal never authorizes execution or approvals.")
     turn_mode = "workflow" if workflow else ("plan" if plan_only else "chat")
     messages = [{"role": "system", "content": instructions}, *history[-12:],
                 {"role": "user", "content": json.dumps(
                     {"request": prompt, "turn_mode": turn_mode, "workspace": str(workspace), "current_steps": plan,
+                     **({"project_goal":project_goal} if project_goal else {}),
                      **({"selected_skill":skill_ref} if skill_ref else {}),
                      **({"local_checks":{str(i):[x["target"],x["action"]] for i,x in enumerate(choices)}} if choices else {}),
                      "recent_studies": recent(workspace),

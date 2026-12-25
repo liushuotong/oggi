@@ -218,6 +218,12 @@ class RuntimeStore:
             return db.execute("SELECT count(*) FROM inbox WHERE recipient=? AND read_ms IS NULL",
                               (_id(recipient, "recipient"),)).fetchone()[0]
 
+    def inbox_stats(self):
+        with self._db() as db:
+            rows = db.execute("""SELECT recipient, count(*) AS total, sum(read_ms IS NULL) AS unread,
+                                 sum(kind='error') AS errors FROM inbox GROUP BY recipient""").fetchall()
+        return {row["recipient"]: {k: row[k] for k in ("total", "unread", "errors")} for row in rows}
+
     def unread_counts(self):
         with self._db() as db:
             rows = db.execute("SELECT recipient, count(*) FROM inbox WHERE read_ms IS NULL GROUP BY recipient").fetchall()
@@ -250,13 +256,18 @@ class RuntimeStore:
                               (after, recipient, limit)).fetchall()
             unread = db.execute("SELECT count(*) FROM inbox WHERE recipient=? AND read_ms IS NULL",
                                 (recipient,)).fetchone()[0]
+            current_goal = db.execute(
+                "SELECT id, status, turns, turn_limit, updated_ms FROM goals "
+                "WHERE status IN ('active','blocked','reviewing') ORDER BY updated_ms DESC LIMIT 1"
+            ).fetchone()
             messages = None
             if include_messages:
                 messages = [_row(row) for row in db.execute(
                     "SELECT * FROM inbox WHERE recipient=? AND read_ms IS NULL ORDER BY created_ms DESC, message_id DESC LIMIT ?",
                     (recipient, 100)).fetchall()]
         events = [{**_row(row), "payload": json.loads(row["payload"])} for row in rows]
-        result = {"events": events, "cursor": events[-1]["seq"] if events else after, "unread": unread}
+        result = {"events": events, "cursor": events[-1]["seq"] if events else after, "unread": unread,
+                  "project_goal": _row(current_goal)}
         if include_messages:
             result["messages"] = messages
         return result
@@ -379,18 +390,27 @@ class RuntimeStore:
                              ("进程失联，等待恢复", stamp, stamp - lease_ms))
             return cur.rowcount
 
+    @staticmethod
+    def _check_goal_slot(db, exclude=""):
+        # This database belongs to one workspace. The session identifies the creator.
+        if db.execute("SELECT 1 FROM goals WHERE id<>? AND status IN ('active','reviewing','blocked') LIMIT 1",
+                      (exclude,)).fetchone():
+            raise ValueError("当前项目已有目标，请先暂停或完成验收。")
+
     def create_goal(self, objective, criterion, *, session, turn_limit=None, goal_id=None, machine_checks=None):
         objective = _text(objective, "goal objective", 8000)
         criterion = _text(criterion, "completion criterion", 8000)
         session = _id(session, "session")
         if turn_limit is not None and (type(turn_limit) is not int or not 1 <= turn_limit <= 100000):
-            raise ValueError("Invalid goal turn limit.")
+            raise ValueError("轮数上限须为 1 至 100000 的整数。")
         if machine_checks is not None and not isinstance(machine_checks, list):
             raise ValueError("Invalid goal machine checks.")
         goal_id = _id(goal_id or "goal-" + uuid4().hex, "goal ID")
         now = _now()
         checks = json.dumps(machine_checks or [], ensure_ascii=False, separators=(",", ":"))
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._check_goal_slot(db)
             db.execute("INSERT INTO goals(id,session,objective,criterion,status,turn_limit,machine_checks,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?)",
                        (goal_id, session, objective, criterion, "active", turn_limit, checks, now, now))
         return self.goal(goal_id)
@@ -399,14 +419,22 @@ class RuntimeStore:
         with self._db() as db:
             row = db.execute("SELECT * FROM goals WHERE id=?", (_id(goal_id, "goal ID"),)).fetchone()
         if row is None:
-            raise ValueError("Goal not found.")
+            raise ValueError("当前项目中找不到此目标。")
         return _goal_row(row)
 
     def goals(self, *, session=None, limit=100):
         where, args = ("session=?", [_id(session, "session")]) if session else ("1=1", [])
         with self._db() as db:
-            rows = db.execute(f"SELECT * FROM goals WHERE {where} ORDER BY updated_ms DESC LIMIT ?", (*args, limit)).fetchall()
+            rows = db.execute(f"SELECT * FROM goals WHERE {where} "
+                              "ORDER BY status IN ('active','reviewing','blocked') DESC, updated_ms DESC LIMIT ?",
+                              (*args, limit)).fetchall()
         return [_goal_row(row) for row in rows]
+
+    def tick_goal(self, goal_id):
+        with self._db() as db:
+            db.execute("""UPDATE goals SET turns=turns+1, updated_ms=?,
+                          status=CASE WHEN turns+1>=turn_limit THEN 'blocked' ELSE 'active' END
+                          WHERE id=? AND status='active'""", (_now(), goal_id))
 
     def update_goal(self, goal_id, **fields):
         allowed = {"status", "turn_limit", "turns", "verdict", "machine_checks"}
@@ -420,6 +448,9 @@ class RuntimeStore:
             fields["machine_checks"] = json.dumps(fields["machine_checks"], ensure_ascii=False, separators=(",", ":"))
         assignments = ",".join(f"{key}=?" for key in fields)
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if fields.get("status") in {"active", "reviewing"}:
+                self._check_goal_slot(db, goal_id)
             db.execute(f"UPDATE goals SET {assignments},updated_ms=? WHERE id=?",
                        (*fields.values(), _now(), _id(goal_id, "goal ID")))
         return self.goal(goal_id)
@@ -430,6 +461,9 @@ class RuntimeStore:
         verdict = _text(verdict, "goal verdict", 24000)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT status FROM goals WHERE id=?", (goal_id,)).fetchone()
+            if not current or current["status"] != "reviewing":
+                raise ValueError("目标已退出验收，请重新检查。")
             db.execute("INSERT INTO goal_reviews(goal_id,complete,verdict,created_ms) VALUES(?,?,?,?)",
                        (_id(goal_id, "goal ID"), int(complete), verdict, _now()))
             db.execute("UPDATE goals SET status=?,verdict=?,updated_ms=? WHERE id=?",
@@ -450,5 +484,5 @@ class RuntimeStore:
 
     def recover_goals(self):
         with self._db() as db:
-            cur = db.execute("UPDATE goals SET status='active',updated_ms=? WHERE status='reviewing'", (_now(),))
+            cur = db.execute("UPDATE goals SET status=CASE WHEN turns>=turn_limit THEN 'blocked' ELSE 'active' END,updated_ms=? WHERE status='reviewing'", (_now(),))
         return cur.rowcount

@@ -1,3 +1,4 @@
+import {shortcutAction} from './Shortcuts'
 import React,{useEffect,useMemo,useState} from 'react'
 import {ArrowRight,ArrowUpRight,Check,ChevronDown,ChevronRight,Copy,Download,FileText,Play,Plug,Plus,RefreshCw,Save,Trash2,Upload,Workflow,X} from 'lucide-react'
 
@@ -95,10 +96,10 @@ function StepEditor({a,t,spec,stepId,baseOverrides,mode,draft,job,skillInfo,sugg
  const patch=p=>setForm(f=>({...f,...p}))
 
  useEffect(()=>{
-  const key=e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();onClose()}}
+  const key=e=>{if(shortcutAction(e,a.prefs.shortcuts)==='close'){e.stopPropagation();e.preventDefault();onClose()}}
   document.addEventListener('keydown',key,true)
   return ()=>document.removeEventListener('keydown',key,true)
- },[onClose])
+ },[onClose,a.prefs.shortcuts])
 
  const addSkill=raw=>{
   const parts=String(raw||'').split(/[,，\n]/).map(x=>x.trim()).filter(Boolean)

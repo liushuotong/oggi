@@ -469,7 +469,7 @@ def main():
                         raise ValueError("Finish the active turn first.")
                     if kind == "desktop_environment":
                         from .agents import environment
-                        emit("desktop_environment", environment.apply(session,data["choice"]))
+                        emit("desktop_environment", environment.apply(session,data["choice"],data.get("python")))
                         session.snapshot()
                     else:
                         from .agents.desktop_workflow import prepare

@@ -229,15 +229,41 @@ input::placeholder,textarea::placeholder{color:#686868;opacity:1}
 .activity pre{color:var(--text);font-size:.93em;line-height:1.62}
 .activityHead .duration{opacity:.95}
 .dark .trajRow.request .trajKind{color:#d0d0d0}
-.runtimePanel{margin-top:28px;padding-top:18px;border-top:1px solid var(--edge)}.runtimePanel>h3{margin:0}.runtimeMeta{display:block;margin:10px 0}.runtimeTabsBar{margin:0 0 14px}.runtimeTabs{gap:4px}.runtimeTabs button{display:flex;align-items:center;gap:6px;padding:6px 14px}.runtimeTabs svg{width:14px;height:14px}.runtimeList{display:flex;flex-direction:column;gap:9px;margin-top:12px}.runtimeItem{padding:12px 14px;border:1px solid var(--edge);border-radius:12px;background:var(--soft);min-width:0}.runtimeItem.selected{border-color:var(--muted)}.runtimeItem p{margin:8px 0;white-space:pre-wrap;max-height:180px;overflow:auto;line-height:1.6}.runtimeItemHead{display:flex;width:100%;padding:0;gap:12px}.runtimeItemHead b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.runtimeStatus{flex:none;font-size:.82em;color:var(--muted)}.runtimeStatus.running,.runtimeStatus.active,.runtimeStatus.reviewing{color:#547fa6}.runtimeStatus.completed,.runtimeStatus.complete{color:#387d61}.runtimeStatus.failed,.runtimeStatus.blocked,.runtimeError{color:#b75e55}.dark .runtimeStatus.running,.dark .runtimeStatus.active,.dark .runtimeStatus.reviewing{color:#a8d4ff}.dark .runtimeStatus.completed,.dark .runtimeStatus.complete{color:#9ddcbc}.dark .runtimeStatus.failed,.dark .runtimeStatus.blocked,.dark .runtimeError{color:#f0aaa1}.runtimeMessage,.goalForm,.runtimeRule{display:flex;flex-direction:column;align-items:stretch;gap:10px;margin-top:14px;padding:14px;border-radius:12px;background:var(--soft)}.runtimeMessage input,.goalForm input,.runtimeRule input{background:var(--bg);border:1px solid var(--edge)}.runtimeMessages{max-height:240px;overflow:auto}.runtimeMessages>div{padding:8px 0;border-top:1px solid var(--edge)}.runtimeMessages p{margin:4px 0;white-space:pre-wrap}.runtimeMessage button{align-self:flex-end}.runtimeMessage input{width:100%}.goalForm label{display:flex;flex-direction:column;align-items:stretch;gap:6px}.goalForm label>input,.goalForm label>textarea{width:100%}.goalForm>.goalMachine{width:100%;align-items:center}.goalForm>button{align-self:flex-start}.runtimeRule>.flex{width:100%;align-items:center;flex-wrap:wrap;gap:10px}.runtimeRule .flex>input{min-width:140px}.runtimeRule .flex>select,.runtimeRule .flex>button{flex-shrink:0}.goalVerdict{padding:9px 11px;margin:10px 0;border-radius:9px;background:var(--bg)}
+.runtimePanel{margin-top:28px;padding-top:18px;border-top:1px solid var(--edge)}.runtimePanel>h3{margin:0}.runtimeMeta{display:block;margin:10px 0}.runtimeTabsBar{margin:0 0 14px}.runtimeTabs{gap:4px}.runtimeTabs button{display:flex;align-items:center;gap:6px;padding:6px 14px}.runtimeTabs svg{width:14px;height:14px}.runtimeList{display:flex;flex-direction:column;gap:9px;margin-top:12px}.runtimeItem{padding:12px 14px;border:1px solid var(--edge);border-radius:12px;background:var(--soft);min-width:0}.runtimeItem.selected{border-color:var(--muted)}.runtimeItem p{margin:8px 0;white-space:pre-wrap;max-height:180px;overflow:auto;line-height:1.6}.runtimeItemHead{display:flex;width:100%;padding:0;gap:12px}.runtimeItemHead b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.runtimeStatus{flex:none;font-size:.82em;color:var(--muted)}.runtimeStatus.running,.runtimeStatus.active,.runtimeStatus.reviewing{color:#547fa6}.runtimeStatus.completed,.runtimeStatus.complete{color:#387d61}.runtimeStatus.failed,.runtimeStatus.blocked,.runtimeError{color:#b75e55}.dark .runtimeStatus.running,.dark .runtimeStatus.active,.dark .runtimeStatus.reviewing{color:#a8d4ff}.dark .runtimeStatus.completed,.dark .runtimeStatus.complete{color:#9ddcbc}.dark .runtimeStatus.failed,.dark .runtimeStatus.blocked,.dark .runtimeError{color:#f0aaa1}.runtimeMessage,.goalForm,.runtimeRule{display:flex;flex-direction:column;align-items:stretch;gap:10px;margin-top:14px;padding:14px;border-radius:12px;background:var(--soft)}.runtimeMessage input,.goalForm input,.runtimeRule input{background:var(--bg);border:1px solid var(--edge)}.runtimeMessages{max-height:240px;overflow:auto}.runtimeMessages>div{padding:8px 0;border-top:1px solid var(--edge)}.runtimeMessages p{margin:4px 0;white-space:pre-wrap}.runtimeMessage button{align-self:flex-end}.runtimeMessage input{width:100%}.goalForm label{display:flex;flex-direction:column;align-items:stretch;gap:6px}.goalForm label>input,.goalForm label>textarea{width:100%}.goalForm .goalMachine{width:100%;align-items:center;margin-top:6px}.goalForm>button{align-self:flex-start}.runtimeRule>.flex{width:100%;align-items:center;flex-wrap:wrap;gap:10px}.runtimeRule .flex>input{min-width:140px}.runtimeRule .flex>select,.runtimeRule .flex>button{flex-shrink:0}.goalVerdict{padding:9px 11px;margin:10px 0;border-radius:9px;background:var(--bg)}
 @media(max-width:700px){.runtimeRule .flex>select,.runtimeRule .flex>input{width:100%;min-width:0;flex:1 1 100%}.runtimeRule .flex>button{align-self:flex-start}.runtimeItemHead{align-items:flex-start}.runtimeTabs button{padding:5px 8px}}
 .graph .react-flow__node-default{display:grid;place-items:center;text-align:center;line-height:1.35;padding:6px 10px}
 .graph .react-flow__node-default span{display:block;width:100%;text-align:center;overflow-wrap:anywhere}
 .shell.dark{--text:#f5f5f5;--muted:#d4d4d4}
 
 
-.conversationInbox .inboxList{margin:4px 0 0}.inboxList>button{width:100%;gap:10px}.inboxList>button svg{flex-shrink:0;color:var(--muted)}.inboxList .inboxBadge{background:var(--hi);border-radius:8px;padding:2px 7px;white-space:nowrap;color:var(--text)}.inboxList p{white-space:pre-wrap;margin:8px 0 0}.inboxList .empty{height:112px;align-content:center;gap:8px}
-
+.conversationInbox{gap:0}
+.inboxList b.clip{display:block}
+.inboxList .desc{grid-template-columns:max-content minmax(0,1fr);column-gap:18px}
+.inboxList article,.environmentCard,.goalItem,.projectGoals .goalForm{padding:18px;margin:10px 0;border-radius:15px}
+.inboxList p,.goalItem p{white-space:pre-wrap;margin:8px 0;line-height:1.6}
+.inboxList .empty{height:112px;align-content:center;gap:8px}
+.runtimeTabs,.toolsHub>.tabs{flex-wrap:wrap}
+.toolbar .goalToggle{gap:5px;white-space:nowrap}
+@media(max-width:1000px){.toolbar .goalToggle span{display:none}}
+.projectGoals{margin-top:12px}
+.projectGoals .goalForm{gap:16px}
+.goalModel summary{cursor:pointer;padding:5px 0}
+.goalModel .modelPicker{margin:10px 0;max-height:260px}
+.projectGoals .goalLimit{flex-direction:row;align-items:center;gap:12px}
+.projectGoals .goalLimit input{width:8em}
+.projectGoals .goalMachine input{min-width:12em}
+.projectGoals .runtimeList{gap:10px}
+.projectGoals .goalItem{margin:0}
+.goalActions,.environmentCard details,.envCounts{margin-top:12px}
+.environmentCard summary{cursor:pointer;color:var(--muted);font-size:.9em}
+.envCounts{gap:24px}
+.envPath{display:grid;grid-template-columns:9em minmax(0,1fr);gap:8px;margin-top:7px}
+.shortcutRow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 16px;padding:11px 0}
+.shortcutRow+.shortcutRow{border-top:1px solid var(--edge)}
+.shortcutRow button{min-width:5.2em;justify-content:center;min-height:32px;background:var(--bg);border:1px solid var(--edge);border-radius:8px;padding:4px 12px}
+.shortcutRow kbd{font:inherit;letter-spacing:.04em}
+.shortcutRow button[aria-pressed=true]{border-color:var(--muted);background:var(--hi)}
+.shortcutRow [role=alert]{grid-column:1/-1;text-align:right}
 .toolState{flex:none;font-size:.82em;color:var(--muted);padding:2px 8px;border-radius:6px;background:var(--hi);white-space:nowrap}.toolState.bad{color:var(--text);box-shadow:inset 0 0 0 1px var(--muted)}
 .toolHelp{max-height:260px;overflow:auto;background:var(--soft);border-radius:10px;padding:10px 12px;margin:0}
 .sideAction{justify-content:center;padding:8px 10px;border-radius:8px;color:var(--muted)}.sideAction:hover{background:var(--hi);color:var(--text)}.sideAction.grow{justify-content:flex-start}

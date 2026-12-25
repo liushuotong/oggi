@@ -1,12 +1,13 @@
 import {Research,ResearchProgress} from './Research'
 import {handlePipelineEvent} from './ResearchPipeline'
-import {ConversationInbox,RuntimeSettings} from './RuntimeSettings'
+import {ShortcutSettings,shortcutAction} from './Shortcuts'
+import {ProjectGoals,RuntimeSettings} from './RuntimeSettings'
 import {Connections} from "./Connections"
 import {ArrowUpRight,FlaskConical,Zap,RotateCcw,ChevronsUpDown,HardDrive,Leaf,Sparkles} from "lucide-react"
 import React,{useEffect as effect,useState as state,useRef as ref,useMemo as memo} from 'react'
 import {createRoot} from 'react-dom/client'
 import {RichText,NextSteps,copyText} from './RichText'
-import {PanelLeft,SquarePen,Search,History,FolderPlus,Settings,Settings2,Folder,FolderOpen,ChevronLeft,ChevronDown,ChevronRight,ChevronUp,Check,Circle,CircleCheck,Ellipsis,Copy,Trash2,Archive,Plus,ArrowUp,Square,X,Sun,Moon,Monitor,ChartColumn,Server,Box,Database,FileText,GitBranch,Terminal as TerminalIcon,Workflow,Users,Activity,Clock,Plug,File,FilePlus2,Undo2,Upload,Download,RefreshCw,AlignLeft,Save,PanelRight,FolderTree,Info,Globe,BookOpen,Play,ArrowRight,Pencil,Braces,SlidersHorizontal,MessageSquare,Command} from 'lucide-react'
+import {PanelLeft,SquarePen,Search,History,FolderPlus,Settings,Settings2,Folder,FolderOpen,ChevronLeft,ChevronDown,ChevronRight,ChevronUp,Check,Circle,CircleCheck,Ellipsis,Copy,Trash2,Archive,Plus,ArrowUp,Square,X,Sun,Moon,Monitor,ChartColumn,Server,Box,Database,FileText,GitBranch,Terminal as TerminalIcon,Workflow,Users,Target,Clock,Plug,File,FilePlus2,Undo2,Upload,Download,RefreshCw,AlignLeft,Save,PanelRight,FolderTree,Info,Globe,BookOpen,Play,ArrowRight,Pencil,Braces,SlidersHorizontal,MessageSquare,Command} from 'lucide-react'
 import {ReactFlow,Controls,Background,MarkerType,ReactFlowProvider,useReactFlow,useNodesInitialized,Handle,Position} from '@xyflow/react'
 import * as dagre from '@dagrejs/dagre'
 import {Terminal} from '@xterm/xterm'
@@ -122,9 +123,10 @@ function ContextMenu({menu}){
   box.style.top=Math.max(8,Math.min(menu.y,innerHeight-rect.height-8))+'px'
   function outside(e){if(!box.contains(e.target))close()}
   function key(e){
-   if(!['Escape','ArrowDown','ArrowUp','Enter'].includes(e.key))return
+   const dismiss=shortcutAction(e,store.prefs.shortcuts)==='close'
+   if(!dismiss&&!['ArrowDown','ArrowUp','Enter'].includes(e.key))return
    e.preventDefault();e.stopPropagation()
-   if(e.key==='Escape')return close()
+   if(dismiss)return close()
    const nodes=Array.from(box.querySelectorAll('button')) as HTMLButtonElement[]
    const i=nodes.findIndex(x=>x===document.activeElement)
    if(e.key==='Enter')return nodes[Math.max(i,0)]?.click()
@@ -180,7 +182,7 @@ function receive({event_type:k,payload:p}){
  if(k==='state_snapshot'){
   const cwd=p.session.workspace,sid=p.session.session_id,projects=[cwd,...a.projects.filter(x=>x!==cwd)].slice(0,20)
   p.commands=p.commands?.map(c=>c.name==='discover'?{...c,description:t('独立选题与查新 · 可用 --through 限定年份','Discover questions · use --through for a year cutoff')}:c.name==='web'?{...c,description:t('联网检索公开网页和论文','Search the web and literature')}:c.name==='compact'?{...c,description:t('压缩上下文，保留原始聊天记录','Compact context locally')}:c.name==='login'?{...c,description:t('登录 ChatGPT','Sign in to ChatGPT')}:c)
-  set({s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[],...(cwd!==a.cwd||sid!==a.sid?{runtime:null,runtimeCursor:0,runtimeEvents:[],runtimeUnread:0}:{})})
+  set({s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[],...(cwd!==a.cwd||sid!==a.sid?{runtime:null,projectGoal:null,conversationInbox:null,runtimeCursor:0,runtimeEvents:[],runtimeUnread:0}:{})})
   if(!a.ready)set({booted:true,stream:[],checkChoices:[],nextSteps:[],design:{},popup:'',researchMode:null,plan:false,queued:0})
   if(cwd!==a.cwd||sid!==a.sid||!a.ready){pref({folder:cwd,projects});send('desktop_history',{paths:projects})}
   if(sid!==a.sid||a.s.active_model_profile_id!==p.active_model_profile_id||a.s.thinking_effort!==p.thinking_effort){if(p.thinking_effort||p.active_model_profile_id?.startsWith('chatgpt/'))info('effort_levels')}
@@ -191,16 +193,17 @@ function receive({event_type:k,payload:p}){
   if(p.session!==a.sid||p.workspace&&p.workspace!==a.cwd)return
   if(p.error)err(p.error)
   else if(p.action?.startsWith('inbox_'))set({conversationInbox:p})
-  else set({runtime:p,runtimeUnread:p.unread})
+  else set({runtime:p,runtimeUnread:p.unread,projectGoal:p.goals?.find(g=>['active','blocked','reviewing'].includes(g.status))||null})
  }
  if(k==='runtime_sync'){
   if(p.workspace!==a.cwd||p.session!==a.sid)return
   const incoming=p.events||[],cursor=Math.max(a.runtimeCursor||0,p.cursor||0)
-  const unchanged=!incoming.length&&cursor===(a.runtimeCursor||0)&&p.unread===a.runtimeUnread
+  const goalChanged=(p.project_goal?.id!==a.projectGoal?.id||p.project_goal?.updated_ms!==a.projectGoal?.updated_ms)
+  const unchanged=!goalChanged&&!incoming.length&&cursor===(a.runtimeCursor||0)&&p.unread===a.runtimeUnread
   if(unchanged&&!p.recovered)return
   const events=incoming.length?[...(a.runtimeEvents||[]),...incoming].slice(-200):(a.runtimeEvents||[])
-  set({runtimeEvents:events,runtimeCursor:cursor,runtimeUnread:p.unread})
-  if((incoming.length||p.unread!==a.runtimeUnread||p.recovered)&&a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})
+  set({runtimeEvents:events,runtimeCursor:cursor,runtimeUnread:p.unread,projectGoal:p.project_goal})
+  if((goalChanged||incoming.length||p.unread!==a.runtimeUnread||p.recovered)&&['agents','goals'].includes(a.panel))send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})
  }
  if(k==='research_progress')set({liveResearch:p})
  if(k==='desktop_research_pipeline'){handlePipelineEvent(p);if(p.spec)set({info:{...a.info,research_pipeline:p}})}
@@ -216,7 +219,7 @@ function receive({event_type:k,payload:p}){
  if(k==='transcript_reset')set({checkChoices:[],nextSteps:[],stream:[],design:{},popup:'',steps:[],researchMode:null,plan:false,queued:0})
  if(k==='turn_started')set({checkChoices:[],nextSteps:[],stage:null,busy:true,begin:Date.now()})
  if(k==='progress_delta')set({stage:{...p,start:Date.now()}})
- if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(a.page==='trajectory')info('trajectory');if(a.page==='auto'||a.researchChat)info('research');if(a.panel==='agents')send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})}
+ if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(a.page==='trajectory')info('trajectory');if(a.page==='auto'||a.researchChat)info('research');if(['agents','goals'].includes(a.panel))send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})}
  if(k==='queued_input_update')set({queued:p.count,queuedItems:p.items||[]})
  if(k==='planbox_update')set({steps:p.items||[],plan:true})
  if(k==='desktop_design')set({design:p,designBusy:false})
@@ -374,7 +377,7 @@ function Sidebar({a}){
  <div className={'flex '+(a.cwd===path?'active':'')}><button className="grow clip" title={path} onClick={()=>{if(path!==a.cwd)openChat(path,list.find(x=>x.path===path)?.id||'new');else toggle({...fold,[path]:!fold[path]})}}>{fold[path]?<ChevronRight/>:<ChevronDown/>}<Folder/>{file(path)}</button>
  <Icon i={Plus} label={t('新建对话','New chat')} click={()=>openChat(path)}/>
  <Icon i={Ellipsis} label={t('项目操作','Project actions')} click={()=>set({menu:a.menu===path?'':path})}/></div>
- {a.menu===path&&<div className="options"><button onClick={()=>call('show',path)}>{t('在文件管理器中显示','Reveal folder')}</button><button disabled={a.cwd===path} onClick={()=>{const projects=a.projects.filter(x=>x!==path);set({projects,menu:''});pref({projects});send('desktop_history',{paths:projects})}}>{t('从列表移除','Remove from list')}</button></div>}
+ {a.menu===path&&<div className="options">{a.cwd===path&&<button onClick={()=>nav('goals')}><Target/>{t('目标模式','Goal mode')}</button>}<button onClick={()=>call('show',path)}>{t('在文件管理器中显示','Reveal folder')}</button><button disabled={a.cwd===path} onClick={()=>{const projects=a.projects.filter(x=>x!==path);set({projects,menu:''});pref({projects});send('desktop_history',{paths:projects})}}>{t('从列表移除','Remove from list')}</button></div>}
  {!fold[path]&&list.filter(x=>x.path===path).map(row)}</div>):list.filter(r=>r.completed===(a.tab==='done')).map(row)}</div>
  <div className="sidefoot flex"><button className="sideAction grow" onClick={()=>nav('general')}><Settings/>{t('设置','Settings')}</button><button className="sideAction" title={t('工作区','Workspace')} aria-label={t('工作区','Workspace')} onClick={()=>nav('workspace')}><FolderTree/></button></div></aside>
 }
@@ -644,6 +647,9 @@ function Chat({a}){
   <hr/><button onClick={()=>{set({openSkills:true,toolsTab:'skills'});nav('tools')}}><Plus/>{t('安装和管理技能','Install and manage skills')}</button>
  </div>}
  <button className="clip" title={a.cwd} onClick={()=>browse(a.cwd,path=>openChat(path),'folder')}><Folder/>{file(a.cwd)}</button>
+ <button className={'icon goalToggle'+(a.projectGoal?' active':'')} title={t('目标模式','Goal mode')} aria-label={t('目标模式','Goal mode')} onClick={()=>nav('goals')}>
+  <Target/>{a.projectGoal&&<span>{a.projectGoal.status==='blocked'?t('已达上限','Limit reached'):a.projectGoal.status==='reviewing'?t('验收中','Reviewing'):t('目标模式','Goal mode')+' · '+a.projectGoal.turns+'/'+(a.projectGoal.turn_limit??'∞')}</span>}
+ </button>
  <div className="grow"/>
  <button title={t('上下文','Context')} aria-label={t('上下文','Context')} onClick={()=>{info('context');set({popup:a.popup?'':'meter'})}}><svg width="17" height="17" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="3" opacity=".28"/>{limit?<circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="3" transform="rotate(-90 10 10)" pathLength="100" strokeDasharray={Math.min(100,100*tokens/limit)+' 100'}/>:<circle cx="10" cy="10" r="2" fill="currentColor"/>}</svg></button>
  <div className="effortHost">
@@ -756,9 +762,41 @@ function TraceTimeline({rows,choose}){
      onClick={()=>choose(traceKey(r))}/>)}</div></div>)}
  </div>
 }
-function Quick({a}){
- const mode=a.info.diagnostics?.execution?.mode||'bundled'
- return <div className="col"><div className="flex wrap wsActions"><button onClick={()=>info('diagnostics')}>{t('重新检查','Refresh')}</button>{['bundled','conda'].map(x=><button key={x} className={mode===x?'active':''} onClick={()=>send('desktop_environment',{choice:x})}>{x==='bundled'?t('应用内置','Bundled'):'Conda'}</button>)}</div><pre className="toolHelp">{a.info.diagnostics?.[t('zh','text')]||a.info.diagnostics?.error||t('正在检查 Python、依赖与可执行文件…','Checking Python and dependencies…')}</pre></div>
+function Environment({a}){
+ const d=a.info.diagnostics
+ const refresh=()=>{set({info:{...store.info,diagnostics:null}});info('diagnostics')}
+ effect(refresh,[a.cwd])
+ const mode=d?.execution?.mode
+ const group=(items,optional)=>{
+  const rows=items.filter(x=>x.optional===optional)
+  return rows.filter(x=>x.status==='ok').length+'/'+rows.length
+ }
+ return <section className="environment">
+  <div className="flex wrap"><h3 className="grow">{t('分析环境','Analysis environment')}</h3>
+   <button onClick={refresh}><RefreshCw/>{t('重新检查','Refresh')}</button></div>
+  {!d?<small role="status">{t('正在检查依赖和工具…','Checking dependencies and tools…')}</small>:d.error?<p>{d.error}</p>:<>
+   {d.environments.map(env=>{
+    const choice=env.active?'bundled':'conda'
+    const selected=mode===choice&&(env.active||d.execution.python===env.python)
+    const found=env.tools.filter(x=>x.path)
+    const missing=env.packages.filter(x=>x.status!=='ok')
+    return <div className="card environmentCard" key={choice+env.python}>
+     <div className="flex wrap"><b>{env.active?t('应用内置','Bundled'):'Conda'}</b>
+      <small className="grow">{env.version&&'Python '+env.version}{env.oggi&&' · oggi '+env.oggi}</small>
+      {selected?<small className="toolState">{t('使用中','In use')}</small>:<button className="outline" disabled={a.busy||!!env.error} onClick={()=>send('desktop_environment',{choice,python:env.python})}>{t('切换到此环境','Use this environment')}</button>}
+     </div>
+     {env.error?<p>{env.error==='Timeout'?t('检查超时','Timed out'):t('解释器检查失败','Interpreter check failed')}</p>:<>
+      <div className="flex wrap envCounts"><span>{t('必需包','Required')} {group(env.packages,false)}</span><span>{t('可选包','Optional')} {group(env.packages,true)}</span><span>{t('可用工具','Tools')} {found.length}/{env.tools.length}</span></div>
+      {!!missing.length&&<small className="block break">{t('未能导入','Unavailable')} · {missing.map(x=>x.name).join(', ')}</small>}
+     </>}
+     <details><summary>{t('解释器与工具路径','Interpreter and tools')}</summary><code className="break">{env.python}</code>
+      {env.tools.map(x=><div key={x.name} className="envPath"><span>{x.name}</span><code className="break">{x.path||t('未找到','Missing')}</code></div>)}</details>
+    </div>
+   })}
+   {!d.environments.some(x=>!x.active)&&<small>{t('未检测到名为 oggi 的 Conda 环境。','No Conda environment named oggi was found.')}</small>}
+   <div className="card flex"><span className="grow break">{d.workspace}</span><small className="toolState">{d.writable?t('可写','Writable'):t('不可写','Not writable')}</small></div>
+  </>}
+ </section>
 }
 function Effort({a,chat=false}){
  const [choose,Choose]=state(false),[filter,Filter]=state('')
@@ -915,7 +953,7 @@ const wsPath=(cwd,p)=>{const c=String(cwd).replaceAll('\\','/').replace(/\/$/,''
 const tbPluginFromArgs=args=>{const m=String(args||'').match(/--plugin\s+(?:"([^"]*)"|'([^']*)'|([^\s]+))/);return m?m[1]||m[2]||m[3]||'':''}
 const setTbPluginArg=(args,name)=>{const a=String(args||''),m=a.match(/--plugin\s+(?:"[^"]*"|'[^']*'|[^\s]+)/),flag='--plugin '+quoteArg(name);return m?a.slice(0,m.index)+flag+a.slice(m.index+m[0].length):flag+(a.trim()?' '+a.trim():'')}
 
-function ToolDetail({a,item,back,addTbToWorkflow}){
+function ToolDetail({a,item,back,addTbToWorkflow,checkEnvironment}){
  const type=item.name.split(':')[1],lang=t('zh','en')
  const [args,A]=state(''),[fields,F]=state({}),[tbInputs,TbI]=state(()=>Array(item.inputs||0).fill('')),[tbOut,TbO]=state('')
  effect(()=>{A('');F({});TbI(Array(item.inputs||0).fill(''));TbO('result.tsv');set({report:null});info('tools',item.name)},[item.name,item.tbName||''])
@@ -928,7 +966,7 @@ function ToolDetail({a,item,back,addTbToWorkflow}){
  const help=a.info.tools?.name===item.name?a.info.tools.text:''
  const label=item.tbName||item[lang]||item.title
  return <div className="col toolDetail"><div className="flex wrap"><button className="selfStart" onClick={()=>{back();set({report:null})}}><ChevronLeft/>{t('返回工具列表','Back to tools')}</button><h3 className="grow" style={{margin:0}}>{label}</h3>{ok!=null&&<small className={'toolState'+(ok===false?' bad':'')}>{ok?t('可用','Ready'):t('当前环境不可用','Unavailable')}</small>}</div>
- {ok===false&&<div className="card flex wrap"><small className="grow">{t('当前运行环境缺少所需程序或 TBtools-II 运行时。','This environment is missing a required executable or the TBtools-II runtime.')}</small><button onClick={()=>nav('runtime')}>{t('检查运行环境','Check runtime')}</button></div>}
+ {ok===false&&<div className="card flex wrap"><small className="grow">{t('当前运行环境缺少所需程序或 TBtools-II 运行时。','This environment is missing a required executable or the TBtools-II runtime.')}</small><button onClick={checkEnvironment}>{t('检查运行环境','Check runtime')}</button></div>}
  {item.tbName?<><p>{t('选择工作区内的输入文件和新的输出文件名，预览确认后加入计划或工作流。','Choose workspace input files and a new output name, preview, then add to plan or workflow.')}</p>{tbInputs.map((v,i)=><label className="flex" key={i}><span className="fieldname">{t('输入文件 ','Input file ')}{i+1}</span><input className="grow" value={v} placeholder={t('工作区内文件路径','Workspace file path')} onChange={e=>{const next=[...tbInputs];next[i]=e.target.value;TbI(next)}}/><Icon i={FolderOpen} label={t('浏览','Browse')} click={()=>browse(a.cwd,path=>{const next=[...tbInputs];next[i]=wsPath(a.cwd,path);TbI(next)})}/></label>)}<label className="flex"><span className="fieldname">{t('输出文件','Output file')}</span><input className="grow" value={tbOut} placeholder="result.tsv" onChange={e=>TbO(e.target.value)}/></label><small className="break">{words}</small></>:
  type?<><p>{t('使用已有组装清单，或选择注释与基因组目录。','Use an existing manifest or both GFF and genome folders.')}</p>{inputs.map(([k,title])=><label className="flex" key={k}><span className="fieldname">{title}</span><input className="grow" value={fields[k]||''} placeholder={'--'+k} onChange={e=>{F({...fields,[k]:e.target.value});set({report:null})}}/>{k!=='threads'&&<Icon i={FolderOpen} label={t('浏览','Browse')} click={()=>browse(a.cwd,v=>{F({...fields,[k]:v});set({report:null})},k.endsWith('dir')||k==='output'?'folder':'file')}/>}</label>)}</>:
  <><p>{item['purpose_'+lang]}</p><pre className="toolHelp">{help||t('正在读取参数说明…','Loading tool help…')}</pre><textarea rows={3} value={args} placeholder={t('命令参数','Arguments')} onChange={e=>{A(e.target.value);set({report:null})}}/></>}
@@ -973,7 +1011,7 @@ function McpManager({a}){
 }
 
 function Tools({a}){
- const tab=['catalog','packages','skills','mcp'].includes(a.toolsTab)?a.toolsTab:'catalog'
+ const tab=['catalog','packages','skills','mcp','environment'].includes(a.toolsTab)?a.toolsTab:'catalog'
  const [q,Q]=state(''),[item,I]=state(null),[cat,C]=state('')
  effect(()=>{send('desktop_tbtools',{action:'list'});info('tool_status')},[])
  const lang=t('zh','en')
@@ -991,8 +1029,8 @@ function Tools({a}){
   if(i.name==='genome-library')return nav('genomes')
   I(i);set({report:null})
  }
- return <div className="col toolsHub"><Tabs pairs={[['catalog',t('工具','Tools')],['packages',t('插件包','Packages')],['skills',t('技能','Skills')],['mcp','MCP']]} value={tab} change={changeTab}/>
- {tab==='skills'?<SkillLibrary a={a}/>:tab==='packages'?<PluginPackages a={a}/>:tab==='mcp'?<McpManager a={a}/>:item?<ToolDetail a={a} item={item} back={()=>I(null)} addTbToWorkflow={addTbToWorkflow}/>:<>
+ return <div className="col toolsHub"><Tabs pairs={[['catalog',t('工具','Tools')],['packages',t('插件包','Packages')],['skills',t('技能','Skills')],['mcp','MCP'],['environment',t('运行环境','Runtime')]]} value={tab} change={changeTab}/>
+ {tab==='environment'?<Environment a={a}/>:tab==='skills'?<SkillLibrary a={a}/>:tab==='packages'?<PluginPackages a={a}/>:tab==='mcp'?<McpManager a={a}/>:item?<ToolDetail a={a} item={item} checkEnvironment={()=>changeTab('environment')} back={()=>I(null)} addTbToWorkflow={addTbToWorkflow}/>:<>
   <div className="flex filters"><input className="grow" value={q} onChange={e=>Q(e.target.value)} placeholder={t('搜索工具、用途或文件格式','Search tools or formats')}/><select value={cat} onChange={e=>C(e.target.value)}><option value="">{t('所有分类','All categories')}</option>{groups.map(g=><option key={g.id} value={g.id}>{g[lang]} ({g.tools.length})</option>)}</select></div>
   {!a.plugins.available&&<div className="card flex wrap"><small className="grow">{t('安装 TBtools-II 后，可在此直接运行支持后台接口的 TBtools 插件。','Install TBtools-II to run compatible TBtools plugins here directly.')}</small><button onClick={()=>changeTab('packages')}>{t('查看插件包','View packages')}</button></div>}
   {groups.filter(g=>!cat||cat===g.id).map(g=>{const items=g.tools.filter(i=>JSON.stringify(i).toLowerCase().includes(q.toLowerCase()));return items.length?<div key={g.id}><h3>{g[lang]}</h3>{items.map(i=>{const ok=i.tbName?a.plugins.available:i.name==='genome-library'?true:a.info.tool_status?.available?.[i.name];return <button key={i.tbName||i.name} className="card wide" onClick={()=>{if(i.kind==='preview')return browse(a.cwd,async x=>set({text:await call('read',x)}));openItem(i)}}><div className="grow"><b>{i[lang]}</b>{(i.tbName?'tbtools-plugin':i.name)!==i[lang]&&<>　<code>{i.tbName?'tbtools-plugin':i.name}</code></>}{[['purpose',t('用途','Use')],['input',t('输入','Input')],['output',t('输出','Output')]].filter(([k])=>i[k+'_'+lang]).map(([k,title])=><div className="desc" key={k}><span>{title}</span>{i[k+'_'+lang]}</div>)}</div>{ok!=null&&<small className={'toolState'+(ok===false?' bad':'')}>{ok?t('可用','Ready'):t('缺少依赖','Missing')}</small>}<ChevronRight/></button>})}</div>:null})}
@@ -1244,11 +1282,16 @@ function App(){
  const [a,N]=state(store);notify=N
  effect(()=>{if(!unsub){setup();unsub=true}
  const key=e=>{
- if(e.key==='Escape'){if(store.error)set({error:''});else if(store.picker)set({picker:null});else if(store.text!=null)set({text:null});else if(store.researchChat)set({researchChat:null});else if(store.search)set({search:false});else if(store.popup)set({popup:''});else if(store.menu)set({menu:''});else nav('')}
+ if(e.defaultPrevented||e.isComposing||e.repeat)return
+ const id=shortcutAction(e,store.prefs.shortcuts)
+ if(!id)return
+ if(id==='close'){
+  if(store.error)set({error:''});else if(store.picker)set({picker:null});else if(store.text!=null)set({text:null});else if(store.search)set({search:false});else if(store.popup)set({popup:''});else if(store.menu)set({menu:''});else if(store.panel)nav('');else if(store.researchChat)set({researchChat:null});else return
+  e.preventDefault();return
+ }
  if(store.researchChat)return
- if(!(e.metaKey||e.ctrlKey))return
- const cmd={n:()=>openChat(),f:()=>set({search:true}),',':()=>nav('general'),b:()=>set({hidden:!store.hidden}),o:()=>browse(store.cwd,p=>openChat(p),'folder'),'`':()=>set({terminal:store.terminal?'':'shell'})}
- if(cmd[e.key]){e.preventDefault();cmd[e.key]()}
+ const cmd={chat:()=>openChat(),search:()=>set({search:true}),settings:()=>nav('general'),sidebar:()=>set({hidden:!store.hidden}),folder:()=>browse(store.cwd,p=>openChat(p),'folder'),terminal:()=>set({terminal:store.terminal?'':'shell'})}
+ if(cmd[id]){e.preventDefault();cmd[id]()}
  }
  document.addEventListener('keydown',key)
  const click=e=>{if(!e.target.closest('.meter,.toolbar')&&store.popup)set({popup:''});if(!e.target.closest('.project,.thread')&&store.menu)set({menu:''})}
@@ -1276,7 +1319,10 @@ function App(){
  {a.terminal&&<Tty mode={a.terminal}/>}</main>
  {a.researchChat&&a.researchChat===a.sid&&<Modal cls="researchModal" close={()=>set({researchChat:null})}>
   <ResearchPanel a={a} close={()=>set({researchChat:null})}/></Modal>}
- {a.panel&&a.panel!=='workspace'&&<SettingsPanel a={a}/>}{a.panel==='workspace'&&<WorkspaceModal a={a}/>}{a.search&&<Finder a={a}/>}{a.picker&&<Picker a={a}/>}
+ {a.panel==='goals'?<Modal close={()=>nav('')} cls="workspaceModal goalModal">
+  <div className="flex"><Target/><h2>{t('目标模式','Goal mode')}</h2><span className="grow clip muted" title={a.cwd}>{file(a.cwd)}</span><Icon i={X} label={t('关闭','Close')} click={()=>nav('')}/></div>
+  <ProjectGoals key={a.cwd} a={a} t={t} send={send} modelPicker={<Effort a={a} chat/>}/>
+ </Modal>:a.panel&&a.panel!=='workspace'&&<SettingsPanel a={a}/>}{a.panel==='workspace'&&<WorkspaceModal a={a}/>}{a.search&&<Finder a={a}/>}{a.picker&&<Picker a={a}/>}
  {a.text!=null&&<Modal cls="finder" close={()=>set({text:null})}><div className="flex"><b className="grow">{a.text.title}</b><button onClick={()=>set({text:null})}>{t('关闭','Close')}</button></div>{typeof a.text==='string'?<pre className="scroll">{a.text}</pre>:<div className="scroll msg paperView"><RichText text={a.text.markdown} language={a.prefs.language}/></div>}</Modal>}
  {a.error&&<div className="toast flex"><span>{a.error}</span><Icon i={X} label={t('关闭','Close')} click={()=>set({error:''})}/></div>}
  </div>
@@ -1293,7 +1339,7 @@ function FontSize({a}){
  <input type="number" min={11} max={24} step={1} aria-label={t("字体大小","Font size")} value={value} onChange={e=>{const v=e.target.value;V(v);if(/^\d+$/.test(v)&&+v>=11&&+v<=24)pref({size:+v})}} onBlur={()=>apply(value)} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur()}}/><small>px</small>
  <button onClick={()=>apply(String(size+1))}>+</button><Icon i={RotateCcw} label={t("恢复默认","Reset")} click={()=>apply("14")}/></div>
 }
-const sections=[['general',Settings2,'通用','General'],['models',Server,'模型与账户','Models & accounts'],['usage',ChartColumn,'用量统计','Usage'],['instructions',FileText,'项目指令','Instructions'],['tools',Workflow,'工具与扩展','Tools & extensions'],['genomes',Database,'基因组库','Genome library'],['agents',Users,'多智能体','Agents'],['runtime',Activity,'运行环境','Runtime'],['keys',Command,'快捷键','Shortcuts']]
+const sections=[['general',Settings2,'通用','General'],['models',Server,'模型与账户','Models & accounts'],['usage',ChartColumn,'用量统计','Usage'],['instructions',FileText,'项目指令','Instructions'],['tools',Workflow,'工具与扩展','Tools & extensions'],['genomes',Database,'基因组库','Genome library'],['agents',Users,'多智能体','Agents'],['keys',Command,'快捷键','Shortcuts']]
 function InstructionEditor({a}){
  const [scope,Scope]=state('project'),[project,Project]=state(a.cwd),[doc,Doc]=state(null),[saving,Saving]=state(false),[saved,Saved]=state(false)
  const projects=[...new Set([project,a.cwd,...a.projects].filter(Boolean))]
@@ -1322,7 +1368,7 @@ function WorkspaceModal({a}){
  return <Modal close={()=>nav('')} cls="workspaceModal"><div className="col">
   <div className="flex"><h2 className="grow">{t('工作区','Workspace')}</h2><Icon i={X} label={t('关闭','Close')} click={()=>nav('')}/></div>
   <div className="card flex"><Folder/><span className="grow break">{a.cwd}</span><button onClick={()=>browse(a.cwd,path=>openChat(path),'folder')}><FolderOpen/>{t('打开其他文件夹','Open folder')}</button></div>
-  <div className="flex wrap wsActions"><button onClick={()=>browse(a.cwd,async path=>set({text:await call('read',path)}))}><File/>{t('文件','Files')}</button>{['shell','tui'].map(mode=><button key={mode} onClick={()=>set({panel:'',terminal:mode})}><TerminalIcon/>{mode==='shell'?t('终端','Terminal'):'TUI'}</button>)}<button onClick={()=>set({plan:true,panel:'',page:'chat'})}><AlignLeft/>{t('分析计划','Plan')}</button></div>
+  <div className="flex wrap wsActions"><button onClick={()=>nav('goals')}><Target/>{t('目标模式','Goal mode')}</button><button onClick={()=>browse(a.cwd,async path=>set({text:await call('read',path)}))}><File/>{t('文件','Files')}</button>{['shell','tui'].map(mode=><button key={mode} onClick={()=>set({panel:'',terminal:mode})}><TerminalIcon/>{mode==='shell'?t('终端','Terminal'):'TUI'}</button>)}<button onClick={()=>set({plan:true,panel:'',page:'chat'})}><AlignLeft/>{t('分析计划','Plan')}</button></div>
   <h3>Git</h3><div className="flex wrap wsActions">{['status','diff','log'].map(x=><button key={x} onClick={async()=>G(await call('git',x)||t('没有改动','Clean'))}><GitBranch/>{x}</button>)}
    <button onClick={()=>browse(a.cwd,async x=>{await call('git','stage',x);G(await call('git','status'))})}>{t('暂存文件','Stage file')}</button><button onClick={()=>browse(a.cwd,async x=>{await call('git','unstage',x);G(await call('git','status'))})}>{t('取消暂存','Unstage')}</button></div>
   {git&&<pre className="toolHelp">{git}</pre>}<div className="flex wsActions"><input className="grow" placeholder={t('提交说明','Commit message')} value={message} onChange={e=>M(e.target.value)}/><button className="outline" disabled={!message.trim()} onClick={async()=>{G(await call('git','commit',message));M('')}}>{t('提交暂存内容','Commit staged')}</button></div>
@@ -1334,7 +1380,6 @@ function SettingsPanel({a}){
  const k=a.panel,close=()=>nav('')
  effect(()=>{
   if(['models','agents'].includes(k))send('desktop_profiles')
-  if(k==='runtime')info('diagnostics')
  },[k])
  const row=(name,sub,body)=><div className="flex row"><div className="grow">{name}{sub&&<small className="block">{sub}</small>}</div>{body}</div>
  const sw=(key,name,sub)=>row(name,sub,<input className="switch" type="checkbox" checked={key==='auto_title'?!!a.prefs[key]:a.prefs[key]!==false} onChange={e=>{pref({[key]:e.target.checked});if(key==='suggestions')send('desktop_suggestions',{enabled:e.target.checked});if(key==='auto_title')send('desktop_auto_title',{enabled:e.target.checked})}}/>)
@@ -1348,11 +1393,11 @@ function SettingsPanel({a}){
  {row(t('字体大小','Font size'),'11–24 px',<FontSize a={a}/>)}</div>
  <h3>{t('对话','Conversation')}</h3><div className="card">{sw('typing',t('逐字显示回答','Stream text'),'')}{sw('suggestions',t('下一步建议','Next steps'),t('根据近期对话提供可编辑的建议，不自动发送。','Use recent conversation to suggest drafts. Nothing is sent automatically.'))}{sw('auto_title',t('AI 自动命名','AI chat titles'),t('使用当前模型读取近期对话。手动命名的标题会保留。','Uses recent messages with the current model. Manual titles are preserved.'))}<Effort a={a}/></div>
  <small>oggi　3.3.0</small></>}
- {k==='usage'&&<Usage a={a}/>}{k==='models'&&<Connections a={a} t={t} send={send} pref={pref} nav={nav} changeView={connectionView} screen={providerView}/>}{k==='runtime'&&<Quick a={a}/>}{k==='tools'&&<Tools a={a}/>}
+ {k==='usage'&&<Usage a={a}/>}{k==='models'&&<Connections a={a} t={t} send={send} pref={pref} nav={nav} changeView={connectionView} screen={providerView}/>}{k==='tools'&&<Tools a={a}/>}
  {k==='genomes'&&<Genomes a={a}/>}
  {k==='instructions'&&<InstructionEditor a={a}/>}
  {k==='agents'&&<RuntimeSettings key={JSON.stringify([a.cwd,a.sid])} a={a} t={t} send={send} multi={<Agents a={a}/>}/>}
- {k==='keys'&&<div className="col">{[['N',t('新建对话','New chat')],['F',t('搜索','Search')],[',',t('设置','Settings')],['O',t('打开文件夹并新建对话','Open folder in new chat')],['B',t('侧边栏','Sidebar')],['`',t('终端','Terminal')],['Esc',t('关闭浮层或弹窗','Close popover or dialog')]].map(([key,title])=><div key={key} className="row flex"><span className="grow">{title}</span><kbd>{key==='Esc'?'Esc':(mac?'⌘':'Ctrl + ')+key}</kbd></div>)}</div>}
+ {k==='keys'&&<ShortcutSettings a={a} t={t} pref={pref}/>}
  </div></section></Modal>
 }
 

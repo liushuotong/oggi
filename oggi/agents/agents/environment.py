@@ -25,11 +25,11 @@ def current():
                 commands=commands, note="Using the desktop runtime and its original tool paths.")
 
 
-def _conda():
+def _conda(requested=None):
     supported = set(oggi.NATIVE_PARSERS) | set(oggi.TOOL_CLIS)
     reason = "No local Conda environment named oggi was found."
     for python, active in diagnostics._interpreters(Path.home()):
-        if active:
+        if active or requested and str(python) != requested:
             continue
         info = diagnostics._inspect(python, False)
         if info["error"] or not info["oggi"]:
@@ -56,7 +56,7 @@ def _restore(values):
             os.environ[key] = value
 
 
-def apply(session, choice):
+def apply(session, choice, python=None):
     """Apply only an explicit GUI selection, preserving the conversation and draft."""
     global _original, _selected
     if choice not in ("bundled", "conda"):
@@ -66,7 +66,7 @@ def apply(session, choice):
     if choice == "bundled" and _selected is None:
         return current()
     # Finish all checks before touching PATH, the active selection or approvals.
-    selection = _conda() if choice == "conda" else None
+    selection = _conda(python) if choice == "conda" else None
     if selection == _selected:
         return current()
     before = {key: os.environ.get(key) for key in _KEYS}

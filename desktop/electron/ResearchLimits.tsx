@@ -1,3 +1,4 @@
+import {shortcutAction} from './Shortcuts'
 import React,{useEffect,useRef,useState} from 'react'
 import {SlidersHorizontal,X} from 'lucide-react'
 import {pipelineRequest} from './ResearchPipeline'
@@ -83,10 +84,10 @@ export function LimitEditorModal({a,t,job,info,onClose}){
  const [err,setErr]=useState('')
 
  useEffect(()=>{
-  const key=e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();onClose()}}
+  const key=e=>{if(shortcutAction(e,a.prefs.shortcuts)==='close'){e.stopPropagation();e.preventDefault();onClose()}}
   document.addEventListener('keydown',key,true)
   return ()=>document.removeEventListener('keydown',key,true)
- },[onClose])
+ },[onClose,a.prefs.shortcuts])
 
  const values={limit,minutes,budget,question_batches:job.question_batches||2}
  const save=async(resume)=>{

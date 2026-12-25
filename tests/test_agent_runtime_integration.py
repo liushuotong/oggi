@@ -110,6 +110,58 @@ class RuntimeIntegrationTests(unittest.TestCase):
             session.turn("second ordinary message")
         self.assertEqual(len(session.history), before)
 
+    def test_project_goal_follows_chats_but_not_another_workspace(self):
+        first = Session(self.root, lambda *_: None, mode="api")
+        second = Session(self.root, lambda *_: None, mode="api")
+        elsewhere = self.root / "other"
+        elsewhere.mkdir()
+        other = Session(elsewhere, lambda *_: None, mode="api")
+        created = runtime_handle(first, {"action": "create_goal", "objective": "Check the project",
+                                         "criterion": "Tests pass", "turn_limit": 1,
+                                         "machine_checks": [{"type": "file_exists", "path": "test.txt"}]})
+        goal_id = created["goals"][0]["id"]
+        self.assertNotEqual(first.session_id, second.session_id)
+        self.assertEqual(runtime_handle(second, {})["goals"][0]["id"], goal_id)
+        self.assertEqual(runtime_handle(other, {})["goals"], [])
+        with self.assertRaises(ValueError):
+            runtime_handle(other, {"action": "goal_status", "id": goal_id, "status": "paused"})
+        with self.assertRaises(ValueError):
+            runtime_handle(second, {"action": "create_goal", "objective": "Another", "criterion": "Check"})
+        second.api, second.model = self.api, "test"
+        with patch("oggi.agents.llm.provider.completion", return_value='{"action":"reply","text":"Checking"}') as model:
+            second.turn("What is next?")
+        packet = json.loads(model.call_args.args[1][-1]["content"])
+        self.assertEqual(packet["project_goal"]["objective"], "Check the project")
+        self.assertEqual(first.runtime.goal(goal_id)["turns"], 1)
+        with self.assertRaisesRegex(ValueError, "轮数上限"):
+            first.turn("One more turn")
+        runtime_handle(second, {"action": "goal_status", "id": goal_id, "status": "paused"})
+        self.assertEqual(runtime_handle(first, {})["goals"][0]["status"], "paused")
+        runtime_handle(first, {"action": "goal_status", "id": goal_id, "status": "active"})
+        self.assertEqual(second.runtime.goal(goal_id)["turns"], 0)
+        (self.root / "test.txt").write_text("passed")
+        from oggi.agents.runtime.goals import judge
+        verdict = {"complete": True, "evidence": "passed", "checks": [
+            {"criterion": "Tests pass", "evidence": "passed", "passed": True}]}
+        with patch("oggi.agents.llm.provider.completion", return_value=json.dumps(verdict)):
+            judge(second, goal_id)
+        self.assertTrue(runtime_handle(first, {})["goals"][0]["verdict"]["complete"])
+
+    def test_project_last_run_is_checked_from_a_different_chat(self):
+        from oggi.agents.runtime import verification
+        first = Session(self.root, lambda *_: None, mode="api")
+        second = Session(self.root, lambda *_: None, mode="api")
+        manifest = self.root / "run.json"
+        record = {"status": "completed", "steps": [{"status": "completed", "tool": "demo"}]}
+        manifest.write_text(json.dumps(record))
+        first.model = ""
+        with patch("oggi.agents.agents.conversation.execute", return_value=(manifest, record)), patch.object(first, "show_results"):
+            first.run_plan()
+        goal = {"machine_checks": [{"type": "run_completed"}]}
+        self.assertTrue(verification.evaluate(second, goal)[0]["passed"])
+        manifest.write_text("[]")
+        self.assertFalse(verification.evaluate(second, goal)[0]["passed"])
+
     def test_resume_without_model_preserves_task_and_attempt(self):
         session = Session(self.root, lambda *_: None, mode="api")
         session.model = ""
@@ -228,6 +280,7 @@ class RuntimeIntegrationTests(unittest.TestCase):
         listing = runtime_handle(current, dict(base, action="inbox_list"))
         self.assertEqual({row["id"]: row["unread"] for row in listing["chats"]},
                          {first.session_id: 1, current.session_id: 1})
+        self.assertTrue(all(row["total"] == 1 and row["errors"] == 0 for row in listing["chats"]))
         opened = runtime_handle(current, dict(base, action="inbox_open", chat=first.session_id))
         self.assertEqual([row["body"] for row in opened["messages"]], ["Old report"])
         self.assertEqual(store.unread_count(first.session_id), 1)

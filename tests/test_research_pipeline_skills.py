@@ -498,6 +498,20 @@ class PipelineRuntimeTests(unittest.TestCase):
         self.assertTrue(pipeline.validate_output(cfg, "# Title\n[S1] todo later"))
         self.assertTrue(pipeline.validate_output(cfg, "# Title"))
 
+    def test_changed_prompt_invalidates_later_cached_steps(self):
+        def run(runner):
+            job = runner.job
+            job["cache"].update({"提出假设": {"0": "stale"}, "审阅": {"0": "stale review"}, "analysis": {}})
+            job["call_meta"] = {"提出假设": {"0": {"digest": "old"}}}
+            self.assertEqual(runner.calls("提出假设", [0], "revised prompt", {}), [PROPOSAL])
+            self.assertNotIn("审阅", job["cache"])
+            self.assertNotIn("analysis", job["cache"])
+            return "completed", "测试通过"
+
+        with patch.object(cycle.Cycle, "run", run), patch.object(cycle.desktop, "_ask", return_value=PROPOSAL):
+            job = self.run_job()
+        self.assertEqual(job["state"], "completed", job["stage"])
+
     def test_time_limit_resumes_same_round_with_saved_cache(self):
         def interrupt(runner):
             runner.job["cache"]["draft"] = {"0": "Saved draft"}

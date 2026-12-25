@@ -17,7 +17,7 @@ def payload(session, agent_id=""):
     result = {"session": session.session_id, "workspace": str(session.workspace),
               "permissions": session.permission_policy.load(),
               "agents": store.agents(session=session.session_id),
-              "goals": [_goal(row) for row in store.goals(session=session.session_id)],
+              "goals": [_goal(row) for row in store.goals()],
               "unread": store.unread_count(session.session_id),
               "inbox": store.inbox(session.session_id, limit=100)}
     if agent_id:
@@ -55,8 +55,8 @@ def handle(session, data):
                 else:
                     store.ack_all(target)
             result.update(chat=target, messages=store.inbox(target, limit=100))
-        unread = store.unread_counts()
-        result["chats"] = [{"id": chat, "title": title, "unread": unread.get(chat, 0)}
+        stats = store.inbox_stats()
+        result["chats"] = [{"id": chat, "title": title, **stats.get(chat, {"total": 0, "unread": 0, "errors": 0})}
                            for chat, title in chats.items()]
         return result
     if action == "get":
