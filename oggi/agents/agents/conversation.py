@@ -60,6 +60,9 @@ EXAMPLE = ("/workflow family --gff-dir gff --genome-dir genomes --hmm family.hmm
            "--lineage viridiplantae_odb12.2 -o results\nUse combined with both sets of inputs.")
 
 
+_UNSET = object()
+
+
 def command_candidates(prefix=""):
     candidates = []
     for name, description in COMMANDS.items():
@@ -266,23 +269,24 @@ class Session:
             self.emit("cache_usage", {**self.request_usage(), "session": session_id})
             self.emit("trajectory_changed", {"session": session_id})
 
-    def request_usage(self):
+    def request_usage(self, totals=_UNSET):
         from ..llm import usage_log
-        activity = usage_log.session_activity(self.session_id)
-        if activity is None or not activity[0]["requests"]:
+        if totals is _UNSET:
+            totals = usage_log.session_totals(self.session_id)
+        if totals is None or not totals["requests"]:
             return dict(self.trace_usage)
-        totals = activity[0]
         with self.trace_lock:
             for row in self.trace:
                 if row.get("kind") == "request" and row.get("id", "").startswith("local-"):
                     trajectory.add_usage(totals, row)
         return totals
 
-    def trajectory_records(self):
+    def trajectory_records(self, activity=_UNSET):
         from ..llm import usage_log
         with self.trace_lock:
             records = [dict(row) for row in self.trace]
-        activity = usage_log.session_activity(self.session_id)
+        if activity is _UNSET:
+            activity = usage_log.session_activity(self.session_id)
         if activity and activity[0]["requests"]:
             # The database is authoritative for real attempts, including background title
             # generation after the checkpoint was saved. Retain only unlogged local attempts.

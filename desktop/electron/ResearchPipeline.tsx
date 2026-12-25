@@ -427,6 +427,7 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
    <div className="flex wrap"><span className="jobState">{t('待批准 · 尚未调用模型','Awaiting approval · no model calls yet')}</span>
     <b className="grow">{t('流程草案审批','Research flow approval')}</b><small>{t('令牌','Token')} <code>{draft.approval_token.slice(0,12)}…</code></small></div>
    <p>{draft.goal}</p>
+   {draft.workflow&&<details open><summary>{t('运行分析工作流','Run analysis workflow')} · {draft.workflow.name}</summary><pre>{draft.workflow.commands.join('\n')}</pre></details>}
    <div className="ppDraftMeta">
     <span>{draft.limit==null?t('轮数不限','Unlimited rounds'):draft.limit+' '+t('轮上限','rounds max')} · {draft.minutes==null?t('时间不限','unlimited time'):draft.minutes+' '+t('分钟','min')}{draft.budget?' · '+draft.budget.toLocaleString()+' tokens':' · Token 不限'}</span>
     <span>{t('绑定技能的步骤','steps with skills')}：{draft.stats.steps_with_skills} · {t('自定义限制','customized')}：{draft.stats.steps_customized}</span>

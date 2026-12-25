@@ -38,6 +38,27 @@ def handle(session, data):
         raise ValueError("工作区已切换，请刷新后重试")
     action = data.get("action", "get")
     store = session.runtime
+    if action in {"inbox_list", "inbox_open", "inbox_ack"}:
+        from ..agents.chat_records import catalog
+
+        chats = {row["id"]: row["title"] for row in catalog([str(session.workspace)])
+                 if row["area"] != "trash" and row["id"] != "saved"}
+        chats.setdefault(session.session_id, session.conversation_title or "")
+        target = data.get("chat")
+        result = {"session": session.session_id, "workspace": str(session.workspace), "action": action}
+        if action != "inbox_list":
+            if not isinstance(target, str) or target not in chats:
+                raise ValueError("该对话不在当前工作区。")
+            if action == "inbox_ack":
+                if "ids" in data:
+                    store.ack(data["ids"], target)
+                else:
+                    store.ack_all(target)
+            result.update(chat=target, messages=store.inbox(target, limit=100))
+        unread = store.unread_counts()
+        result["chats"] = [{"id": chat, "title": title, "unread": unread.get(chat, 0)}
+                           for chat, title in chats.items()]
+        return result
     if action == "get":
         return payload(session, data.get("agent_id", ""))
     if action == "set_permission_mode":

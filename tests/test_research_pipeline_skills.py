@@ -281,6 +281,31 @@ class PipelineRuntimeTests(unittest.TestCase):
         self.assertEqual(len(audit_prompts), 1)
         self.assertIn("Check local provenance carefully.", audit_prompts[0])
 
+    def test_plan_becomes_editable_workflow_and_runs_only_after_research_approval(self):
+        from oggi.agents.agents.desktop_workflow import templates
+        from oggi.agents.analysis_dag.plan import step
+
+        (self.root / "input reads.fa").write_text(">a\nAAA\n", encoding="utf-8")
+        self.s.steps = [step("fasta-stats", ["--input", "input reads.fa", "-o", "lengths.tsv"])]
+        board = templates(dict(action="from_plan", session=self.s.session_id,
+                               workspace=str(self.root)), self.s)["board"]
+        board["nodes"][0]["title"] = "Edited sequence stats"
+        saved = templates(dict(action="save", name="Sequence stats", **board))["saved_id"]
+        draft = cycle.create_draft(self.s, dict(message="离线自主研究", workflow_id=saved))["active_draft"]
+        self.assertIn("input reads.fa", draft["workflow"]["commands"][0])
+        self.assertFalse((self.root / "lengths.tsv").exists())
+        self.assertEqual(pipeline.load_draft(self.root, draft["draft_id"])["workflow"]["steps"][0]["args"][1], "input reads.fa")
+
+        def check_sources(runner):
+            self.assertTrue((self.root / "lengths.tsv").is_file())
+            self.assertEqual(runner.job["workflow_run"]["status"], "completed")
+            self.assertIn("lengths.tsv", [s["name"] for s in runner.job["sources"]])
+            return "completed", "Verified"
+
+        with patch.object(cycle.Cycle, "run", check_sources):
+            cycle.approve_draft(self.s, dict(draft_id=draft["draft_id"], token=draft["approval_token"]))
+        self.assertEqual(cycle.history(self.root)[0]["state"], "completed")
+
     def test_draft_token_invalidated_by_skill_edit_and_config_update(self):
         name = self.add_skill("editable-skill", "Original rule v1.")
         with patch.object(cycle.desktop, "_ask", side_effect=AssertionError("draft must not call models")):

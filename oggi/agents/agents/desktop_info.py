@@ -33,9 +33,12 @@ def query(session, section, name=""):
         record=session.model_context.compaction or {}
         return {"session":session.session_id, "text":record.get("summary","")}
     if section == "trajectory":
+        from ..llm import usage_log
         ctx=session.model_context
+        activity=usage_log.session_activity(session.session_id)
         return {"session":session.session_id, "workspace":str(session.workspace),
-                "records":session.trajectory_records(), "usage":session.request_usage(), "turns":session.trace_turn,
+                "records":session.trajectory_records(activity=activity),
+                "usage":session.request_usage(totals=activity[0] if activity else None), "turns":session.trace_turn,
                 "chars":ctx.history_chars(session.history), "threshold":ctx.trim_at}
     if section == "context":
         from . import instruction_files, planner
@@ -76,7 +79,32 @@ def query(session, section, name=""):
         from .diagnostics import report
         return report(session.workspace)
     if section == "tools" and name in registry.names():
-        return {"text": registry.describe(name)}
+        return {"text": registry.describe(name), "name": name}
+    if section == "tool_status":
+        import importlib.util
+        import shutil
+        from ..tools.categories import catalog
+        from . import environment
+        mode = environment.current()["mode"]
+        commands = set(environment.current()["commands"])
+        availability = {}
+        for group in catalog():
+            for tool in group["tools"]:
+                name = tool["name"]
+                if tool.get("kind") == "preview":
+                    availability[name] = True
+                elif name == "tbtools-plugin":
+                    from oggi.plugins.tbtools_plugins import runtime
+                    availability[name] = runtime() is not None
+                elif name in registry.EXTERNAL:
+                    availability[name] = bool(shutil.which(name))
+                elif mode == "conda":
+                    availability[name] = name in commands
+                elif name == "figure":
+                    availability[name] = importlib.util.find_spec("matplotlib") is not None
+                else:
+                    availability[name] = True
+        return {"mode": mode, "available": availability}
     if section == "skills":
         return {"text": skills.describe(name)} if name else {"items": sorted(skills.catalog())}
     if section == "mcp":

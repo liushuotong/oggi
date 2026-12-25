@@ -785,7 +785,7 @@ class Cycle:
             editorial=publication.prepare(self) if has_editorial else {}
         return dict(request=j["goal"],editorial=editorial,project_file_counts_only=j.get("inventory",{}),conversation=j["history"],
                     sources=[{k:v for k,v in s.items() if k!="text" or "table" not in s} for s in j["sources"]],
-                    references=j["references"])
+                    references=j["references"], workflow_run=j.get("workflow_run"))
         if "brief.query" not in j.get("step_states",{}):
             self.mark_step("brief.query","skipped","沿用已确定的公开检索词或离线模式")
 
@@ -1158,6 +1158,12 @@ def _prepare_start(session, message, data):
              visual_files=image_paths,discovery=discovery,
              cache={},round=1,events=[],files=[],elapsed=0,tokens=0,unknown=0,calls=0,results=[],additions=[],
              stage="流程草案",models=[],**limits(goal))
+    if data.get("workflow_id"):
+        from ..agents.desktop_workflow import templates, workflow_steps
+        workflow = next((w for w in templates({})["items"] if w["id"]==data["workflow_id"]), None)
+        if workflow is None:
+            raise ValueError("所选工作流已移除。")
+        job["workflow"] = {"name": workflow["name"], "steps": workflow_steps(workflow["nodes"])}
     resolve_job_limits(job,data,goal,discovery)
     job.setdefault("question_batches",None)
     routes=desktop._routes(session,options)
@@ -1177,6 +1183,8 @@ def create_draft(session, data):
     job,notice=_prepare_start(session,message,data)
     if notice:
         raise ValueError(notice)
+    if job.get("workflow"):
+        _check_workflow(session, job)
     job["approval_token"]=pipeline.plan_token(job,session.workspace)
     public=pipeline.save_draft(job)
     return {**pipeline.catalog_payload(session.workspace),"action":"draft","active_draft":public}
@@ -1205,6 +1213,8 @@ def approve_draft(session, data, message=None):
         recent=next((x for x in history(root) if x["session"]==session.session_id),None)
         if recent and recent["state"] in ("paused","running","failed"):
             raise ValueError("已有未结束的研究。请先继续或取消现有研究，再批准新草案。")
+        if job.get("workflow"):
+            _check_workflow(session, job)
         job["state"]="approved"
         job["approved_visual_digests"]=images
         pipeline.save_draft(job)
@@ -1232,7 +1242,7 @@ def handle(session,message,data):
         if notice:
             session.say(notice)
             return True
-        if plan_only:
+        if plan_only or job.get("workflow"):
             job["approval_token"]=pipeline.plan_token(job,root)
             public=pipeline.save_draft(job)
             session.emit("research_plan_draft",public)
@@ -1276,6 +1286,69 @@ def handle(session,message,data):
     return _execute(session,job,message)
 
 
+def _check_workflow(session, job):
+    from ..analysis_dag.readiness import inspect_plan
+    from ..execution.executor import safe_detail
+    steps = job["workflow"]["steps"]
+    if any(s["tool"] in {"research", "mcp"} for s in steps):
+        raise ValueError("科研工作流只接受分析步骤。")
+    for step in steps:
+        for name in [*step["outputs"], step.get("stdout")]:
+            if name and not (session.workspace / name).resolve().is_relative_to(session.workspace.resolve()):
+                raise ValueError("工作流产物须位于当前工作区。")
+    session.permission_policy.require_plan(steps)
+    report = inspect_plan(steps, session.workspace)
+    if report["issues"]:
+        raise ValueError(safe_detail(report["issues"][0]["message"]))
+
+
+def _run_workflow(session, cycle):
+    from ..execution.executor import execute
+    job = cycle.job
+    workflow = job.get("workflow")
+    if not workflow:
+        return
+    previous = job.get("workflow_run")
+    if previous:
+        if previous["status"]=="completed":
+            return
+        raise pipeline.StepConstraintError("工作流上次未完成，请核对已有产物后新建研究。")
+    _check_workflow(session, job)
+    cycle.check()
+    job["workflow_run"] = {"status":"running", "name":workflow["name"]}
+    cycle.event("运行分析工作流", workflow["name"])
+    manifest, record = execute(workflow["steps"], session.workspace, session.cancel,
+                               lambda text: session.emit("progress_delta", {"message": text}))
+    outputs = list(dict.fromkeys(name for item in record["steps"] if item["status"]=="completed"
+                                 for name in [*item["outputs"], item.get("stdout")] if name))
+    job["workflow_run"].update(status=record["status"], manifest=str(manifest.relative_to(session.workspace)),
+                               outputs=outputs)
+    if record["status"]!="completed":
+        cycle.event("分析工作流运行结果", record["status"])
+        raise pipeline.StepConstraintError("工作流未完成，请查看运行记录："+str(manifest))
+    if not job.get("discovery"):
+        sources = job["sources"]
+        known = {row["name"] for row in sources}
+        size = sum(len(row["text"].encode()) for row in sources)
+        for name in outputs:
+            if len(sources) >= 8 or size >= 96000:
+                break
+            try:
+                file = desktop._file(session.workspace, name)
+                relative = file.relative_to(session.workspace.resolve()).as_posix()
+                if relative in known or file.suffix.lower() not in desktop._TEXT or file.stat().st_size > 96000-size:
+                    continue
+                session.permission_policy.require("read", relative)
+                loaded = _sources(session.workspace, "", {"files": [relative]})[0]
+                loaded["id"] = f"S{len(sources)+1}"
+            except (OSError, ValueError):
+                continue
+            size += len(loaded["text"].encode())
+            known.add(relative)
+            sources.append(loaded)
+    cycle.event("分析工作流运行结果", record["status"])
+
+
 def _execute(session,job,message,*,approved_bundles=None):
     root=session.workspace
     session.permission_policy.require("execute","research",approved=True)
@@ -1289,6 +1362,7 @@ def _execute(session,job,message,*,approved_bundles=None):
     try:
         try:
             cycle=Cycle(session,job,approved_bundles=approved_bundles)
+            _run_workflow(session, cycle)
             status,reason=cycle.run()
         except InterruptedError as exc:
             if session.cancel.is_set():

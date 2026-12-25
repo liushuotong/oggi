@@ -115,6 +115,8 @@ class ModelContext:
         self.guidance_bytes = 0
         self.schema_bytes = 0
         self.last_usage = None
+        self._row_bytes_cache = {}
+        self._compactable_cache = None
         self.committed_state = {}
         self.next_state = {}
 
@@ -142,7 +144,16 @@ class ModelContext:
     def compactable(self, history):
         if not history or self.compaction and self.compaction["through"] == len(history):
             return False
-        return _size(self._local_rows(history)) < self.history_chars(history)
+        compaction = self.compaction or {}
+        key = (id(history), len(history), id(history[-1]), self._window_start(history), len(self.turns),
+               self.turns[-1][0] if self.turns else 0, compaction.get("through"),
+               compaction.get("summary_end"), compaction.get("summary"))
+        cached = self._compactable_cache
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        result = _size(self._local_rows(history)) < self.history_chars(history)
+        self._compactable_cache = (key, result)
+        return result
 
     def compact(self, history, *, automatic=False, summarize=None):
         if not self.compactable(history):
@@ -328,7 +339,21 @@ class ModelContext:
     def details(self, history, *, prompt=None, schema_bytes=None):
         # Report the actual local history threshold separately from model token estimates.
         turns=self.turns.copy()
-        rows=[m for _,turn in turns for m in turn]+self.pending.copy() if turns else _recent(history)
+        rows=[]
+        if turns:
+            live={id(turn) for _,turn in turns}
+            self._row_bytes_cache={k:v for k,v in self._row_bytes_cache.items() if k in live}
+            for _,turn in turns:
+                cached_turn=self._row_bytes_cache.get(id(turn))
+                if cached_turn is None:
+                    entries=[(m,len(json.dumps(m.get("_replay") or m,ensure_ascii=False).encode("utf8"))) for m in turn]
+                    self._row_bytes_cache[id(turn)]=(turn,entries)
+                else:
+                    entries=cached_turn[1]
+                rows.extend(entries)
+            rows.extend((m,len(json.dumps(m.get("_replay") or m,ensure_ascii=False).encode("utf8"))) for m in self.pending)
+        else:
+            rows=[(m,len(json.dumps(m.get("_replay") or m,ensure_ascii=False).encode("utf8"))) for m in _recent(history)]
         prompt_bytes, guidance_bytes = self.prompt_bytes, self.guidance_bytes
         if prompt is not None:
             prompt_bytes = len(prompt.encode())
@@ -342,7 +367,7 @@ class ModelContext:
                     skills=index_bytes,mcp=0,summary=0)
         calls={}
         prev="tools"
-        for index,m in enumerate(rows):
+        for index,(m,byte_len) in enumerate(rows):
             content=m.get("content") or ""
             group="messages"
             if index==0 and self.compaction and self.compaction.get("summary") and content.startswith('{"historical_summary":'):
@@ -366,7 +391,7 @@ class ModelContext:
                         calls[call.get("id")]=group
             # Replays replace the ordinary fields on the wire. Counting both
             # inflates tool use on clients that provide replay metadata.
-            groups[group]+=len(json.dumps(m.get("_replay") or m,ensure_ascii=False).encode("utf8"))
+            groups[group]+=byte_len
         return {"estimated":{k:(v+2)//3 for k,v in groups.items()},
                 "chars":self.history_chars(history),"threshold":self.trim_at,
                 "compaction":({**self.compaction,"summary":bool(self.compaction.get("summary"))}

@@ -177,6 +177,41 @@ def last_input(session_id, model, provider):
         return None
 
 
+_SESSION_TOTALS_SQL = (
+    "SELECT count(*) AS requests, "
+    "coalesce(sum(CASE WHEN cached IS NOT NULL AND uncached IS NOT NULL THEN cached END),0) AS hit, "
+    "coalesce(sum(CASE WHEN cached IS NOT NULL AND uncached IS NOT NULL THEN uncached END),0) AS miss, "
+    "count(CASE WHEN cached IS NOT NULL AND uncached IS NOT NULL THEN 1 END) AS measured "
+    "FROM requests WHERE session=?"
+)
+_COLUMNS_CACHE = {}
+
+
+def _columns(db, file):
+    key = (str(file), file.stat().st_ino)
+    columns = _COLUMNS_CACHE.get(key)
+    if columns is None:
+        columns = {row[0] for row in db.execute("PRAGMA table_info(requests)")}
+        if len(_COLUMNS_CACHE) >= 8:
+            _COLUMNS_CACHE.clear()
+        _COLUMNS_CACHE[key] = columns
+    return columns
+
+
+def session_totals(session_id):
+    """Return only the session cache totals without fetching request rows."""
+    file = _file()
+    if not file.is_file() or file.is_symlink():
+        return None
+    try:
+        with closing(sqlite3.connect(file.resolve().as_uri()+"?mode=ro", uri=True, timeout=.5)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute(_SESSION_TOTALS_SQL, (_session(session_id),)).fetchone()
+            return dict(row) if row is not None else None
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        return None
+
+
 def session_activity(session_id, limit=400):
     """Read measured usage and request rows from the durable accounting log."""
     file = _file()
@@ -186,15 +221,11 @@ def session_activity(session_id, limit=400):
         with closing(sqlite3.connect(file.resolve().as_uri()+"?mode=ro", uri=True, timeout=.5)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
-            columns = {row[1] for row in db.execute("PRAGMA table_info(requests)")}
+            columns = _columns(db, file)
             extras = ", ".join(name if name in columns else f"NULL AS {name}"
                                for name in ("purpose", "turn", "started_ms"))
             session = _session(session_id)
-            totals = db.execute("SELECT count(*) AS requests, "
-                "coalesce(sum(CASE WHEN cached IS NOT NULL AND uncached IS NOT NULL THEN cached END),0) AS hit, "
-                "coalesce(sum(CASE WHEN cached IS NOT NULL AND uncached IS NOT NULL THEN uncached END),0) AS miss, "
-                "count(CASE WHEN cached IS NOT NULL AND uncached IS NOT NULL THEN 1 END) AS measured "
-                "FROM requests WHERE session=?", (session,)).fetchone()
+            totals = db.execute(_SESSION_TOTALS_SQL, (session,)).fetchone()
             rows = db.execute("SELECT rowid,time,provider,model,success,input,output,cached,uncached,latency_ms,"+extras+
                               " FROM requests WHERE session=? ORDER BY rowid DESC LIMIT ?", (session,limit)).fetchall()
             records = []

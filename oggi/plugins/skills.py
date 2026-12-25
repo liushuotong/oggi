@@ -345,6 +345,17 @@ def manage(data):
     elif action=="mcp":
         from .mcp_config import import_servers
         result["servers"]=import_servers(value)
+    elif action in ("mcp_list", "mcp_enable", "mcp_disable", "mcp_remove"):
+        from . import mcp_config
+        if action == "mcp_enable":
+            mcp_config.set_server_enabled(value, True)
+        elif action == "mcp_disable":
+            mcp_config.set_server_enabled(value, False)
+        elif action == "mcp_remove":
+            mcp_config.remove_server(value)
+        result["mcp"] = mcp_config.all_servers()
+        result["mcpAction"] = action
+        result["mcpTarget"] = value
     elif action=="remove":
         remove(value)
         result["removed"]=value

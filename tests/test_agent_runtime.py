@@ -43,6 +43,10 @@ class RuntimeStoreTests(unittest.TestCase):
         self.assertEqual(self.store.ack(["message-one"], "someone-else"), 0)
         self.assertEqual(self.store.ack(["message-one"], self.session), 1)
         self.assertEqual(self.store.inbox(self.session, unread_only=True), [])
+        self.assertNotIn("messages", self.store.sync(after=0, recipient=self.session, include_messages=False))
+        other = self.store.send("b" * 32, "other", session=self.session)
+        self.assertEqual(self.store.unread_counts()[ "b" * 32 ], 1)
+        self.assertEqual(self.store.unread_counts().get(self.session, 0), 0)
 
     def test_concurrent_event_writers_keep_unique_cursors(self):
         barrier = threading.Barrier(4)

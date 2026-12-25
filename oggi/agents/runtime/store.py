@@ -149,6 +149,9 @@ class RuntimeStore:
         try:
             yield db
             db.commit()
+        except Exception:
+            db.rollback()
+            raise
         finally:
             db.close()
 
@@ -215,6 +218,11 @@ class RuntimeStore:
             return db.execute("SELECT count(*) FROM inbox WHERE recipient=? AND read_ms IS NULL",
                               (_id(recipient, "recipient"),)).fetchone()[0]
 
+    def unread_counts(self):
+        with self._db() as db:
+            rows = db.execute("SELECT recipient, count(*) FROM inbox WHERE read_ms IS NULL GROUP BY recipient").fetchall()
+        return {row[0]: row[1] for row in rows}
+
     def ack_all(self, recipient):
         with self._db() as db:
             cur = db.execute("UPDATE inbox SET read_ms=? WHERE recipient=? AND read_ms IS NULL",
@@ -233,11 +241,25 @@ class RuntimeStore:
                              (_now(), _id(recipient, "recipient"), *ids))
         return cur.rowcount
 
-    def sync(self, *, after=0, recipient, limit=100):
-        events = self.events(after=after, session=recipient, limit=limit)
-        cursor = events[-1]["seq"] if events else after
-        return {"events": events, "cursor": cursor, "unread": self.unread_count(recipient),
-                "messages": self.inbox(recipient, unread_only=True, limit=100)}
+    def sync(self, *, after=0, recipient, limit=100, include_messages=True):
+        recipient = _id(recipient, "recipient")
+        if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("Invalid event cursor.")
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM events WHERE seq>? AND session=? ORDER BY seq LIMIT ?",
+                              (after, recipient, limit)).fetchall()
+            unread = db.execute("SELECT count(*) FROM inbox WHERE recipient=? AND read_ms IS NULL",
+                                (recipient,)).fetchone()[0]
+            messages = None
+            if include_messages:
+                messages = [_row(row) for row in db.execute(
+                    "SELECT * FROM inbox WHERE recipient=? AND read_ms IS NULL ORDER BY created_ms DESC, message_id DESC LIMIT ?",
+                    (recipient, 100)).fetchall()]
+        events = [{**_row(row), "payload": json.loads(row["payload"])} for row in rows]
+        result = {"events": events, "cursor": events[-1]["seq"] if events else after, "unread": unread}
+        if include_messages:
+            result["messages"] = messages
+        return result
 
     def get_metadata(self, key, default=None):
         key = _id(key, "metadata key")
@@ -347,10 +369,15 @@ class RuntimeStore:
         if type(stamp) is not int or type(lease_ms) is not int or lease_ms < 1000:
             raise ValueError("Invalid agent lease.")
         with self._db() as db:
+            stale = db.execute(
+                "SELECT count(*) FROM agents WHERE status IN ('queued','running') "
+                "AND (owner='' OR heartbeat_ms=0 OR heartbeat_ms<=?)", (stamp - lease_ms,)).fetchone()[0]
+            if not stale:
+                return 0
             cur = db.execute("UPDATE agents SET status='paused',error=?,owner='',heartbeat_ms=0,updated_ms=? "
                              "WHERE status IN ('queued','running') AND (owner='' OR heartbeat_ms=0 OR heartbeat_ms<=?)",
                              ("进程失联，等待恢复", stamp, stamp - lease_ms))
-        return cur.rowcount
+            return cur.rowcount
 
     def create_goal(self, objective, criterion, *, session, turn_limit=None, goal_id=None, machine_checks=None):
         objective = _text(objective, "goal objective", 8000)

@@ -2,6 +2,7 @@
 import json
 import os
 import queue
+from functools import lru_cache
 from pathlib import Path
 import subprocess
 import sys
@@ -405,8 +406,13 @@ def _tool(allowed, suggest):
     return tool
 
 
+@lru_cache(maxsize=64)
+def _schema_size(allowed_key, suggest):
+    return len(json.dumps(_tool(list(allowed_key), suggest)).encode())
+
+
 def schema_size(allowed, suggest):
-    return len(json.dumps(_tool(allowed, suggest)).encode())
+    return _schema_size(tuple(allowed), bool(suggest))
 
 
 def complete(api, model, messages):

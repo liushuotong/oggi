@@ -214,6 +214,30 @@ class RuntimeIntegrationTests(unittest.TestCase):
         self.assertIn("check the alternative explanation", payload)
         self.assertEqual(session.runtime.inbox(agent["id"], unread_only=True), [])
 
+    def test_settings_inbox_opens_and_marks_other_chat_without_switching(self):
+        from oggi.agents.agents import checkpoint
+
+        first = Session(self.root, lambda *_: None, mode="api")
+        first.say("Saved question", "user")
+        checkpoint.autosave(first)
+        current = Session(self.root, lambda *_: None, mode="api")
+        store = current.runtime
+        for chat, body in ((first.session_id, "Old report"), (current.session_id, "Current report")):
+            store.send(chat, body, session=chat, sender="worker", kind="report")
+        base = {"session": current.session_id, "workspace": str(self.root)}
+        listing = runtime_handle(current, dict(base, action="inbox_list"))
+        self.assertEqual({row["id"]: row["unread"] for row in listing["chats"]},
+                         {first.session_id: 1, current.session_id: 1})
+        opened = runtime_handle(current, dict(base, action="inbox_open", chat=first.session_id))
+        self.assertEqual([row["body"] for row in opened["messages"]], ["Old report"])
+        self.assertEqual(store.unread_count(first.session_id), 1)
+        runtime_handle(current, dict(base, action="inbox_ack", chat=first.session_id))
+        self.assertEqual(store.unread_count(first.session_id), 0)
+        self.assertEqual(store.unread_count(current.session_id), 1)
+        self.assertEqual(current.session_id, base["session"])
+        with self.assertRaisesRegex(ValueError, "工作区"):
+            runtime_handle(current, dict(base, action="inbox_open", chat="0" * 32))
+
     def test_bridge_controls_permissions_goal_and_disconnect_sync(self):
         process = subprocess.Popen([sys.executable, "-B", "-m", "oggi.agents.tui_bridge", "--startup-config",
                                     json.dumps({"workspace": str(self.root), "provider": "api", "desktop": True})],

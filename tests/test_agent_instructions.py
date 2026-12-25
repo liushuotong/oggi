@@ -80,6 +80,20 @@ class InstructionTests(unittest.TestCase):
         self.assertEqual(instructions.guidance(self.cwd), "")
 
     @patch.object(planner.provider, "completion", return_value="ok")
+    def test_global_memory_is_reloaded_without_entering_chat_history(self, completion):
+        path = instructions.memory_path()
+        path.parent.mkdir()
+        ctx = ModelContext()
+        for workspace, note in ((self.cwd, "First reusable note"), (self.root, "Second reusable note")):
+            path.write_text(note, encoding="utf-8")
+            planner.converse("question", [], [], workspace, "test", None, threading.Event(),
+                             api={"base_url": "https://example.invalid"}, context=ctx)
+            self.assertIn(note, completion.call_args.args[1][0]["content"])
+            self.assertNotIn(note, str(ctx.turns))
+        path.write_text("API_KEY=example_placeholder")
+        self.assertEqual(instructions.memory_guidance(), "")
+
+    @patch.object(planner.provider, "completion", return_value="ok")
     def test_refresh_each_turn(self, completion):
         ctx = ModelContext()
         for text in ("first preference", "second preference"):

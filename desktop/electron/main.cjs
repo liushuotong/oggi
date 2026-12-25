@@ -62,7 +62,7 @@ ipcMain.handle('request',async(e,name,a,b)=>{
  if(!trusted(e))throw Error('Invalid frame')
  const io=fs.promises
  switch(name){
- case 'start':start();send('refresh_state');return {home,cwd,prefs:{...prefs,dark:prefs.dark??nativeTheme.shouldUseDarkColors},catalog:JSON.parse(fs.readFileSync(p.join(__dirname,'build/catalog.json')))}
+ case 'start':start();send('refresh_state');return {home,cwd,prefs:{...prefs,dark:prefs.dark??'auto'},catalog:JSON.parse(fs.readFileSync(p.join(__dirname,'build/catalog.json')))}
  case 'copyText':{
   // Write-only IPC for the trusted app frame. Never expose clipboard reads.
   if(typeof a!=='string'||!a.length||a.includes('\0'))throw Error('Invalid clipboard text')
@@ -75,7 +75,7 @@ ipcMain.handle('request',async(e,name,a,b)=>{
   await shell.openExternal(url.href);return
  }
  case 'save':
-  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','modelCompact','contextWindows','connectionOrder','suggestions'])if(key in a)prefs[key]=a[key]
+  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth'])if(key in a)prefs[key]=a[key]
   await io.mkdir(p.dirname(cfg),{recursive:true,mode:0o700});fs.writeFileSync(cfg+'.next',JSON.stringify(prefs),{mode:0o600});fs.renameSync(cfg+'.next',cfg);return
  case 'dir':{
   const path=dirPath(a||cwd)
@@ -116,9 +116,23 @@ ipcMain.handle('request',async(e,name,a,b)=>{
   try{const buf=Buffer.alloc(256*1024);const {bytesRead}=await fd.read(buf);return buf.subarray(0,bytesRead).toString('utf8')}finally{await fd.close()}
  }
  case 'instructions':{
-   const file=dirPath(a)
-   if(p.basename(file)!=='AGENTS.md'||(fs.existsSync(file)&&(fs.lstatSync(file).isSymbolicLink()||fs.statSync(file).size>=262144)))throw Error('Cannot edit this file')
-   await io.mkdir(p.dirname(file),{recursive:true});await io.writeFile(file,b);return
+   if(!a||!['project','global','memory'].includes(a.scope))throw Error('Invalid instruction scope')
+   const project=a.scope==='project'?await io.realpath(a.project):null
+   if(project&&!(await io.stat(project)).isDirectory())throw Error('Choose a project directory')
+   const folder=project||p.dirname(cfg)
+   const file=a.scope==='memory'?p.join(folder,'memory','MEMORY.md'):p.join(folder,'AGENTS.md')
+   const limit=a.scope==='memory'?8192:32768
+   if(a.scope==='memory'&&fs.lstatSync(p.dirname(file),{throwIfNoEntry:false})?.isSymbolicLink())throw Error('Cannot use a linked memory folder')
+   const stat=fs.lstatSync(file,{throwIfNoEntry:false})
+   if(stat&&(!stat.isFile()||stat.size>limit))throw Error('Instruction file is linked, oversized or unavailable')
+   if(b===undefined)return {path:file,text:stat?await io.readFile(file,'utf8'):''}
+   if(typeof b!=='string'||b.includes('\0')||Buffer.byteLength(b)>limit)throw Error('Instruction text exceeds the allowed size or contains invalid characters')
+   await io.mkdir(p.dirname(file),{recursive:true,mode:0o700})
+   const temp=await io.mkdtemp(p.join(p.dirname(file),'.oggi-edit-'))
+   const staged=p.join(temp,'document')
+   try{await io.writeFile(staged,b,{mode:stat?stat.mode&0o777:0o600});await io.rename(staged,file)}
+   finally{await io.unlink(staged).catch(()=>{});await io.rmdir(temp)}
+   return {path:file,text:b}
  }
  case 'export':{
    const file=p.join(cwd,'workflow-'+Date.now()+'.json')
@@ -149,7 +163,7 @@ if(!app.requestSingleInstanceLock())app.quit()
 app.on('second-instance',()=>{window?.show();window?.focus()})
 app.whenReady().then(()=>{
  session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false))
- window=new BrowserWindow({width:1190,height:802,minWidth:880,minHeight:610,backgroundColor:prefs.dark===false?'#ffffff':'#191919',
+ window=new BrowserWindow({width:1190,height:802,minWidth:880,minHeight:610,backgroundColor:(typeof prefs.dark==='boolean'?prefs.dark:nativeTheme.shouldUseDarkColors)?'#191919':'#ffffff',
  title:'oggi',titleBarStyle:mac?'hiddenInset':'default',trafficLightPosition:mac?{x:16,y:15}:undefined,autoHideMenuBar:true,
  webPreferences:{preload:p.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}})
  window.webContents.on('will-navigate',e=>e.preventDefault())

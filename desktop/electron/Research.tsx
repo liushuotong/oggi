@@ -79,7 +79,7 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
   ['draft',FileText,t('论文草稿','Manuscript')],
   ['review',ClipboardCheck,t('稿件审阅','Review')]
  ]
- const draft={action:'auto',question:'',reviewers:[],parallel:true,files:[],history:false,run:'',data:'',query:'',limit:3,minutes:30,budget:null,question_batches:2,language:t('zh','en'),...a.researchDrafts?.[a.sid]}
+ const draft={action:'auto',question:'',reviewers:[],parallel:true,files:[],history:false,run:'',data:'',query:'',limit:3,minutes:30,budget:null,question_batches:2,workflow_id:'',language:t('zh','en'),...a.researchDrafts?.[a.sid]}
  const change=patch=>update({...draft,...patch})
  const [replace,Replace]=useState(false)
  const [reason,Reason]=useState('')
@@ -114,9 +114,9 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
   sendTask({...draft,author,parallel:team.length>2&&draft.parallel,run:hasRun?draft.run:'',replace,message})
  }
  const refresh=()=>info('research')
- useEffect(()=>{refresh();send('desktop_profiles');info('research_pipeline')},[a.cwd,a.sid])
+ useEffect(()=>{refresh();send('desktop_profiles');send('desktop_workflows',{action:'list'});info('research_pipeline')},[a.cwd,a.sid])
  const pstats=a.info.research_pipeline?.workspace===a.cwd?a.info.research_pipeline.stats:null
- const canAuto=!!(draft.question.trim()||draft.files.length||hasRun)&&!duplicate&&!missing
+ const canAuto=!!(draft.question.trim()||draft.files.length||hasRun||draft.workflow_id)&&!duplicate&&!missing
  const openDraftApproval=async()=>{
   setDraftBusy(true);setDraftErr('')
   try{
@@ -147,7 +147,7 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
      <textarea rows={5} value={draft.question} maxLength={4000} onChange={e=>change({question:e.target.value})}
        placeholder={auto?t('研究方向、参考论文、目标期刊或迭代轮数。选择材料后可留空。','Topic, journal, papers or round limit. Optional with sources.'):test?t('描述预测目标、比较对象和预期差异','Describe the outcome and comparison'):draft.action==='review'?t('例如，检查结论是否超出了数据能支持的范围','Check which claims exceed the evidence'):t('描述你希望回答的问题，或指定要撰写的章节','Describe your research question or the sections to write')}/>
      {test?<><label>{t('检索词','Search terms')}<input className="grow" value={draft.query} placeholder={t('可选，英文关键词','Optional English keywords')} onChange={e=>change({query:e.target.value})}/></label>
-      <button className="outline" onClick={add}><FilePlus2/>{filename(draft.data)||t('选择项目数据表','Select project table')}</button>
+      <button className="outline selfStart" onClick={add}><FilePlus2/>{filename(draft.data)||t('选择项目数据表','Select project table')}</button>
       <small>{t('需要 CSV 或 TSV，包含 40–4000 行完整且独立的观测。研究引擎使用单独配置的作者和审阅模型。','Use CSV or TSV with 40–4,000 complete independent observations. The research engine uses separately configured author and reviewer models.')}</small>
       {state.configured===false&&<small>{t('未找到 research.json。可先用当前对话模型完成研究设计。','No research.json found. Study design is available with the current model.')}</small>}
      </>:<>
@@ -170,6 +170,7 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
        {pstats&&<small className="muted">{pstats.steps_with_skills} {t('步已绑技能 · ','bound · ')}{pstats.steps_customized} {t('步自定义','custom')}</small>}
        <button type="button" onClick={()=>openPipeline&&openPipeline('')}><Workflow/>{t('查看流程 / 编辑 Skills','Flow & skills')}</button>
       </div>
+      <label>{t('分析工作流','Analysis workflow')}<select aria-label={t('分析工作流','Analysis workflow')} value={draft.workflow_id} onChange={e=>change({workflow_id:e.target.value})}><option value="">{t('不附加工作流','No workflow')}</option>{(a.workflows||[]).map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
       <small>{t('每个小步骤都有独立的技能与硬校验入口。推荐先生成流程草案，在流程图上逐项确认后再批准执行。','Every substep has its own skill and hard-check settings. Generate a draft to review and approve before execution.')}</small>
      </div>}
      {auto&&draftErr&&<div className="ppError" role="alert">{draftErr}</div>}
@@ -178,7 +179,7 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
      {auto?<>
       <button className="primary" onClick={openDraftApproval} disabled={locked||draftBusy||!canAuto}>
        {draftBusy?t('正在生成流程草案…','Building draft…'):t('预览流程并审批','Preview flow & approve')}<ArrowUpRight/></button>
-      <button className="outline" onClick={start} disabled={locked||draftBusy||!canAuto} title={t('按当前项目默认流程配置立即执行，不经过草案审批','Run immediately without draft approval')}>
+      <button className="outline" onClick={start} disabled={locked||draftBusy||!canAuto||!!draft.workflow_id} title={t('按当前项目默认流程配置立即执行，不经过草案审批','Run immediately without draft approval')}>
        {t('直接启动自主研究','Start research now')}</button>
      </>:<button className="primary" onClick={start} disabled={locked||(!draft.question.trim()&&!(auto&&(draft.files.length||hasRun)))||(test?(!draft.data||!state.configured||hasPlan&&!replace):!canWrite||duplicate||missing)}>
       {test?t('在项目对话中预览计划','Preview in project chat'):t('在项目对话中生成','Generate in project chat')+' · '+(team.length===1?1:team.length+1)+t(' 次调用',' calls')}<ArrowUpRight/></button>}

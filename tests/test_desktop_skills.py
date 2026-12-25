@@ -94,3 +94,29 @@ class SkillManagement(unittest.TestCase):
             file.write_text(json.dumps({"mcpServers":{"other":{"command":"demo","env":{"key":"secret"}}}}))
             with self.assertRaises(ValueError):
                 skills.manage(dict(action="mcp",value=str(file)))
+
+    def test_mcp_list_toggle_and_remove_preserve_disabled_rows(self):
+        from oggi.plugins import mcp_config
+        target=self.root/"mcp.json"
+        target.write_text(json.dumps({"mcpServers":{
+            "on":{"command":"server-on","args":["--flag"]},
+            "off":{"url":"https://example.org/mcp?secret=hidden","enabled":False},
+        }}))
+        with patch.dict(os.environ,{"OGGI_MCP_CONFIG":str(target)}):
+            initial=skills.manage(dict(action="mcp_list"))["mcp"]
+            self.assertTrue(initial["editable"])
+            rows={row["name"]:row for row in initial["servers"]}
+            self.assertTrue(rows["on"]["enabled"])
+            self.assertFalse(rows["off"]["enabled"])
+            self.assertEqual(rows["off"]["detail"],"https://example.org")
+            self.assertNotIn("secret",json.dumps(initial))
+            enabled=skills.manage(dict(action="mcp_enable",value="off"))["mcp"]
+            self.assertTrue(all(row["enabled"] for row in enabled["servers"]))
+            self.assertIn("off",mcp_config.servers())
+            disabled=skills.manage(dict(action="mcp_disable",value="on"))["mcp"]
+            self.assertNotIn("on",mcp_config.servers())
+            self.assertFalse({row["name"]:row for row in disabled["servers"]}["on"]["enabled"])
+            removed=skills.manage(dict(action="mcp_remove",value="off"))["mcp"]
+            self.assertEqual([row["name"] for row in removed["servers"]],["on"])
+            with self.assertRaises(ValueError):
+                skills.manage(dict(action="mcp_remove",value="missing"))

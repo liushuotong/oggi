@@ -135,22 +135,22 @@ class AgentWorkbenchTests(unittest.TestCase):
                 session.review_id = "1"
             session.model_context.model_activity("thought for " + text)
             session.say("reply for " + text)
-            if text == "third":
+            if text == "second":
                 finished.set()
-        def submit(text):
-            return json.dumps({"command_type": "submit_user_turn", "payload": {"message": text}})
+        def submit(text, delivery="queue"):
+            return json.dumps({"command_type": "submit_user_turn", "payload": {"message": text, "delivery": delivery}})
         def inputs():
             yield submit("first")
             self.assertTrue(started.wait(3))
             yield submit("second")
-            yield submit("third")
+            yield submit("third", "next")
             release.set()
             self.assertTrue(finished.wait(3))
         with TemporaryDirectory() as tmp, patch.object(sys, "argv", ["bridge", "--startup-config",
                 json.dumps({"workspace": tmp})]), patch.object(sys, "stdin", inputs()), \
                 patch.object(Session, "turn", turn), contextlib.redirect_stdout(io.StringIO()) as output:
             tui_bridge.main()
-        self.assertEqual(seen, [("first", True), ("second", False), ("third", False)])
+        self.assertEqual(seen, [("first", True), ("third", False), ("second", False)])
         events = [json.loads(line) for line in output.getvalue().splitlines()]
         for i, text in enumerate(("first", "second", "third"), 1):
             own = [e for e in events if e["payload"].get("turn_id") == i]

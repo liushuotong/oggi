@@ -28,6 +28,13 @@ class DesktopDiagnostics(unittest.TestCase):
             self.assertEqual(active["oggi"], oggi.__version__)
             self.assertIn("Active environment", result["text"])
             self.assertIn("当前运行环境", result["zh"])
+            status = desktop_info.query(session, "tool_status")
+            self.assertIn(status["mode"], ("bundled", "conda"))
+            self.assertTrue(status["available"]["newick"])
+            self.assertIsInstance(status["available"]["blastp"], bool)
+            help_row = desktop_info.query(session, "tools", "blastp")
+            self.assertEqual(help_row["name"], "blastp")
+            self.assertIn("text", help_row)
             checks = {p["name"]: p for p in active["packages"]}
             self.assertEqual(checks["oggi"]["status"], "ok")
             self.assertEqual(checks["pyhmmer"]["optional"], sys.platform != "win32")

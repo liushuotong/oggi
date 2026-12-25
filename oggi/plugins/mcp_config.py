@@ -116,3 +116,91 @@ def import_servers(source):
     target.update(entries)
     write_private(path,saved)
     return sorted(entries)
+
+
+def _local_path():
+    from oggi.agents.llm.settings import config_path
+    return Path(os.environ.get("OGGI_MCP_CONFIG") or config_path().with_name("mcp.json")).expanduser()
+
+
+def _read_document(path):
+    text = path.read_text(encoding="utf-8-sig")
+    if path.suffix.lower() == ".toml":
+        data = tomllib.loads(text)
+        return data, data.get("mcp_servers")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        try:
+            import json5
+        except ImportError as exc:
+            raise ValueError("JSON with comments needs the oggi[mcp] extra.") from exc
+        data = json5.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("MCP configuration must be an object.")
+    return data, data.get("mcpServers", data.get("servers"))
+
+
+def all_servers():
+    from urllib.parse import urlsplit
+    path = _local_path()
+    editable = path.suffix.lower() == ".json" and not path.is_symlink()
+    if not path.exists():
+        return {"editable": editable, "path": str(path), "servers": []}
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("MCP configuration must be a regular file.")
+    _, entries = _read_document(path)
+    if not isinstance(entries, dict):
+        raise ValueError("Expected mcpServers, servers or a TOML mcp_servers table.")
+    rows = []
+    for name, spec in entries.items():
+        if not isinstance(spec, dict):
+            continue
+        url = spec.get("url") or spec.get("httpUrl")
+        if url:
+            link = urlsplit(str(url))
+            host = link.hostname or ""
+            if link.port:
+                host += f":{link.port}"
+            detail = f"{link.scheme}://{host}" if host else ""
+        else:
+            command = str(spec.get("command", ""))
+            detail = command + (" …" if spec.get("args") else "")
+        rows.append(dict(name=name, kind="HTTP" if url else "stdio", detail=detail,
+                         enabled=not bool(spec.get("disabled") or spec.get("enabled") is False),
+                         editable=editable))
+    rows.sort(key=lambda row: row["name"].casefold())
+    return {"editable": editable, "path": str(path), "servers": rows}
+
+
+def _mutate_servers(action, name, enabled=True):
+    path = _local_path()
+    if path.suffix.lower() != ".json" or path.is_symlink() or not path.is_file():
+        raise ValueError("Only a local JSON MCP configuration can be edited here.")
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError:
+        raise ValueError("MCP JSON 无法解析，原配置未改动。") from None
+    if not isinstance(saved, dict):
+        raise ValueError("MCP configuration must be an object.")
+    key = "mcpServers" if "mcpServers" in saved or "servers" not in saved else "servers"
+    target = saved.get(key)
+    if not isinstance(target, dict) or not isinstance(name, str) or name not in target or not isinstance(target[name], dict):
+        raise ValueError("找不到该 MCP 服务。")
+    if action == "remove":
+        target.pop(name)
+    elif enabled:
+        target[name].pop("disabled", None)
+        target[name].pop("enabled", None)
+    else:
+        target[name]["enabled"] = False
+    from oggi.agents.llm.settings import write_private
+    write_private(path, saved)
+
+
+def remove_server(name):
+    _mutate_servers("remove", name)
+
+
+def set_server_enabled(name, enabled):
+    _mutate_servers("toggle", name, enabled=bool(enabled))

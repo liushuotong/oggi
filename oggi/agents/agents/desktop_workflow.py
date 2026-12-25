@@ -5,6 +5,7 @@ from uuid import uuid4
 from pathlib import Path
 import shutil
 import shlex
+import subprocess
 
 from . import checkpoint
 from ..tools import registry
@@ -53,13 +54,22 @@ def workflow_nodes(raw):
         graph.append(row)
         if not isinstance(row["id"],str) or row["id"]!=row["id"].strip():
             raise ValueError("Invalid step ID.")
-        actions[row["id"]] = dict(tool=tool,args=args)
+        files = {k: node.get(k, []) for k in ("inputs", "outputs")}
+        if any(not isinstance(v, list) or any(not isinstance(p, str) or not p or "\0" in p for p in v)
+               for v in files.values()):
+            raise ValueError("Invalid workflow files.")
+        stdout = node.get("stdout")
+        if stdout is not None and (not isinstance(stdout, str) or not stdout or "\0" in stdout):
+            raise ValueError("Invalid workflow stdout.")
+        actions[row["id"]] = {"tool": tool, "args": args, **{k:v for k,v in files.items() if v}}
+        if stdout:
+            actions[row["id"]]["stdout"] = stdout
     ordered=validate_graph(dict(nodes=graph,goal="",family="",species=[],inputs=[],
                                 questions=[],reply="template"))["nodes"]
     return [{**row,**actions[row["id"]]} for row in ordered]
 
 
-def templates(data):
+def templates(data, session=None):
     """Local JSON interface for reusable templates, independent of chat history."""
     from ..llm.settings import config_path, write_private
     path=config_path().with_name("desktop-workflows.json")
@@ -74,6 +84,15 @@ def templates(data):
     if identifier and identifier not in store:
         raise ValueError("Workflow not found.")
     result={"action":action}
+    if action=="from_plan":
+        if (session is None or data.get("session")!=session.session_id
+                or data.get("workspace")!=str(session.workspace)):
+            raise ValueError("对话或工作区已切换。")
+        join = subprocess.list2cmdline if os.name=="nt" else shlex.join
+        nodes = [{**item, "id": f"step-{i}", "parents": [f"step-{i-1}"] if i>1 else [],
+                  "title": item["tool"], "detail": display(item)[:1500], "args": join(item["args"])}
+                 for i, item in enumerate(validate(session.steps), 1)]
+        return {**result, "items": list(store.values()), "board": {"nodes": workflow_nodes(nodes)}}
     if action=="save":
         name=data.get("name","").strip()
         if not name or not name.isprintable() or len(name)>100 or data.get("version",1)!=1:
@@ -102,6 +121,14 @@ def split_args(text):
     return shlex.split(text)
 
 
+def workflow_steps(nodes):
+    ordered = workflow_nodes(nodes)
+    if any(not node["tool"] for node in ordered):
+        raise ValueError("Choose a tool for each step or ask AI to prepare a plan.")
+    return validate([step(n["tool"], split_args(n["args"]), n.get("inputs", []), n.get("outputs", []), n.get("stdout"))
+                     for n in ordered])
+
+
 def prepare(session, data, append=False):
     tool=data["tool"]
     workflow=tool.startswith("workflow:")
@@ -111,10 +138,7 @@ def prepare(session, data, append=False):
     if workflow and output:
         raise ValueError("Workflow steps manage their own outputs.")
     if tool=="workflow:custom":
-        nodes=workflow_nodes(data["nodes"])
-        if any(not node["tool"] for node in nodes):
-            raise ValueError("Choose a tool for each step or ask AI to prepare a plan.")
-        candidates=[step(node["tool"],split_args(node["args"])) for node in nodes]
+        candidates=workflow_steps(data["nodes"])
     elif workflow:
         from ..analysis_dag.recipes import recipe
         candidates=recipe([tool.split(":",1)[1], *split_args(data["args"])])

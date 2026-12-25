@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
 
 from .agents import checkpoint
 from .agents.conversation import Session, command_candidates
@@ -52,6 +53,7 @@ def main():
     discoveries = {}
 
     desktop = None
+    last_recovery = [0.0]
 
     def profiles(kind=None, data=None):
         nonlocal desktop
@@ -116,13 +118,36 @@ def main():
             result = {"error": str(exc)}
         emit("desktop_tbtools", result)
 
-    def desktop_info(data):
+    info_lock = threading.Lock()
+    info_pending = {}
+    info_running = set()
+
+    def desktop_info(key):
         from .agents.desktop_info import query
         try:
-            result = query(session, data["section"], data.get("name", ""))
-        except (Exception, SystemExit) as exc:
-            result = {"error": str(exc)}
-        emit("desktop_info", {"request": data["request"], **result})
+            while True:
+                with info_lock:
+                    data = info_pending.pop(key, None)
+                    if data is None:
+                        info_running.discard(key)
+                        return
+                try:
+                    result = query(session, data["section"], data.get("name", ""))
+                except (Exception, SystemExit) as exc:
+                    result = {"error": str(exc)}
+                emit("desktop_info", {"request": data["request"], **result})
+        except Exception:
+            with info_lock:
+                info_running.discard(key)
+
+    def enqueue_info(data):
+        key = data["section"]
+        with info_lock:
+            info_pending[key] = data
+            if key in info_running:
+                return
+            info_running.add(key)
+        threading.Thread(target=desktop_info, args=(key,), daemon=True).start()
 
     def list_models(provider, refresh):
         try:
@@ -222,11 +247,11 @@ def main():
                     active_input = None
                     emit("turn_completed", {})
                     return
-                message, review, turn_id = pending.popleft()
+                message, review, turn_id, _ = pending.popleft()
                 active_input=message.strip()
                 allow_run = review is not None and review == session.review_id
                 session.cancel.clear()
-                emit("queued_input_update", {"count": len(pending)})
+                emit("queued_input_update", {"count": len(pending), "items": [{"id": item[2], "priority": item[3]} for item in pending]})
                 emit("turn_started", {"turn_id": turn_id})
 
     try:
@@ -275,7 +300,7 @@ def main():
                 genomes(data)
             elif kind=="desktop_skills" and gui:
                 try:
-                    if worker is not None and data.get("action") not in ("list","codex"):
+                    if worker is not None and data.get("action") not in ("list","codex","mcp_list"):
                         raise ValueError("请等待当前任务结束。")
                     emit("desktop_skills",skills.manage(data))
                 except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
@@ -283,7 +308,7 @@ def main():
             elif kind == "desktop_tbtools":
                 threading.Thread(target=desktop_tbtools, args=(data, session.workspace), daemon=True).start()
             elif kind == "desktop_info":
-                threading.Thread(target=desktop_info, args=(data,), daemon=True).start()
+                enqueue_info(data)
             elif kind == "desktop_fast":
                 if session.mode=="chatgpt" and session.chatgpt_catalog.get(session.model,{}).get("fast") and data.get("model")==session.model:
                     if data.get("enabled"):session.fast_disabled.discard(session.model)
@@ -365,8 +390,12 @@ def main():
                     after = data.get("after", 0)
                     if type(after) is not int or after < 0:
                         after = 0
-                    recovered = session.runtime.recover_agents()
-                    packet = session.runtime.sync(after=after, recipient=session.session_id)
+                    now = time.monotonic()
+                    recovered = 0
+                    if after == 0 or now - last_recovery[0] >= 10:
+                        recovered = session.runtime.recover_agents()
+                        last_recovery[0] = now
+                    packet = session.runtime.sync(after=after, recipient=session.session_id, include_messages=False)
                     emit("runtime_sync", {**packet, "recovered": recovered,
                                           "workspace": str(session.workspace), "session": session.session_id})
             elif kind == "desktop_history":
@@ -385,7 +414,10 @@ def main():
             elif kind == "desktop_workflows":
                 from .agents.desktop_workflow import templates
                 try:
-                    emit("desktop_workflows",templates(data))
+                    with turns:
+                        if data.get("action")=="from_plan" and worker is not None:
+                            raise ValueError("请等待当前任务完成。")
+                        emit("desktop_workflows",templates(data, session))
                 except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
                     emit("desktop_error",{"message":str(exc)})
             elif kind == "desktop_research_pipeline" and gui:
@@ -583,7 +615,7 @@ def main():
                     emit("transcript_delta", {"turn_id": turn_id, "item": {"role": "user", "text": display}})
                     if worker is not None:
                         job=getattr(session,"research_job",None)
-                        if gui and job and job["state"]=="running":
+                        if gui and job and job["state"]=="running" and data.get("delivery") not in ("queue","next"):
                             action=cycle.intent(message)
                             if action in ("pause","stop"):
                                 session.cancel.set()
@@ -602,8 +634,14 @@ def main():
                                     continue
                                 emit("desktop_error",{"message":"研究正在运行，未执行技能。请暂停研究后再发送。"})
                                 continue
-                        pending.append((message, session.review_id, turn_id))
-                        emit("queued_input_update", {"count": len(pending)})
+                        priority = data.get("delivery")=="next"
+                        item = (message, session.review_id, turn_id, priority)
+                        if priority:
+                            index = next((i for i, entry in enumerate(pending) if not entry[3]), len(pending))
+                            pending.insert(index, item)
+                        else:
+                            pending.append(item)
+                        emit("queued_input_update", {"count": len(pending), "items": [{"id": item[2], "priority": item[3]} for item in pending]})
                     else:
                         session.cancel.clear()
                         emit("turn_started", {"turn_id": turn_id})

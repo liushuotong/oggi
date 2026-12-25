@@ -946,8 +946,16 @@ def plan_token(job, root, *, bundles=None, images=None):
         "question_batches": job.get("question_batches"),
         "pipeline_config": overrides,
         "skill_digests": skill_sig,
+        **({"workflow": job["workflow"]} if job.get("workflow") else {}),
     }
     return sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _workflow_summary(workflow):
+    if workflow:
+        from ..analysis_dag.plan import display
+        return {"name":workflow["name"], "commands":[display(step) for step in workflow["steps"]]}
+    return None
 
 
 def public_draft(job, root):
@@ -955,6 +963,7 @@ def public_draft(job, root):
     return {
         "draft_id": job["id"], "session": job["session"], "workspace": job["workspace"],
         "goal": job["goal"], "discovery": bool(job.get("discovery")),
+        "workflow": _workflow_summary(job.get("workflow")),
         "limit": job["limit"], "minutes": job["minutes"], "budget": job["budget"],
         "question_batches": job.get("question_batches"),
         "options": job.get("options", {}), "state": job.get("state", "draft"),
