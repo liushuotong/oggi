@@ -1,0 +1,89 @@
+"""One-file native reports. No Java lookup, shell or on-demand builds."""
+
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+from .utilities import _output
+
+
+@dataclass(frozen=True)
+class Report:
+    name: str
+    label: str
+    zh: str
+    summary: str
+    summary_zh: str
+    source: str
+    result: str
+    category: str
+    reference: str
+    licence: str = "BSD-2-Clause"
+    dependencies: tuple[str, ...] = ()
+    parameters: tuple[str, ...] = ("--input", "--output")
+
+
+REPORTS = ()
+
+
+def executable():
+    name = "oggi-tbtools.exe" if os.name == "nt" else "oggi-tbtools"
+    root = Path(__file__).resolve().parents[2]
+    override = os.environ.get("OGGI_TBTOOLS_BIN")
+    paths = (
+        [Path(override)]
+        if override
+        else [
+            root / "bin" / name,
+            root / "tbtools_rs/target/release" / name,
+            Path(sys.executable).parent / name,
+        ]
+    )
+    if not override and (found := shutil.which(name)):
+        paths.append(Path(found))
+    for path in paths:
+        if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+            return path
+    raise ValueError(f"Missing {name}. Set OGGI_TBTOOLS_BIN to its absolute path.")
+
+
+def run(report, args):
+    try:
+        source, dest = Path(args.input), Path(args.output)
+        if not source.is_file():
+            raise ValueError("A regular input file is required")
+        if ".." in dest.parts or any(p.is_symlink() for p in dest.parents):
+            raise ValueError("Unsafe output path")
+        binary = executable()
+        with source.open("rb") as data, _output(dest) as output:
+            result = subprocess.run(
+                [str(binary), report.name],
+                stdin=data,
+                stdout=output,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            if result.returncode:
+                raise ValueError(
+                    result.stderr.decode("utf-8", "replace").strip()
+                    or "Native report failed"
+                )
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"{report.name}: {exc}") from exc
+
+
+def add_parser(report, sub):
+    parser = sub.add_parser(
+        report.name, help=report.summary, description=report.summary
+    )
+    parser.add_argument("--input", required=True, help=report.source)
+    parser.add_argument("-o", "--output", required=True, help=report.result)
+    parser.set_defaults(func=partial(run, report))
+    return parser
+
+
+PARSERS = {r.name: partial(add_parser, r) for r in REPORTS}

@@ -1,0 +1,32 @@
+// The host owns path validation and atomic publication. Plugins only handle data.
+use std::io::{self, Read, Write};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn dispatch(name: &str, _data: &str) -> Result<Vec<u8>> {
+    match name {
+        _ => Err(format!("Unknown native report: {name}").into()),
+    }
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let [name] = args.as_slice() else {
+        return Err("Expected one command".into());
+    };
+    if name == "--version" {
+        println!("oggi-tbtools {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let mut data = String::new();
+    io::stdin().read_to_string(&mut data)?;
+    io::stdout().lock().write_all(&dispatch(name, &data)?)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rejects_unknown_commands() {
+        assert!(super::dispatch("unknown", "").is_err());
+    }
+}

@@ -1,0 +1,31 @@
+name: Native TBtools reports
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  reports:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -e '.[figures]'
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked --release --manifest-path tbtools_rs/Cargo.toml
+      - run: cargo +stable build --locked --release --manifest-path tbtools_rs/Cargo.toml
+      - name: Check schemas, fixtures and native-only subprocesses
+        run: python -B -m unittest discover -s tests -p "test_native_reports.py"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oggi-tbtools-${{ runner.os }}-${{ runner.arch }}
+          if-no-files-found: error
+          path: |
+            tbtools_rs/target/release/oggi-tbtools
+            tbtools_rs/target/release/oggi-tbtools.exe

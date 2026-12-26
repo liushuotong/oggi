@@ -55,6 +55,10 @@ PLIST
 cargo_target=${OGGI_CARGO_TARGET:-"$PWD/oggi/agents/target"}
 cargo_bin=$(command -v cargo || echo "$HOME/.cargo/bin/cargo")
 "$cargo_bin" build --locked --release --manifest-path oggi/agents/Cargo.toml --target-dir "$cargo_target" --bin oggi-agents-tui
+"$cargo_bin" build --locked --release --manifest-path tbtools_rs/Cargo.toml --target-dir "$cargo_target"
+mkdir -p "$res/bin"
+cp "$cargo_target/release/oggi-tbtools" "$res/bin/"
+codesign --force --sign - "$res/bin/oggi-tbtools"
 cp "$cargo_target/release/oggi-agents-tui" "$app/Contents/MacOS/"
 codesign --force --sign - "$app/Contents/MacOS/oggi-agents-tui"
 "$python_bin" -B desktop/electron/build.py mac "$app"

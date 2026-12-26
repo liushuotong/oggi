@@ -1897,3 +1897,20 @@ must not be described as entirely BSD-only. External executables retain their
 own licenses.
 
 See the [project citation](README.md#citation).
+
+## Native TBtools reports
+
+See the [migration tracker](https://github.com/liushuotong/oggi/issues/2) for the compatibility status.
+The existing Java host and RPC commands remain available as legacy paths.
+Native reports use a separate executable and never install or invoke Java.
+For source builds run `cargo build --locked --release --manifest-path tbtools_rs/Cargo.toml`.
+For binary installs place the matching `oggi-tbtools` (`.exe` on Windows) in
+the distribution's bin directory or set `OGGI_TBTOOLS_BIN` to its absolute path.
+Restore executable permissions on Unix after unpacking a CI artifact.
+The Python wheel alone does not install this binary.
+
+Each report accepts a UTF-8 TSV and a fresh output path. The host opens the input
+read-only and publishes the output only after a successful exit. Paths containing
+parent traversal and output directories reached through symlinks are rejected.
+The executable operates on stdin and stdout. Reports currently fit in memory.
+Run `python -m unittest discover -s tests -p test_native_reports.py` after building.
