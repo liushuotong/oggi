@@ -89,7 +89,7 @@ def query(session, section, name=""):
         commands = set(environment.current()["commands"])
         missing = registry.missing_native_tools() if mode == "bundled" else set()
         availability = {}
-        for group in catalog():
+        for group in catalog(desktop=True):
             for tool in group["tools"]:
                 name = tool["name"]
                 if tool.get("kind") == "preview":

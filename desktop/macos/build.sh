@@ -14,10 +14,10 @@ import sys, json, pathlib, shutil, shlex
 import oggi.agents.tui_bridge
 P = pathlib.Path
 root = P(sys.argv[1])
-from oggi.agents.tools.registry import GROUPS
+from oggi.agents.tools.registry import GROUPS, LEGACY_TBTOOLS
 from oggi.agents.tools.categories import catalog
-(root/"categories.json").write_text(json.dumps(catalog()))
-(root/'tools.json').write_text(json.dumps([dict(name=k,tools=[*native,*external]) for k,(native,external) in GROUPS.items()]))
+(root/"categories.json").write_text(json.dumps(catalog(desktop=True)))
+(root/'tools.json').write_text(json.dumps([dict(name=k,tools=[n for n in (*native,*external) if n not in LEGACY_TBTOOLS]) for k,(native,external) in GROUPS.items()]))
 bins = [P(sys.executable).parent, P.home()/'.local/bin', P('/opt/homebrew/bin'), P('/usr/local/bin')]
 if sys.argv[2]: bins.append(P(sys.argv[2]).parent)
 (root/'config.json').write_text(json.dumps(dict(python=sys.executable, folder=str(P.cwd()), bin=':'.join(map(str,bins)))))

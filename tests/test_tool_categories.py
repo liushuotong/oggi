@@ -16,6 +16,16 @@ class Categories(unittest.TestCase):
                          ["newick"])
         self.assertTrue({"fasta-select", "fasta-stats", "table-join", "mcscanx", "MCScanX"} <= set(names))
 
+    def test_desktop_excludes_only_legacy_adapters(self):
+        from oggi.agents.agents import desktop_info
+
+        names = [t["name"] for g in categories.catalog(desktop=True)
+                 for t in g["tools"] if t["kind"] == "command"]
+        legacy = {"tbtools-plugin", "tbtools-heatmap"}
+        self.assertCountEqual(names, set(registry.names()) - legacy)
+        self.assertTrue({"matrix-heatmap", "table-transpose", "table-cast", "table-melt"} <= set(names))
+        self.assertTrue(legacy.isdisjoint(desktop_info.query(None, "tool_status")["available"]))
+
     def test_bilingual_cards_and_topic_paths(self):
         paths = {"family": {"reduce", "identify", "cluster", "family-counts"},
                  "tree": {"busco", "species-tree", "newick"},

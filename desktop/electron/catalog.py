@@ -12,7 +12,7 @@ from oggi.plugins.tbtools_map import records
 
 
 def desktop_catalog():
-    groups = catalog()
+    groups = catalog(desktop=True)
     tools = {tool["name"]: tool for group in groups for tool in group["tools"]}
     plugins = []
     for report in REPORTS:

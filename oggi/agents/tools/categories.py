@@ -56,8 +56,10 @@ def _with_native_tools(groups):
     return groups
 
 
-def catalog():
-    return _with_native_tools([
+def catalog(*, desktop=False):
+    from .registry import LEGACY_TBTOOLS
+
+    groups = _with_native_tools([
         _group("references", "植物参考数据", "Plant reference data", "family tree synteny",
                _tool("genome-library", "按科下载植物基因组", "Plant genome library",
                      "按组装版本保存参考基因组、蛋白和注释。", "Save matched plant RefSeq assemblies, proteins and annotations.",
@@ -222,3 +224,15 @@ def catalog():
                      "查看已配置的 MCP 服务、工具和资源。", "List configured MCP servers, tools and resources.",
                      "服务配置和操作", "Server configuration and operation", "工具列表或调用结果", "Tool list or operation result")),
     ])
+    if LEGACY_TBTOOLS and not desktop:
+        adapters = (
+            _tool("tbtools-plugin", "调用旧版 TBtools 插件", "Legacy TBtools plugin",
+                  "通过 Java 运行已安装的插件。", "Run a locally installed Java plugin.",
+                  "插件名和输入文件", "Plugin name and input files", "插件结果", "Plugin output"),
+            _tool("tbtools-heatmap", "调用 TBtools 热图服务", "Legacy TBtools heatmap",
+                  "向本机 TBtools-II 发送矩阵。", "Send a matrix to a local TBtools-II instance.",
+                  "带行列名的矩阵", "Labeled matrix", "热图", "Heatmap"),
+        )
+        integrations = next(g for g in groups if g["id"] == "integration")
+        integrations["tools"].extend(t for t in adapters if t["name"] in LEGACY_TBTOOLS)
+    return groups

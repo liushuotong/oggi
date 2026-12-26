@@ -10,6 +10,8 @@ from . import member_identification, motifs, phylogeny, synteny
 from oggi.plugins.rust_suite import TOOLS as RUST_TOOLS
 from .member_identification import blast
 
+LEGACY_TBTOOLS = tuple(name for name in ("tbtools-plugin", "tbtools-heatmap")
+                       if name in oggi.NATIVE_PARSERS)
 TABLE_COMMANDS = (*RUST_TOOLS, "excel-to-tab", "batch-sub")
 
 # Each entry pairs native oggi subcommands with standalone programs for that task.
@@ -17,7 +19,7 @@ GROUPS = {
     "Sequence and table utilities": (("fasta-stats", "fasta-select", "table-join"), {}),
     "Native TBtools reports": (tuple(PARSERS), {}),
     "Hypothesis testing": (("research",), {}),
-    "Figures and integrations": (("family-counts", "figure", "mcp"), {}),
+    "Figures and integrations": (("family-counts", "figure", *LEGACY_TBTOOLS, "mcp"), {}),
     "Input preparation": (("paper-tables", "fetch-plant", "genome-library", "reduce"), {}),
     "Family member identification": (("identify", "compare-loci"), member_identification.EXTERNAL),
     "Clustering": (("cluster", "cdhit", "mmseqs"), {}),
