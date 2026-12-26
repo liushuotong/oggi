@@ -3,6 +3,10 @@
 The original oggi license text is in [LICENSE](LICENSE), which carries the BSD
 2-Clause license and the copyright notice for liushuotong.
 
+The offline viewer embeds [igv.js 3.8.10](https://github.com/igvteam/igv.js/releases/tag/v3.8.10).
+The [vendored distribution](oggi/plugins/tables_rs/src/local/igv-3.8.10.min.js)
+retains its MIT licence and copyright notices in the file header.
+
 This source distribution also includes copied OrthoFinder and ETE code in
 `orthofinder_hog/`. Those files are covered by their GNU GPL notices, not by the
 oggi BSD license. The adapted OrthoFinder definitions are GPL-3.0-only, and the

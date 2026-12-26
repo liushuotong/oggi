@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OGGI · GFA 路径检查</title>
+<style>
+body{font:16px/1.6 system-ui;background:#f2f6f6;color:#203947;margin:4% auto;width:92%;max-width:1080px}
+a{color:#076865}nav,section,footer{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+nav a:first-child{margin-right:auto}main{background:white;border:1px solid #d9e4e4;border-radius:16px;padding:24px;overflow:auto}
+input,select,button{font:inherit;color:inherit;max-width:100%;padding:6px;border:1px solid #adc2c5;border-radius:6px;background:white}
+button:enabled{cursor:pointer;color:#086964}button:disabled{opacity:.5}
+table{border-collapse:collapse;text-align:left;width:100%;margin:20px 0}td,th{border-bottom:1px solid #dfebeb;padding:9px;overflow-wrap:anywhere}
+th{background:#edf5f4}tr.warn td:last-child{color:#9a4706;font-weight:bold}#stats{color:#126a67}footer{justify-content:flex-end}small{color:#516a74}
+</style>
+<nav><a href="index.html">← OGGI 组装图</a><a href="paths.tsv">路径汇总</a><a href="steps.tsv">步骤明细</a><a href="jumps.tsv">跳跃记录</a></nav>
+<h1>GFA 路径检查</h1><main>
+<select id="route" aria-label="选择路径"></select><p id="stats"></p>
+<section><input id="query" placeholder="查找分段 ID" aria-label="查找分段 ID"><label><input type="checkbox" id="issues"> 只看缺失、冲突和待确认</label></section>
+<table><thead><tr><th>步序</th><th>分段与方向 ↗</th><th>分量</th><th>接入</th><th>声明值</th><th>核对结果</th></tr></thead><tbody></tbody></table>
+<footer><span id="count"></span><button id="prev">上一页</button><button id="next">下一页</button></footer>
+</main><p><small>分段链接可定位到原图。L 表示连接，J 表示跳跃。路径未声明数值时只检查连接是否存在。游走要求 0M。重叠按原文字段比较，复杂或反向记录请查阅原文件。分量只计 L。</small></p>
+<script>
+const routes=__ROUTES__;
+const el=id=>document.getElementById(id),select=el('route'),body=document.querySelector('tbody')
+const labels={start:'起点',ok:'一致',present:'连接存在',missing:'缺失',conflict:'冲突',unknown:'待确认'}
+let offset=0
+routes.forEach(([line,type,name,hap,seq,start,end],i)=>select.add(new Option(type+' · '+name+(type==='W'?' / '+hap+' / '+seq+' ['+start+', '+end+')':'')+' · 第 '+line+' 行',i)))
+function render(){
+ const route=routes[select.selectedIndex]
+ if(!route){el('stats').textContent='没有 P 或 W 记录，可查看跳跃记录。';document.querySelectorAll('select,input,button').forEach(x=>x.disabled=true);return}
+ const [l,j,m,c,u]=route[7],steps=route[8],query=el('query').value
+ el('stats').textContent=steps.length+' 步　连接 '+l+'　跳跃 '+j+'　缺失 '+m+'　冲突 '+c+'　待确认 '+u
+ const problem=s=>['missing','conflict','unknown'].includes(s)
+ const rows=steps.map((s,i)=>[i+1,...s]).filter(r=>r[2].includes(query)&&(!el('issues').checked||problem(r[7])))
+ body.replaceChildren()
+ for(const [i,node,id,dir,group,kind,value,status] of rows.slice(offset,offset+50)){
+  const row=body.insertRow();if(problem(status))row.className='warn'
+  row.insertCell().textContent=i
+  const link=document.createElement('a');link.textContent=id+' '+dir;link.href='index.html#segment-'+node;row.insertCell().append(link)
+  for(const v of [group,kind||'—',value||'—',labels[status]])row.insertCell().textContent=v
+ }
+ el('count').textContent=rows.length?(offset+1)+'–'+Math.min(rows.length,offset+50)+' / '+rows.length:'无匹配步骤'
+ el('prev').disabled=!offset;el('next').disabled=offset+50>=rows.length
+}
+select.onchange=el('issues').onchange=el('query').oninput=()=>{offset=0;render()}
+el('prev').onclick=()=>{offset-=50;render()};el('next').onclick=()=>{offset+=50;render()};render()
+</script></html>

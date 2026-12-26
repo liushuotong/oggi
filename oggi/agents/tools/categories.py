@@ -2,13 +2,47 @@
 
 
 def _tool(name, zh, en, purpose_zh, purpose_en, input_zh, input_en, output_zh, output_en):
-    return dict(name=name, zh=zh, en=en, purpose_zh=purpose_zh, purpose_en=purpose_en,
+    from oggi.plugins.rust_suite import FORM_FIELDS
+    return dict(**({"fields":FORM_FIELDS[name]} if name in FORM_FIELDS else {}),name=name, zh=zh, en=en, purpose_zh=purpose_zh, purpose_en=purpose_en,
                 input_zh=input_zh, input_en=input_en, output_zh=output_zh, output_en=output_en,
                 kind="preview" if name == "newick" else "command")
 
 
 def _group(key, zh, en, topics, *tools):
     return dict(id=key, zh=zh, en=en, topics=topics.split(), tools=list(tools))
+
+
+def _store_groups():
+    from oggi.plugins.rust_suite import TOOLS, WAVE2, STATISTICS, VISUAL, FILES, LOCAL, REPORTS, TRANSFER, FORMATS, EXTRA, IMPORTS, MAPPERS
+    return [
+        _group("rust-utils", "绘图、文件与抽选", "Plots, files and sampling", "family tree synteny",
+               *(dict(name=k, **TOOLS[k]) for k in WAVE2)),
+        _group("rust-stats", "矩阵统计", "Matrix statistics", "family tree synteny",
+               *(dict(name=k, **v) for k,v in STATISTICS.items())),
+        _group("rust-vis", "图形与文档", "Charts and documents", "family tree synteny",
+               *(dict(name=k, **v) for k,v in VISUAL.items())),
+        _group("rust-data", "记录与区间", "Records and intervals", "family tree synteny",
+               *(dict(name=k, **v) for k,v in FILES.items())),
+        _group("rust-local", "本地工具与报告", "Local utilities and reports", "family tree synteny",
+               *(dict(name=k, **v) for k,v in LOCAL.items())),
+        _group("rust-reports", "矩阵与结果绘图", "Matrices and result plots", "family tree synteny",
+               *(dict(name=k, **v) for k,v in REPORTS.items())),
+        _group("rust-transfer", "转换与获取", "Conversion and retrieval", "family tree synteny",
+               *(dict(name=k, **v) for k,v in TRANSFER.items())),
+        _group("rust-formats", "文件汇总与比对", "File summaries and mapping", "family tree synteny",
+               *(dict(name=k, **v) for k,v in (FORMATS | MAPPERS).items())),
+        _group("rust-extra", "树、集合与其他工具", "Trees, sets and more", "family tree synteny",
+               *(dict(name=k, **v) for k,v in EXTRA.items())),
+        _group("rust-imports", "导入与比较", "Import and comparison", "family tree synteny",
+               *(dict(name=k, **v) for k,v in IMPORTS.items())),
+        _group("rust-tables", "工作表与文本替换", "Worksheets and text replacement", "family tree synteny",
+               _tool("excel-to-tab", "Excel 转 TSV", "Excel to TSV",
+                     "导出指定工作表的值，不重新计算公式。", "Export a sheet without recalculating formulas.",
+                     "XLSX 文件和可选工作表名", "XLSX with optional sheet name", "UTF-8 表格", "UTF-8 TSV"),
+               _tool("batch-sub", "批量文本替换", "Batch literal replacement",
+                     "按规则表进行一次替换，可先预览命中数。", "Apply non-cascading replacements or preview per-rule counts.",
+                     "UTF-8 文本和 from、to 两列规则表", "UTF-8 text and a from/to TSV", "新文本或命中统计", "New text or match counts")),
+    ]
 
 
 def catalog():
@@ -44,6 +78,7 @@ def catalog():
                      "用共有标识符关联两张表，例如将功能注释加入基因清单。",
                      "Match rows by a shared key, for example to add annotations to a gene list.",
                      "两个 TSV 和共有列，右表键唯一", "Two TSVs and a shared column with unique right-hand keys", "保留左表全部行的 TSV", "TSV retaining all left-hand rows")),
+        *_store_groups(),
         _group("database", "序列数据库构建", "Sequence database preparation", "family",
                _tool("makeblastdb", "建立 BLAST 库", "Build a BLAST database",
                      "将核酸或蛋白序列编入本地检索库。", "Index nucleotide or protein sequences for local searches.",

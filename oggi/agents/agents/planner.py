@@ -20,6 +20,19 @@ from ..tools.registry import catalog, describe
 # Loaded only when the relevant evidence is requested. Keep the initial tool
 # contract stable between turns rather than sending each specialist manual.
 _GUIDES = {
+    "rust_files": (
+        " Read the native help for exact input formats. Use fresh workspace outputs. Use SVG for individual"
+        " plots, ZIP for batch-bubble and cytoscape-export, and PNG or SVG for qr-code. Do not invent"
+        " data columns or rename mappings. Reuse actual upstream outputs when chaining."
+        " Read each declared output type. ZIP reports are archives, not TSV inputs. Matrix PCA and"
+        " sample distance use rows as samples. Correlation uses rows as variables. Reject ambiguous orientation."
+    ),
+    "tables": (
+        " Use excel-to-tab for XLSX values, with --sheet for a named sheet. No formula recalculation."
+        " table-join is a left join with unique right keys. batch-sub takes UTF-8 text and a from/to TSV"
+        " via --rules. Replacements are literal and non-cascading. Use --preview for counts only."
+        " Use new workspace output paths. Never silently substitute a tool for an explicitly selected plugin."
+    ),
     "research": (
         "For research questions identify falsifiable hypotheses, competing explanations, controls and independent validation. "
         "When asked to investigate or test a prediction on independent tabular rows, draft a native research step "
@@ -40,6 +53,7 @@ _GUIDES = {
         " during discovery. The local library stores matching genomic.fna.gz, protein.faa.gz and genomic.gff.gz."
     ),
     "plugins": (
+        " For store equivalents use help tool=tbtools:<name or ID>, clarify ambiguous matches and check scope."
         " For legacy TBtools plugins use help tool=tbtools-plugin for the live catalog. Use only exact names with inputs>0."
         " For selected plugins, use find or list to locate matching workspace files, or use a previous step's output."
         " Choose input paths yourself when unambiguous; ask only for unresolved choices. Pick new relative output paths"
@@ -104,6 +118,11 @@ def _guide_for(obj):
                 "tables":"families","references":"families"}.get(obj["source"],"papers")
     if obj["action"]!="help":
         return None
+    from oggi.plugins.rust_suite import TOOLS
+    if tool in TOOLS:
+        return "rust_files"
+    if tool in ("excel-to-tab", "table-join", "batch-sub"):
+        return "tables"
     if tool.startswith("plant-family:") or tool in ("local-genomes","genome-library"):
         return "genomes"
     return {"tbtools-plugin":"plugins","research":"research","identify":"families",
@@ -136,7 +155,9 @@ def prompt_spec(workspace, prompt="", plan_only=False, workflow=False,
         "then abstract or fulltext by DOI with a targeted focus. Verify numbers, units, denominators, and links "
         "against the original passage. For plant accessions use search, paper, dataset, tables or references. "
         "For plant families use help tool=plant-family:LATIN_NAME, local-genomes and genome-library. "
-        "Use native TBtools report commands directly. For legacy plugins use help tool=tbtools-plugin and installed headless tools only. "
+        "Use native TBtools report commands directly. For store entries use help tool=tbtools:<name or ID>, "
+        "then help for the mapped command. Clarify multiple matches. "
+        "For legacy plugins use help tool=tbtools-plugin and installed headless tools only. "
         "Detailed guidance accompanies relevant results; help tool=guide:TOPIC supports research, genomes, "
         "plugins, papers, datasets and families. "
         "Return one JSON object per turn. Actions: {action:'list',path:'.'} lists a local directory; "

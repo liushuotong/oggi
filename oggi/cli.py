@@ -6,6 +6,7 @@ import sys
 from . import __version__
 from .plugins import native_reports, utilities, tbtools_plugins, genome_library
 from .plugins import family_counts, figures, mcp_tools, paper_tables, plant_reference, tbtools
+from .plugins import rust_suite, rust_tables
 from .family.command import add_identify_parser
 from .preprocessing import add_reduce_parser
 from .synteny.command import add_mcscanx_parser, add_subcoli_parser
@@ -38,6 +39,8 @@ NATIVE_PARSERS = {
     "fasta-stats": utilities.add_stats,
     "fasta-select": utilities.add_select,
     "table-join": utilities.add_join,
+    "excel-to-tab": rust_tables.add_excel,
+    "batch-sub": rust_tables.add_batch,
     "research": add_research_parser,
     "paper-tables": paper_tables.add_tables,
     "compare-loci": paper_tables.add_compare,
@@ -52,6 +55,7 @@ NATIVE_PARSERS = {
     "identify": add_identify_parser,
     "subcoli": add_subcoli_parser,
     "cluster": add_cluster_parser,
+    **{name: rust_suite.parser(name) for name in rust_suite.TOOLS},
     "mcscanx": add_mcscanx_parser,
 }
 
@@ -109,6 +113,8 @@ def _dispatch(argv):
 
     for build in NATIVE_PARSERS.values():
         build(sp)
+    from .plugins import tbtools_map
+    tbtools_map.add_parser(sp)
     sp.add_parser("gui", help="open this workspace in the desktop app")
     sp.add_parser("agents", help="open the oggi agents terminal workbench")
 

@@ -3,6 +3,7 @@ set -eu
 root=$(dirname "$(readlink -f "$0")")
 export PATH="$root/bin:$root:$PATH"
 export OGGI_AGENT_TUI_BIN="$root/bin/oggi-agents-tui"
+export OGGI_TABLES_BIN="$root/bin/oggi-tables"
 export OGGI_REDUCE_RS="$root/bin"
 export PYTHONNOUSERSITE=1 PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1
 unset PYTHONHOME PYTHONPATH

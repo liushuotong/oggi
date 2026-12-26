@@ -1,0 +1,62 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>OGGI · 屏幕标绘</title>
+<style>
+body{margin:0;overflow:hidden;font:14px system-ui;color:white}
+canvas{position:absolute;inset:0;width:100vw;height:100vh;cursor:crosshair;touch-action:none;background:rgba(0,0,0,.005)}
+nav{position:fixed;top:18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:9px;padding:10px 14px;background:#132f38;border-radius:14px;box-shadow:0 3px 18px #0004;white-space:nowrap}
+button,input{font:inherit;color:white;background:#28505c;border:0;border-radius:7px;padding:7px 11px;cursor:pointer}
+input[type=color]{width:36px;height:32px;padding:2px}input[type=range]{width:84px;padding:0;accent-color:#66dfbc}
+button:hover{background:#326a77}button:disabled{opacity:.5}#save{background:#067564}#exit{background:#983d38}
+nav.bottom{top:auto;bottom:18px}
+</style>
+<canvas></canvas>
+<nav><b>OGGI</b><input type="color" value="#ff493d" aria-label="画笔颜色"><input type="range" min="1" max="24" value="5" aria-label="线宽">
+<button id="undo">撤销</button><button id="redo">重做</button><button id="clear">清空</button><button id="move">换边</button>
+<button id="save" title="只保存透明笔迹，不截取屏幕内容">保存笔迹</button><button id="exit">退出 Esc</button></nav>
+<script>
+const $=s=>document.querySelector(s),canvas=$('canvas'),ctx=canvas.getContext('2d')
+let lines=[],future=[],pen=null
+function segment(line,a,b){
+ ctx.strokeStyle=line.color;ctx.lineWidth=line.width;ctx.lineCap='round'
+ ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke()
+}
+function paint(){
+ ctx.clearRect(0,0,innerWidth,innerHeight)
+ for(const line of lines)line.points.forEach((p,i)=>segment(line,line.points[Math.max(0,i-1)],p))
+ controls()
+}
+function controls(){
+ $('#save').disabled=$('#clear').disabled=$('#undo').disabled=!lines.length
+ $('#redo').disabled=!future.length
+}
+function resize(){
+ canvas.width=Math.round(innerWidth*devicePixelRatio);canvas.height=Math.round(innerHeight*devicePixelRatio)
+ ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);paint()
+}
+onresize=resize;resize()
+canvas.onpointerdown=e=>{
+ if(pen||e.button!==0)return
+ canvas.setPointerCapture(e.pointerId)
+ pen={id:e.pointerId,color:$('input').value,width:Number($('input[type=range]').value),points:[[e.clientX,e.clientY]]}
+ lines.push(pen);future=[];segment(pen,pen.points[0],pen.points[0]);controls()
+}
+canvas.onpointermove=e=>{
+ if(pen?.id!==e.pointerId)return
+ const p=[e.clientX,e.clientY];segment(pen,pen.points.at(-1),p);pen.points.push(p)
+}
+canvas.onlostpointercapture=e=>{if(pen?.id===e.pointerId)pen=null}
+$('#undo').onclick=()=>{if(lines.length&&!pen){future.push(lines.pop());paint()}}
+$('#redo').onclick=()=>{if(future.length&&!pen){lines.push(future.pop());paint()}}
+$('#clear').onclick=()=>{future=lines.reverse();lines=[];paint()}
+$('#move').onclick=()=>$('nav').classList.toggle('bottom')
+$('#exit').onclick=()=>window.close()
+$('#save').onclick=()=>canvas.toBlob(blob=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='oggi-annotations.png';a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+})
+onkeydown=e=>{
+ if(e.key==='Escape')window.close()
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'#redo':'#undo').click()}
+}
+</script></html>

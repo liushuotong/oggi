@@ -1,0 +1,60 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>OGGI · 双图比较</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f7;color:#193545;font:14px system-ui}main{max-width:1320px;margin:auto;padding:26px 4%}nav,header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}article{padding:20px 24px;background:white;border:1px solid #d8e1e5;border-radius:14px;margin:18px 0}h1{font-size:25px;margin:8px 0}small,a{color:#106f71;font-weight:650}a{text-decoration:none}a:hover{text-decoration:underline}span,p{color:#577081}select,button{font:inherit;color:inherit;border:1px solid #c5d3dc;background:white;border-radius:7px;padding:7px 11px;max-width:200px}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}#export{background:#1b4c60;color:white;margin-left:auto}#chart{min-width:680px;display:block;width:100%}.scroll{overflow:auto}.ribbon{cursor:pointer}.ribbon:hover,.ribbon.on{fill-opacity:.83;stroke-width:2}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left;font-variant-numeric:tabular-nums}td,th{padding:9px 12px;border-bottom:1px solid #e5eaee}th{background:#eaf0f3;color:#486373}tr.on{background:#e0f3ed}tbody tr{cursor:pointer}#info{min-height:22px;overflow-wrap:anywhere}#pages{margin:0 0 12px}.legend{display:flex;gap:16px;flex-wrap:wrap;align-items:center}.legend span{font-size:13px}.legend b{font-weight:600}#summary{margin-right:auto;font-weight:600}</style>
+<main><header><div><small>OGGI　/　GFA</small><h1>双图比较</h1></div><nav><a href="index.html">查询图 ↗</a><a href="reference/index.html">参考图 ↗</a><a href="paf-source.json" download>PAF 摘要 ↓</a></nav></header>
+<article><nav><select id="q" aria-label="查询分段"><option value="">全部查询分段</option></select><select id="r" aria-label="参考分段"><option value="">全部参考分段</option></select><select id="strand" aria-label="方向"><option value="">全部方向</option><option value="+">同向</option><option value="-">反向</option></select><button id="clear">重置</button><button id="export">导出 SVG</button></nav>
+<div class="scroll"><svg id="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 330"></svg></div>
+<div class="legend"><span id="summary"></span><b style="color:#087769">● 同向</b><b style="color:#bf5529">● 反向</b><span>两轴独立缩放，按 GFA 顺序排列本页分段</span></div>
+<p id="info" aria-live="polite"></p>
+<nav id="pages"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></nav>
+<div class="scroll"><table><thead><tr><th>PAF 行</th><th>查询分段</th><th>区间</th><th>方向</th><th>参考分段</th><th>区间</th><th>匹配比例</th><th>MAPQ</th></tr></thead><tbody></tbody></table></div>
+<p>坐标从 0 开始，区间不含右端。点击色带或表格行核对对应记录，点击分段名可定位到原图。每页最多 40 条记录，覆盖率表统计全部保留记录。</p></article></main>
+<script>
+const [Q,R,links,total]=/*DATA*/,$=s=>document.querySelector(s),svg=$('#chart'),body=$('tbody');
+for(const [nodes,id] of [[Q,'#q'],[R,'#r']])nodes.forEach(([name],i)=>$(id).add(new Option(name,i)));
+let page=0;
+function add(tag,attrs,label,parent=svg){const e=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);if(label!=null)e.textContent=label;parent.append(e);return e}
+function label(x,y,s,size=13){return add('text',{x,y,'font-family':'system-ui','font-size':size,fill:'#244556'},s)}
+function axis(nodes,index,y,rows){
+ const ids=[...new Set(rows.map(d=>d[index]))].sort((a,b)=>a-b),sum=ids.reduce((s,i)=>s+nodes[i][1],0),scale=(974-ids.length*6)/sum;
+ let x=85;const pos=new Map();
+ label(5,y+10,y<100?'查询图':'参考图',14);
+ for(const i of ids){
+ const [name,len]=nodes[i],w=len*scale;pos.set(i,x);
+ const bar=add('rect',{x,y,width:w,height:12,rx:2,fill:'#284b62'});add('title',{},name+' · '+len,bar);
+ const title=name+'  ·  '+len.toLocaleString();
+ if(w>=32)label(x+w/2,y<100?y-12:y+34,title.length*8<w?title:name.slice(0,Math.max(1,Math.floor(w/9)))).setAttribute('text-anchor','middle');
+ x+=w+6
+ }
+ return (idx,bp)=>pos.get(idx)+bp*scale
+}
+function draw(){
+ const q=$('#q').value,r=$('#r').value,strand=$('#strand').value;
+ const active=links.filter(d=>(q===''||d[1]===+q)&&(r===''||d[5]===+r)&&(!strand||strand===(d[4]?'+':'-')));
+ const rows=active.slice(page*40,page*40+40);
+ $('#summary').textContent='当前筛选 '+active.length+' 条　·　保留 '+links.length+' / '+total+' 条';
+ $('#page').textContent=(rows.length?page+1:0)+' / '+Math.ceil(active.length/40);
+ $('#prev').disabled=!page;$('#next').disabled=(page+1)*40>=active.length;$('#export').disabled=!rows.length;
+ svg.replaceChildren();body.replaceChildren();$('#info').textContent='';
+ if(!rows.length){label(425,165,'当前条件下没有对应记录',17);return}
+ const X=axis(Q,1,48,rows),Y=axis(R,5,272,rows);
+ for(const [i,x,a,b,plus,y,c,d,frac,mq] of rows){
+ const l=X(x,a),h=X(x,b),s=Y(y,plus?c:d),t=Y(y,plus?d:c),color=plus?'#108679':'#db7139';
+ const path=add('path',{class:'ribbon',d:'M'+l+' 60 H'+h+' C'+h+' 160 '+t+' 172 '+t+' 272 H'+s+' C'+s+' 172 '+l+' 160 '+l+' 60Z',fill:color,'fill-opacity':.38,stroke:color,'stroke-width':.8,tabindex:0,role:'button'});
+ const row=body.insertRow(),desc='PAF '+i+'　'+Q[x][0]+' ['+a+', '+b+')　'+(plus?'+':'−')+'　'+R[y][0]+' ['+c+', '+d+')';
+ add('title',{},desc,path);path.setAttribute('aria-label',desc);
+ [i,Q[x][0],a+'–'+b,plus?'+':'−',R[y][0],c+'–'+d,(frac*100).toFixed(2)+'%',mq===255?'未知':mq].forEach((val,j)=>{
+ const td=row.insertCell();if(j===1||j===4){const link=document.createElement('a');link.href=(j===1?'':'reference/')+'index.html#segment-'+(j===1?x:y);link.textContent=val;td.append(link)}else td.textContent=val
+ });
+ const focus=()=>{document.querySelectorAll('.on').forEach(e=>e.classList.remove('on'));path.classList.add('on');row.classList.add('on');$('#info').textContent=desc};
+ path.onclick=row.onclick=focus;path.onkeydown=e=>{if(e.key==='Enter')focus()}
+ }
+}
+for(const s of document.querySelectorAll('select'))s.onchange=()=>{page=0;draw()};
+$('#clear').onclick=()=>{for(const s of document.querySelectorAll('select'))s.value='';page=0;draw()};
+$('#prev').onclick=()=>{page--;draw()};$('#next').onclick=()=>{page++;draw()};
+$('#export').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'}));a.download='comparison-'+(page+1)+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+draw()
+</script></html>

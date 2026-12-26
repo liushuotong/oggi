@@ -90,7 +90,7 @@ include = ["oggi", "oggi.*", "oggi_agents*", "cluster_engine*", "orthofinder_hog
 exclude = ["oggi.desktop", "oggi.desktop.*", "reduce_rs.target*"]
 
 [tool.setuptools.package-data]
-"oggi.plugins" = ["skills/*/SKILL.md", "PluginHost.java"]
+"oggi.plugins" = ["tbtools_map.tsv", "tbtools_nonpro.tsv", "skills/*/SKILL.md", "PluginHost.java", "tables_rs/README.md", "tables_rs/Cargo.toml", "tables_rs/Cargo.lock", "tables_rs/src/*.rs", "tables_rs/src/files/*.rs", "tables_rs/src/files/*/*.rs", "tables_rs/src/visual/*.rs", "tables_rs/src/analysis/*.rs", "tables_rs/src/files/*.html", "tables_rs/src/tree/*.rs", "tables_rs/src/tree/*/*.rs", "tables_rs/src/tree/*/*/*.rs", "tables_rs/src/local/*.rs", "tables_rs/src/local/*/*.rs", "tables_rs/src/local/*/*/*.rs", "tables_rs/src/local/*/*/*/*.rs", "tables_rs/src/local/*/*.html", "tables_rs/src/local/*/*/*.html", "tables_rs/src/local/*/*/*/*.html", "tables_rs/src/local/*.R", "tables_rs/src/local/launcher.py", "tables_rs/src/local/*.js", "tables_rs/src/local/*/*.js", "tables_rs/src/local/*.html"]
 "oggi.agents.llm" = ["*.mjs"]
 "oggi.agents" = ["Cargo.toml", "Cargo.lock", "rust/*.rs"]
 orthofinder_hog = ["LICENSE", "README.md", "PROVENANCE.json"]

@@ -1,0 +1,14 @@
+<style>
+main{max-width:1340px;padding-inline:4%}.actions,.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}.bar select,.bar input:not([type=color]){font:inherit;border:1px solid #b2c9c2;border-radius:8px;background:white;padding:10px;width:auto;max-width:100%;margin:0}.bar input{flex:1;min-width:160px}#grid{overflow:auto;max-height:62vh;border:1px solid #d1e1dc;border-radius:9px}table{border-spacing:0;background:white;width:100%;font-variant-numeric:tabular-nums}td,th{padding:10px 14px;border-bottom:1px solid #dce4df;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;min-width:115px}th{position:sticky;top:0;background:#195f55;color:white}tr:nth-child(even){background:#eff7f4}#total{margin-right:auto;color:#235751}button{padding:9px 14px}button:disabled{cursor:default}
+th button.sort{background:none;color:white;padding:0;text-align:left;font:inherit;border:0;white-space:nowrap}th button.sort:focus-visible{outline:2px solid white}#limits input{min-width:100px;width:130px;flex:0 1 140px}#limits[hidden]{display:none}#problem{color:#963221}#limits select{max-width:100%}
+</style>
+<div class="bar"><select id="column" aria-label="筛选字段"><option value="-1">所有列</option></select><select id="match" aria-label="匹配方式"><option value="contains">包含</option><option value="exact">完全匹配</option><option value="empty">空值</option></select><input id="filter" type="search" aria-label="搜索全部记录" placeholder="搜索全部记录"><button id="clear">重置</button></div>
+<div class="bar" id="limits" hidden><select id="metric" aria-label="区间字段"><option value="-1">不限数值范围</option></select><input type="text" id="lower" aria-label="下限（含）" placeholder="下限（含）" disabled><input type="text" id="upper" aria-label="上限（含）" placeholder="上限（含）" disabled><span id="problem" role="alert"></span></div>
+<div class="actions"><span id="total" aria-live="polite"></span><button id="prev">上一页</button><button id="next">下一页</button><button id="save">导出匹配行</button></div>
+<details id="columnSummary">
+<summary>字段统计 · 对比全部行与匹配行</summary>
+<p>空白单元格计为缺失。零值和范围仅针对数值列。范围不含缺失值，按所有匹配行计算。</p>
+<div class="bar"><label>字段 <select id="profileField"></select></label><button id="saveProfile">导出字段统计</button></div>
+<div id="profileResult" aria-live="polite" style="overflow-wrap:anywhere"></div>
+</details>
+<div id="grid"><table><thead><tr>

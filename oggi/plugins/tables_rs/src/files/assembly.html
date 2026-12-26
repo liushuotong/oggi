@@ -1,0 +1,74 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OGGI · 组装长度统计</title>
+<style>
+*{box-sizing:border-box}body{background:#f2f6f5;color:#183d43;font:15px/1.6 system-ui,sans-serif;margin:0}main{width:min(1120px,94%);margin:28px auto}
+header,.bar{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}header{color:#07685e;border-bottom:1px solid #bfcfcc;padding:12px 0;font-weight:650}
+h1{margin:20px 0 6px}h2{font-size:18px;margin:0}section{background:white;border:1px solid #d7e5e1;border-radius:14px;padding:18px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:16px 0}
+strong{display:block;font-size:25px;overflow-wrap:anywhere}small,#meta{color:#506867}
+input{width:100%;accent-color:#02766a}button{cursor:pointer;background:white;border:1px solid #a3c3bf;border-radius:8px;padding:7px 12px;font:inherit;color:inherit}
+button:hover{background:#eef6f4}svg{width:100%;min-width:600px;display:block}.scroll{overflow:auto}#selected{background:#edf6f2;border-radius:8px;padding:12px;margin:10px 0}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid #dfebe7;padding:6px 0}td{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+<main><header><span>OGGI　/　长度与组成</span><span id="meta"></span></header>
+<h1>组装统计报告</h1><div id="info"></div><div class="grid" id="cards"></div>
+<section><div class="bar"><h2>累计长度分布</h2><button id="save">导出 SVG</button></div>
+<div class="scroll"><svg id="plot" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 310"></svg></div>
+<label>累计比例 <output id="pct">50%</output><input id="range" type="range" min="1" max="100" step="1" value="50"></label>
+<div class="bar"><button id="half">查看 50%</button><button id="ninety">查看 90%</button></div>
+<div id="selected"></div><small>记录按长度从大到小累计。绿色曲线按纳入总长计，橙色按给定参考长度计。未提供参考长度或累计不足时，参考指标显示为 NA。</small></section>
+<div id="tables" class="grid"></div>
+<small>长度单位为 bp。GC 比例以 A、C、G、T 总数为分母。N 比例以全部纳入字符为分母。小写数与各字符类别重叠。连续 N 仅在同一记录内累计。</small></main>
+<script id="data" type="application/json">@DATA@</script><script>
+'use strict';
+const $=id=>document.getElementById(id);
+const [keys,values,nx,ng]=JSON.parse($('data').textContent);
+const stats=Object.fromEntries(keys.map((k,i)=>[k,values[i]]));
+const fmt=x=>x==='NA'?x:Number(x).toLocaleString('zh-CN',{maximumFractionDigits:3});
+const get=k=>stats[k]!=='NA'&&k.endsWith('_fraction')?fmt(Number(stats[k])*100)+'%':fmt(stats[k]);
+const add=(root,tag,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;root.append(el);return el};
+$('meta').textContent='参考长度 '+get('reference_size')+' · 连续 N 下限 '+get('gap_size');
+$('info').textContent='原始 '+get('input_records')+' 条，合计 '+get('input_total')+' bp。长度至少 '+get('minimum_length')+' bp 的记录纳入统计。';
+for(const [key,name] of [['records','纳入记录'],['total','纳入总长 / bp'],['N50','N50 / bp'],['gc_fraction','GC 比例']]){
+ const el=add($('cards'),'section');add(el,'small',name);add(el,'strong',get(key));
+}
+for(const [name,fields] of [
+ ['长度统计',{min:'最短',max:'最长',mean:'平均数',median:'中位数',auN:'auN',N50:'N50',L50:'L50',N90:'N90',L90:'L90'}],
+ ['参考与缺口',{NG50:'NG50',LG50:'LG50',NG90:'NG90',LG90:'LG90',gap_count:'连续 N 段数',gap_bases:'达标 N 总长',longest_n_run:'最长 N 段',n_fraction:'N 比例'}],
+ ['字符组成',{A:'A',C:'C',G:'G',T:'T',N:'N',other_iupac:'其他 IUPAC',lowercase:'小写字符'}]]){
+ const el=add($('tables'),'section');add(el,'h2',name);const table=add(el,'table');
+ for(const [k,label] of Object.entries(fields)){const row=table.insertRow();add(row,'th',label);row.insertCell().textContent=get(k)}
+}
+const plot=$('plot');
+function svg(tag,attrs,text){const el=document.createElementNS(plot.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);if(text!==undefined)el.textContent=text;plot.append(el);return el}
+const label=(x,y,text,fill='#38595a',anchor='middle')=>svg('text',{x,y,fill,'text-anchor':anchor,'font-family':'system-ui','font-size':14},text);
+const x=p=>124+840*p/100,y=n=>270-210*n/Number(stats.max);
+svg('rect',{width:1000,height:310,fill:'white'});label(124,25,'记录长度 / bp','#38595a','start');label(710,25,'Nx','#006f63');if(ng[0])label(790,25,'NGx','#b3501c');
+for(let i=0;i<=4;i++){
+ const h=Number(stats.max)*i/4;
+ svg('path',{d:'M124 '+y(h)+'H964',stroke:'#d4e1de'});label(113,y(h)+4,fmt(h),'#38595a','end');
+ label(x(i*25),296,i*25+'%');
+}
+for(const [points,color] of [[nx,'#006f63'],[ng,'#b3501c']]){
+ if(!points[0])continue;
+ let d='M124 '+y(points[0][0]);
+ for(let i=0;i<100&&points[i];i++)d+='V'+y(points[i][0])+'H'+x(i+1);
+ svg('path',{d,stroke:color,fill:'none','stroke-width':3,'stroke-dasharray':points===ng?'7 4':'none'});
+}
+const line=svg('path',{stroke:'#273e50','stroke-dasharray':'4 3'});
+function select(p){
+ $('range').value=p;$('pct').textContent=p+'%';
+ line.setAttribute('d','M'+x(p)+' 43V270');
+ const a=nx[p-1],b=ng[p-1];
+ $('selected').textContent='N'+p+' = '+fmt(a[0])+'　L'+p+' = '+fmt(a[1])+'　累计 '+fmt(a[2])+' bp　NG'+p+' = '+(b?fmt(b[0]):'NA')+'　LG'+p+' = '+(b?fmt(b[1]):'NA');
+}
+$('range').oninput=()=>select($('range').valueAsNumber);
+$('half').onclick=()=>select(50);$('ninety').onclick=()=>select(90);
+$('save').onclick=()=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(plot)],{type:'image/svg+xml'}));
+ a.download='lengths.svg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+};
+select(50);
+</script></html>

@@ -1,0 +1,117 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>OGGI · 四通道信号与质量</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#163c40;font:15px/1.55 system-ui,sans-serif}
+main{width:min(1150px,94%);margin:30px auto}header,nav,.line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+header{color:#10766c;border-bottom:1px solid #ccdcd8;padding:12px 0}h1{font-size:clamp(24px,4vw,34px);margin:20px 0}
+section{border:1px solid #dae5e2;border-radius:16px;background:white;padding:18px;margin:12px 0}
+button,input,select{font:inherit;color:inherit;accent-color:#006e64}
+button,input[type=number],select{background:white;border:1px solid #bed0cb;padding:7px 12px;border-radius:8px}
+button{cursor:pointer}button:hover{background:#e7f2ef}button:disabled{opacity:.45;cursor:default}
+input[type=number]{width:100px}input[type=range]{width:100%;margin:16px 0}
+svg{display:block;width:100%;touch-action:pan-y;cursor:crosshair}#chart{min-width:680px}.scroll{overflow:auto}
+#selected{background:#eff6f3;padding:12px;border-radius:8px;font-variant-numeric:tabular-nums}small{color:#506a6c}
+#channels{display:flex;gap:12px;flex-wrap:wrap}#channels label{font-weight:650}#channels input{accent-color:currentColor}
+</style>
+<main><header><b>OGGI　/　Sanger 质量检查</b><a href="@CHANNELS@">四通道统计 →</a><span id="total"></span></header>
+<h1>四通道信号与质量</h1>
+<section><nav><button id="prev">上一段</button>
+<label>中心位置 <input id="position" type="number" min="1" step="1" required></label>
+<label>窗口 <select id="width"><option>10</option><option selected>30</option><option>60</option><option>120</option></select> 个位置</label>
+<button id="next">下一段</button><button id="save">导出当前 SVG</button></nav>
+<input id="slider" aria-label="浏览位置" min="1" type="range">
+<div class="line"><b id="range"></b><div id="channels"></div></div>
+<div class="scroll"><svg xmlns="http://www.w3.org/2000/svg" id="chart" viewBox="0 0 1080 420"></svg></div>
+<div id="selected" aria-live="polite"></div>
+<p><small>点击图中任意位置查看最近峰位。上图为文件内已处理的信号，下图为已有质量分。通道编号沿用 DATA9–12，切换显示时纵轴保持不变。位置从 1 起算，采样点保留文件中的数值。</small></p></section>
+<section><div class="line"><b>全程质量概览</b><small>点击定位 · 每列为区间平均分</small></div>
+<svg id="overview" viewBox="0 0 1080 90"></svg></section>
+</main>
+<script id="data" type="application/json">@DATA@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const [q,peaks,channels]=JSON.parse($('data').textContent);
+const colors=['#146e63','#c44e2c','#5553bb','#a4720e'];
+const n=q.length, size=channels[0].length;
+let lo=0,hi=1,maxQ=40,index=0,start=0,end=0,shown=[];
+for(const series of channels)for(const x of series){lo=Math.min(lo,x);hi=Math.max(hi,x)}
+for(const x of q)maxQ=Math.max(maxQ,x);
+$('total').textContent=n+' 个位置 · '+size+' 个采样点';
+for(const el of [$('position'),$('slider')])el.max=n;
+function add(root,tag,attrs,text){
+ const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+ for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value);
+ if(text!==undefined)el.textContent=text;
+ root.append(el);return el;
+}
+for(const [i,color] of colors.entries()){
+ const label=document.createElement('label'),box=document.createElement('input');
+ label.style.color=color;box.type='checkbox';box.checked=true;box.onchange=draw;
+ label.append(box,' DATA'+(i+9));$('channels').append(label);shown.push(box);
+}
+const overview=$('overview'),bin=Math.ceil(n/900);
+for(let i=0;i<n;i+=bin){
+ const stop=Math.min(i+bin,n),avg=q.slice(i,stop).reduce((a,b)=>a+b,0)/(stop-i);
+ add(overview,'rect',{x:i/n*1080,y:85-avg/maxQ*80,width:(stop-i)/n*1080,height:avg/maxQ*80,fill:'#86aba4'});
+}
+const windowBox=add(overview,'rect',{y:1,height:87,stroke:'#025f56','stroke-width':2,fill:'#137e7222'});
+const chart=$('chart');
+function draw(){
+ const w=Math.min(n,Number($('width').value));
+ start=Math.max(0,Math.min(n-w,index-Math.floor(w/2)));end=start+w;
+ $('position').value=$('slider').value=index+1;
+ $('prev').disabled=start===0;$('next').disabled=end===n;
+ $('range').textContent='位置 '+(start+1)+' – '+end;
+ windowBox.setAttribute('x',start*1080/n);windowBox.setAttribute('width',w*1080/n);
+ const left=start?Math.floor((peaks[start-1]+peaks[start])/2):0;
+ const right=end<n?Math.ceil((peaks[end-1]+peaks[end])/2):size-1;
+ const x=t=>60+990*(t-left)/Math.max(1,right-left),y=v=>254-192*(v-lo)/(hi-lo);
+ chart.replaceChildren();
+ const mark=(tag,attrs,text)=>add(chart,tag,attrs,text);
+ const text=(a,b,str,anchor='middle',color='#41636a')=>mark('text',{x:a,y:b,'font-size':13,'font-family':'system-ui','text-anchor':anchor,fill:color},str);
+ mark('rect',{width:1080,height:420,fill:'white'});
+ text(60,25,'位置 '+(start+1)+' – '+end+' / '+n,'start');
+ for(let i=0;i<4;i++)if(shown[i].checked)text(716+i*92,25,'DATA'+(9+i),'middle',colors[i]);
+ for(let i=0;i<=4;i++){
+  const value=lo+(hi-lo)*i/4;
+  mark('path',{d:'M60 '+y(value)+'H1050',stroke:'#dce6e5'});text(51,y(value)+4,+value.toFixed(1),'end');
+ }
+ text(51,310,'Q','end');
+ mark('path',{d:'M60 382H1050',stroke:'#cadbd8'});
+ mark('path',{d:'M'+x(peaks[index])+' 46V383',stroke:'#335956','stroke-dasharray':'4 3'});
+ for(let i=0;i<4;i++)if(shown[i].checked){
+  let d='';
+  for(let t=left;t<=right;t++)d+=(t===left?'M':'L')+x(t).toFixed(2)+' '+y(channels[i][t]).toFixed(2);
+  mark('path',{d,fill:'none',stroke:colors[i],'stroke-width':1.8,'stroke-linejoin':'round'});
+ }
+ for(let j=start;j<end;j++){
+  const px=x(peaks[j]),h=q[j]*75/maxQ,bw=Math.min(14,650/w);
+  mark('rect',{x:px-bw/2,y:382-h,width:bw,height:h,fill:j===index?'#073e3b':'#76a6a0'});
+  if((j-start)%Math.ceil(w/20)===0){text(px,278,j+1);text(px,405,q[j])}
+ }
+ $('selected').textContent='位置 '+(index+1)+'　采样点 '+peaks[index]+'　Q '+q[index]+'　'+channels.map((c,i)=>'DATA'+(9+i)+'  '+c[peaks[index]]).join('　');
+ chart.onclick=ev=>{
+  const point=chart.createSVGPoint();point.x=ev.clientX;point.y=ev.clientY;
+  const target=point.matrixTransform(chart.getScreenCTM().inverse()).x;
+  let best=start;
+  for(let j=start+1;j<end;j++)if(Math.abs(x(peaks[j])-target)<Math.abs(x(peaks[best])-target))best=j;
+  go(best);
+ };
+}
+function go(i){index=Math.max(0,Math.min(n-1,Math.round(i)));draw()}
+$('position').onchange=()=>{if($('position').validity.valid)go($('position').valueAsNumber-1);else draw()};
+$('slider').oninput=()=>go($('slider').valueAsNumber-1);
+$('width').onchange=draw;
+$('next').onclick=()=>go(end+Math.floor((end-start)/2));
+$('prev').onclick=()=>go(start-Math.ceil((end-start)/2));
+overview.onclick=e=>go(Math.floor((e.clientX-overview.getBoundingClientRect().left)/overview.getBoundingClientRect().width*n));
+$('save').onclick=()=>{
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(chart)],{type:'image/svg+xml'}));
+ a.download='signal-'+(start+1)+'-'+end+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+};
+go(Math.floor(Math.min(30,n)/2));
+</script></html>

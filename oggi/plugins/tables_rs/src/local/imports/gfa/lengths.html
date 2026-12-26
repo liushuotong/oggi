@@ -1,0 +1,46 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>OGGI · 记录长度分布</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f6;color:#163848;font:15px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1120px;margin:auto;padding:3vw}header,nav,.tools{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}a,small{color:#026d63}small{font-weight:700;letter-spacing:2px}h1{margin:2px 0;font-size:29px}section,#metrics{border:1px solid #d8e4e5;border-radius:13px;background:white;margin:16px 0;padding:18px;overflow:auto}#metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:15px;font-size:13px;color:#476472}b{display:block;font-size:21px;color:#103a46}input,button{font:inherit;color:inherit;background:white;border:1px solid #b8cacc;border-radius:6px;padding:6px 10px;max-width:100%}button{cursor:pointer}button:disabled{opacity:.4}table{width:100%;border-collapse:collapse;white-space:nowrap;margin:12px 0}td,th{padding:10px;border-bottom:1px solid #e2ebec;text-align:right}th{font-weight:550;color:#48616d;font-size:13px}td:nth-child(2),th:nth-child(2){text-align:left}td:nth-child(2){white-space:normal;overflow-wrap:anywhere;min-width:110px}td:nth-child(3){width:29%}td a{color:inherit}i{height:10px;display:block;background:#2d9087;border-radius:2px;width:var(--size)}tr.on{background:#e4f5f0}tr.on i{background:#b65321}#info{overflow-wrap:anywhere;background:#edf6f6;padding:10px 14px;border-radius:7px}p,footer{color:#46616d}svg{width:100%;display:block;min-width:550px}#plot{overflow:auto}
+</style>
+<main><header><div><small id="source"></small><h1>记录长度分布</h1></div><nav>@LINK@<a href="lengths.tsv" download>下载排序表 ↓</a><a href="length-summary.tsv" download>下载汇总 ↓</a></nav></header>
+<div id="metrics"></div><section><strong>累计长度占比</strong><div id="plot"><svg viewBox="0 0 980 216" aria-label="按长度降序排列后的累计占比"></svg></div><div role="status" id="info"></div></section>
+<section><div class="tools"><input aria-label="筛选记录" placeholder="筛选记录 ID" type="search"><nav><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></nav></div>
+<table><thead><tr><th>排名</th><th>记录 ID</th><th>相对最长记录</th><th>长度 bp</th><th>累计占比</th><th>输入顺序</th></tr></thead><tbody></tbody></table>
+<footer>记录按长度降序排列，等长时保留输入顺序。累计比例始终以全部记录为分母。点击记录名称定位。各记录独立显示，未推断连接关系。</footer></section></main>
+<script type="application/json" id="data">@DATA@</script>
+<script>
+const $=s=>document.querySelector(s),[source,rows,total,n50,l50,n90,l90]=JSON.parse($('#data').textContent),fmt=v=>v.toLocaleString('en-US'),pct=v=>(v*100/total).toFixed(2)+'%';
+$('#source').textContent='OGGI　/　'+source.toUpperCase();
+for(const [k,v] of Object.entries({'记录数':rows.length,'总长度 bp':total,'最长 bp':rows[0][2],'N50 bp':n50,'L50':l50,'N90 bp':n90,'L90':l90})){
+ const d=document.createElement('div'),b=document.createElement('b');b.textContent=fmt(v);d.append(k,b);$('#metrics').append(d)}
+let current=0,selected=0;
+const svg=$('svg'),x=i=>62+878*i/rows.length,y=c=>181-155*c/total;
+function add(tag,attrs,text){const el=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);if(text)el.textContent=text;svg.append(el);return el}
+for(const q of [0,.5,.9,1]){
+ const t=y(q*total);add('path',{d:'M62 '+t+'H940',stroke:'#d8e4e5','stroke-dasharray':q===.5||q===.9?'5,4':'none'});add('text',{x:51,y:t+4,'text-anchor':'end',fill:'#42616d','font-size':12},100*q+'%')}
+const d='M62 181'+rows.map((r,i)=>'L'+x(i+1)+' '+y(r[3])).join('');
+add('path',{d:d+'V181Z',fill:'#078779',opacity:.09});add('path',{d,stroke:'#067b70','stroke-width':2.5,fill:'none'});
+for(const [i,label] of [[0,'0'],[rows.length,'共 '+fmt(rows.length)+' 条']])add('text',{x:x(i),y:204,fill:'#486572','font-size':13,'text-anchor':i?'end':'start'},label);
+const close=x(l90)-x(l50)<120;
+for(const i of new Set([l50,l90])){const t=x(i);add('path',{d:'M'+t+' '+y(rows[i-1][3])+'V181',stroke:'#4d6ba4','stroke-dasharray':'3,3'});if(close&&i!==l50)continue;add('text',{x:t,y:15,'text-anchor':i>rows.length*.85?'end':'start',fill:'#3c5890','font-size':13},close?'L50 / L90 · '+l50+' / '+l90:(i===l50?'L50':'L90')+' · '+i)}
+const dot=add('circle',{r:5,fill:'#bf5826',stroke:'white','stroke-width':2});
+function draw(){
+ const term=$('input').value.trim().toLowerCase(),items=rows.map((r,i)=>i).filter(i=>rows[i][1].toLowerCase().includes(term));
+ const page=items.slice(current*30,current*30+30),body=$('tbody');body.replaceChildren();
+ $('#prev').disabled=current===0;$('#next').disabled=(current+1)*30>=items.length;$('#page').textContent=items.length?(current+1)+' / '+Math.ceil(items.length/30)+' 页 · '+items.length+' 条':'没有匹配记录';
+ if(!page.includes(selected))selected=page[0];
+ dot.style.display=page.length?'':'none';$('#info').textContent='没有匹配记录';
+ for(const i of page){
+  const [idx,id,len,cum]=rows[i],r=body.insertRow();
+  if(i===selected){r.className='on';dot.setAttribute('cx',x(i+1));dot.setAttribute('cy',y(cum));$('#info').textContent=id+'　·　第 '+(i+1)+' 名　·　'+fmt(len)+' bp　·　累计 '+pct(cum)}
+  r.insertCell().textContent=i+1;const a=document.createElement('a');a.href='#segment-'+idx;a.textContent=id;a.onclick=e=>{e.preventDefault();history.replaceState(null,'',a.href);selected=i;draw()};r.insertCell().append(a);
+  const bar=document.createElement('i');bar.style.setProperty('--size',100*len/rows[0][2]+'%');r.insertCell().append(bar);
+  for(const val of [fmt(len),pct(cum),idx+1])r.insertCell().textContent=val
+ }
+}
+function locate(){const m=/^#segment-(\d+)$/.exec(location.hash);if(m){const i=rows.findIndex(r=>r[0]===+m[1]);if(i>=0){$('input').value='';current=Math.floor(i/30);selected=i}}draw()}
+$('input').oninput=()=>{current=0;draw()};$('#next').onclick=()=>{current++;draw()};$('#prev').onclick=()=>{current--;draw()};
+window.onhashchange=locate;locate();
+</script></html>

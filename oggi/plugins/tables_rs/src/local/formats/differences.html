@@ -1,0 +1,90 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OGGI · PAF 差异报告</title>
+<style>
+body{margin:4% auto;width:92%;max-width:1150px;background:#f3f6f8;color:#18364a;font:15px system-ui}nav,header,footer{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:26px}h2{font-size:18px;overflow-wrap:anywhere}section{padding:18px 22px;background:white;border-radius:12px;margin:18px 0}button,input,select{border:1px solid #c2d1d9;background:white;border-radius:6px;padding:8px;color:inherit;font:inherit;max-width:100%}button{cursor:pointer}button:disabled{opacity:.4}button:hover{background:#e7f3f4}#save{background:#14685f;color:white}#num{width:84px}canvas{width:100%;height:188px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid #e6edef;text-align:right;padding:9px}td:first-child,th:first-child{text-align:left}p,small{color:#466576}#legend{display:flex;flex-wrap:wrap;gap:22px}#scroll{overflow:auto}#empty{color:#526879}
+#overview{border-top:4px solid #14685f}#overview h2{margin:0 auto 0 0}#overview table{white-space:nowrap;font-size:14px}#overview td:first-child{max-width:240px;white-space:normal;overflow-wrap:anywhere}#overview td button{color:#14685f;font-weight:600;text-align:left;overflow-wrap:anywhere}#overview th{background:#eef5f6;color:#345361}#overview tr:hover{background:#f4faf9}#overview input{width:150px}#overview a{color:#14685f}#overview footer{margin-top:12px}#overview p{line-height:1.6}#overview tr.active{background:#e0f3ee}
+</style>
+<header><h1>OGGI　PAF 差异报告</h1><b id="count"></b></header>
+<section id="overview">
+<nav><h2>区间与事件总览</h2><select id="axis" aria-label="分组方式"><option value="target">按目标</option><option value="query">按查询</option></select>
+<input id="lookup" placeholder="筛选名称" aria-label="筛选名称"><select id="order" aria-label="排序"><option value="1">按名称</option><option value="6">覆盖从高到低</option><option value="4">缺标签优先</option><option value="2">记录最多优先</option></select><a href="overview.tsv" download>下载 TSV</a></nav>
+<p>覆盖按区间并集计算，包含跨越区段。事件按记录累计，重叠记录可能重复计数。缺少 cs 标签的记录不参与事件统计，整组缺失显示为 —。</p>
+<div style="overflow:auto"><table><thead><tr><th>名称</th><th>记录</th><th>反向</th><th>缺标签</th><th>零事件</th><th>覆盖 bp</th><th>带标签 bp</th><th>替换</th><th>插入</th><th>缺失</th><th>跨越</th></tr></thead><tbody id="groups"></tbody></table></div>
+<footer><small id="groupInfo" aria-live="polite"></small><nav><button id="gprev">上页</button><button id="gnext">下页</button></nav></footer>
+</section>
+<nav><label>记录 <input id="num" type="number" min="1" value="1"></label><button id="prev">上一条</button><button id="next">下一条</button><input id="search" placeholder="目标或查询名称"><button id="find">查找下一条</button><span id="msg" role="status"></span></nav>
+<section><h2 id="desc"></h2><div id="legend"></div>
+<canvas id="plot" width="2000" height="376" aria-label="按目标坐标排列的差异分布"></canvas>
+<nav><select id="filter" aria-label="差异类别"><option value="0">全部类别</option><option value="1">替换</option><option value="2">插入</option><option value="3">缺失</option><option value="4">跨越区段</option></select><b id="total"></b><button id="save">导出当前图 PNG</button></nav></section>
+<section><div id="scroll"><table><thead><tr><th>类别</th><th>目标起点</th><th>目标终点</th><th>查询起点</th><th>查询终点</th><th>长度</th></tr></thead><tbody id="body"></tbody></table></div>
+<p id="empty"></p><footer><small>坐标从 0 开始，右端不包含在区间内。反向记录的查询坐标仍按正向显示。</small><nav><button id="back">上一页</button><span id="page"></span><button id="more">下一页</button></nav></footer></section>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id), names=['','替换','插入','缺失','跨越区段'], colors=['','#2266aa','#148571','#bd4b2c','#8452ab'];
+let index=0,page=0,selected=[];
+$('num').max=data.length;$('count').textContent=data.length+' 条比对记录';
+function table(){
+ const max=Math.max(1,Math.ceil(selected.length/25));$('body').replaceChildren();
+ for(const [type,...values] of selected.slice(page*25,page*25+25)){
+ const tr=$('body').insertRow();tr.insertCell().textContent=names[type];tr.cells[0].style.color=colors[type];
+ values.forEach(v=>tr.insertCell().textContent=v)
+ }
+ $('empty').textContent=selected.length?'':'当前记录没有符合筛选条件的差异';
+ $('page').textContent=(page+1)+' / '+max;$('back').disabled=page===0;$('more').disabled=page+1>=max
+}
+function draw(i){
+ index=Math.max(0,Math.min(data.length-1,i));page=0;$('msg').textContent='';showGroups();
+ $('num').value=index+1;$('prev').disabled=!index;$('next').disabled=index===data.length-1;
+ const [t,a,b,q,c,d,reverse,events,line,known]=data[index],filter=+$('filter').value;
+ selected=filter?events.filter(e=>e[0]===filter):events;
+ $('desc').textContent=(line?'PAF #'+line+'　':'')+t+' ['+a+', '+b+')　←　'+q+' ['+c+', '+d+')　'+(reverse?'反向 −':'正向 +');
+ $('total').textContent=known?selected.length+' 条记录':'缺少 cs 标签，差异未知';$('legend').replaceChildren();
+ const ctx=$('plot').getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,2000,376);ctx.font='26px system-ui';
+ const x=v=>200+1720*((v-a)/(b-a));
+ ctx.fillStyle='#18364a';ctx.textAlign='left';ctx.fillText($('desc').textContent,20,38,1950);
+ $('filter').disabled=!known;$('save').disabled=!known;
+ if(!known){ctx.fillText('缺少 cs 标签，差异未知',20,150);table();$('empty').textContent='没有可解码的差异信息';return}
+ for(let j=1;j<=4;j++){
+ const item=document.createElement('b');item.style.color=colors[j];item.textContent=names[j]+'　'+events.filter(e=>e[0]===j).length;$('legend').append(item);
+ ctx.fillStyle=colors[j];ctx.fillText(names[j],20,38+j*62);ctx.fillStyle='#e4edf2';ctx.fillRect(200,27+j*62,1720,3)
+ }
+ for(const [j,u,v] of selected){ctx.fillStyle=colors[j];ctx.fillRect(x(u)-2,13+j*62,Math.max(5,x(v)-x(u)),32)}
+ ctx.fillStyle='#466576';ctx.fillText(a,200,346);ctx.textAlign='right';ctx.fillText(b,1920,346);table()
+}
+$('num').onchange=()=>draw(Math.trunc(+$('num').value)-1);
+$('prev').onclick=()=>draw(index-1);$('next').onclick=()=>draw(index+1);
+$('filter').onchange=()=>draw(index);$('back').onclick=()=>{page--;table()};$('more').onclick=()=>{page++;table()};
+$('find').onclick=()=>{const query=$('search').value.trim().toLowerCase();for(let j=1;j<=data.length;j++){const i=(index+j)%data.length;if((data[i][8]&&query==='#'+data[i][8])||[data[i][0],data[i][3]].some(v=>v.toLowerCase().includes(query))){draw(i);return}}$('msg').textContent='未找到记录'};
+$('search').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=$('plot').toDataURL();a.download='alignment-'+(index+1)+'.png';a.click()};
+let matches=[],offset=0;
+function showGroups(){
+ const body=$('groups');body.replaceChildren();
+ const field=$('axis').value==='target'?0:3;
+ for(const row of matches.slice(offset,offset+6)){
+  const tr=body.insertRow(),name=row[1],btn=document.createElement('button');
+  btn.textContent=name;btn.title='跳转到组内下一条记录';
+  btn.onclick=()=>{
+   for(let j=1;j<=data.length;j++){
+    const i=(index+j)%data.length;
+    if(data[i][field]===name){$('filter').value='0';draw(i);$('desc').scrollIntoView({block:'center'});break}
+   }
+  };
+  tr.insertCell().append(btn);
+  for(const n of row.slice(2))tr.insertCell().textContent=n===null?'—':n.toLocaleString('zh-CN');
+  if(data[index][field]===name)tr.className='active';
+ }
+ $('groupInfo').textContent=matches.length?(offset+1)+'–'+Math.min(offset+6,matches.length)+' / '+matches.length+' 组 · 点击名称循环查看组内记录':'未找到匹配的分组';
+ $('gprev').disabled=offset===0;$('gnext').disabled=offset+6>=matches.length;
+}
+function resetGroups(){
+ offset=0;const term=$('lookup').value.trim().toLowerCase(),k=+$('order').value;
+ matches=groups.filter(r=>r[0]===$('axis').value&&r[1].toLowerCase().includes(term));
+ if(k!==1)matches.sort((a,b)=>b[k]-a[k]);
+ showGroups();
+}
+$('gprev').onclick=()=>{offset-=6;showGroups()};$('gnext').onclick=()=>{offset+=6;showGroups()};
+$('axis').onchange=$('order').onchange=$('lookup').oninput=resetGroups;
+if(data.length){resetGroups();if(data[0][8])$('search').placeholder='名称或 #原行号';draw(0)}
+else{document.querySelectorAll('nav,section').forEach(el=>el.hidden=true);document.querySelector('nav').style.display='none';$('count').textContent='筛选后没有保留记录，请查看 selection.tsv'}
+
+</script></html>

@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OGGI · FIMO 多表核对</title>
+<style>
+body{font:15px system-ui;color:#17364a;background:#f2f6f8;max-width:1250px;margin:4% auto;padding:0 3%}
+section{background:white;padding:20px;border-radius:14px;overflow:auto;margin:20px 0}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td{text-align:right;border-bottom:1px solid #e5edf2;padding:10px}th:first-child,td:first-child{text-align:left}
+td:first-child{position:sticky;left:0;background:white}input,select,button{font:inherit;padding:8px;border:1px solid #bdd0db;border-radius:7px;background:white;color:inherit}
+p{line-height:1.6;color:#496271}strong{color:#12766a}nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+</style>
+<h1>FIMO 多表核对</h1><p id="summary"></p>
+<section><nav><input id="query" placeholder="搜索标识符" aria-label="搜索标识符"><select id="filter" aria-label="范围"><option value="">全部记录</option><option value="repeat">多表出现</option><option value="missing">缺少 Q 值</option><option value="one">单表独有</option></select><strong id="total"></strong></nav>
+<p>各表列为记录数，0 表示未出现。重复次数按同一标识符下各表去重名称数之和减去名称并集大小计算。</p>
+<table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table>
+<nav><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></nav></section>
+<h2>来源表</h2><p>归档序号从 1 开始，包含目录项。来源表编号按文件顺序排列，未导出文件名和序列名称。</p>
+<section><table><thead><tr><th>来源</th><th>归档序号</th><th>记录数</th><th>标识符数</th><th>缺少 Q 值</th></tr></thead><tbody id="sources"></tbody></table></section>
+<script>
+const [sources,grid]=__DATA__, $=id=>document.getElementById(id)
+function fill(row,values){for(const v of values)row.insertCell().textContent=v}
+for(const s of sources)fill($('sources').insertRow(),s)
+$('summary').textContent=sources.length+' 张表 · '+sources.reduce((n,r)=>n+r[2],0)+' 条记录 · '+sources.filter(s=>!s[2]).length+' 张空表'
+for(const label of ['标识符','表数','记录数','名称数','重复次数','缺少 Q 值',...sources.map(s=>s[0])])$('head').appendChild(document.createElement('th')).textContent=label
+let page=0
+function draw(){
+ const q=$('query').value.toLowerCase(),scope=$('filter').value
+ const rows=grid.filter(([id,v])=>id.toLowerCase().includes(q)&&(!scope||(scope==='repeat'?v[0]>1:scope==='one'?v[0]===1:v[4]>0)))
+ $('rows').replaceChildren()
+ for(const [id,v,a] of rows.slice(page*30,page*30+30))fill($('rows').insertRow(),[id,...v,...a])
+ const pages=Math.max(1,Math.ceil(rows.length/30))
+ $('page').textContent=(page+1)+' / '+pages
+ $('prev').disabled=!page;$('next').disabled=page+1===pages
+ $('total').textContent=rows.length+' / '+grid.length+' 个标识符'
+}
+for(const k of ['query','filter'])$(k).oninput=()=>{page=0;draw()}
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};draw()
+</script></html>

@@ -1,0 +1,78 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OGGI · 多组双轴连带图</title>
+<style>
+*{box-sizing:border-box}body{margin:28px auto;max-width:1200px;width:94%;background:#f3f6f5;color:#173746;font:15px/1.6 system-ui}
+a{color:#116859}nav,header,section{display:flex;align-items:center;gap:16px;flex-wrap:wrap}nav a:first-child,h1{margin-right:auto}h1{font-size:28px}
+button,select{font:inherit;padding:6px 12px;max-width:260px;border:1px solid #bdd0cb;border-radius:7px;background:white;color:inherit}
+button{background:#12655e;color:white;cursor:pointer}button:disabled{opacity:.45;cursor:default}main{background:white;border:1px solid #d4e1dd;border-radius:14px;padding:20px;overflow-wrap:anywhere}
+#plot{overflow:auto;max-height:68vh}svg{display:block;min-width:860px;width:100%}path{cursor:pointer}path:hover,path:focus{stroke:#183847;stroke-width:2;outline:none}
+#info{padding:12px;background:#eaf3f2;border-radius:6px;margin-top:10px}small{font-size:14px;color:#476275}
+</style>
+<nav><a href="index.html">← 多组区块比较</a><a href="ordered.html">有序覆盖</a><a href="chains.tsv">候选链</a><a href="block-order.tsv">逐块核对</a></nav>
+<header><h1>多组双轴连带图</h1><button id="save">下载 SVG</button></header>
+<main><section><label>参考分段 <select id="segment"></select></label><label>对照组 <select id="group"><option>全部</option></select></label>
+<label><input id="alts" type="checkbox"> 显示备选链</label><label><input id="scale" type="checkbox"> 统一比例尺</label></section>
+<p id="summary"></p><div id="plot"></div><div id="info" aria-live="polite"></div>
+<section><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></section>
+<p id="missing"></p><small>上下轴均从左向右递增。蓝绿色为正向，橙色交叉带为反向。默认每条轴按自身全长铺满，统一比例尺按当前筛选的最长轴缩放。并列时展示原有排序选中的一条，可展开其余候选。坐标从 0 开始，不含右端。单块也可入选，不能据此判断同源关系。</small></main>
+<script id="data" type="application/json">__TRACKS__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),[ref,segments,compared,missing,complete]=JSON.parse($('data').textContent);
+segments.forEach(([id],i)=>$('segment').add(new Option(id,i)));
+compared.forEach((g,i)=>$('group').add(new Option(g,i)));
+let page=0,chart;
+const limit=12,fmt=n=>BigInt(n).toLocaleString('en-US');
+function add(parent,tag,attrs,text){
+ const n=document.createElementNS('http://www.w3.org/2000/svg',tag);
+ for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);
+ if(text!==undefined)n.textContent=text;parent.append(n);return n
+}
+function draw(){
+ const [id,len,all]=segments[$('segment').selectedIndex],focus=compared[$('group').selectedIndex-1];
+ const rows=all.filter(r=>(focus===undefined||r[0]===focus)&&($('alts').checked||r[5]));
+ const seen=new Set(all.map(r=>r[0])),none=compared.filter(g=>!seen.has(g));
+ $('missing').textContent='已比较但本分段无有序链：'+(none.join('、')||'无')+'　未与参考组比较：'+(missing.join('、')||'无')+(complete?'':'　仅含报告中出现的分段');
+ const max=rows.reduce((v,r)=>Math.max(v,Number(r[3])),Number(len));
+ const pages=Math.max(1,Math.ceil(rows.length/limit)), lanes=rows.slice(page*limit,(page+1)*limit);
+ $('prev').disabled=page===0;$('next').disabled=page+1>=pages;$('save').disabled=!lanes.length;
+ $('page').textContent=(page+1)+' / '+pages;
+ $('summary').textContent=ref+' / '+id+' · '+fmt(len)+' bp　'+rows.length+' 条链　'+rows.reduce((n,r)=>n+r[7].length,0)+' 个区块';
+ $('info').textContent=lanes.length?'选择连带，查看两侧区间和原始行号。':'当前分段和组别没有可显示的链。';
+ $('plot').replaceChildren();
+ const h=lanes.length*148+42;
+ chart=add($('plot'),'svg',{viewBox:'0 0 1100 '+h,width:1100,height:h,style:'height:auto','font-family':'system-ui,sans-serif','font-size':14,fill:'#173746',role:'group','aria-label':'双轴区块'});
+ add(chart,'rect',{width:1100,height:h,fill:'white'});
+ const label=(x,y,t,more={})=>add(chart,'text',{x,y,...more},t);
+ label(14,24,'OGGI   /   '+($('scale').checked?'统一比例尺':'各轴独立缩放')+'     ·     正向 / 蓝绿     反向 / 橙色     ·     '+$('page').textContent);
+ const short=s=>Array.from(s).length>19?Array.from(s).slice(0,18).join('')+'…':s;
+ lanes.forEach(([group,file,other,size,rev,selected,tied,blocks],i)=>{
+  const y=68+i*148,color=rev?'#ca5726':'#087f82';
+  const x=(n,l)=>236+840*Number(n)/($('scale').checked?max:Number(l));
+  function axis(name,s,l,yy){
+   const line=add(chart,'line',{x1:236,x2:x(l,l),y1:yy,y2:yy,stroke:'#365365','stroke-width':4});
+   add(line,'title',{},name+' / '+s+' · '+l+' bp');
+   const item=label(14,yy+4,short(name+' / '+s),{'font-weight':600});
+   add(item,'title',{},name+' / '+s);
+   label(14,yy+22,fmt(l)+' bp',{'font-size':12,fill:'#526c7b'})
+  }
+  label(236,y-12,(selected?'入选':'备选')+(tied?' · 并列最佳':'')+'　'+(rev?'反向 ←':'正向 →')+'　'+blocks.length+' 块',{fill:color,'font-weight':600});
+  for(const [line,a,b,c,d] of blocks){
+   const left=x(a,len),right=x(b,len),lo=x(rev?d:c,size),hi=x(rev?c:d,size);
+   const text=file+' · 第 '+line+' 行　'+ref+'/'+id+' ['+a+', '+b+')　'+group+'/'+other+' ['+c+', '+d+')　'+(rev?'反向':'正向');
+   const path=add(chart,'path',{d:'M '+left+' '+y+' H '+right+' L '+hi+' '+(y+75)+' H '+lo+' Z',fill:color,'fill-opacity':selected?.58:.32,stroke:color,'stroke-width':.7,tabindex:0,'aria-label':text});
+   add(path,'title',{},text);
+   for(const event of ['click','focus','mouseenter'])path.addEventListener(event,()=>{$('info').textContent=text});
+  }
+  axis(ref,id,len,y);axis(group,other,size,y+75);
+  add(chart,'line',{x1:14,x2:1080,y1:y+109,y2:y+109,stroke:'#dfebe9'})
+ })
+}
+for(const k of ['segment','group','alts','scale'])$(k).onchange=()=>{page=0;draw()};
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
+$('save').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(chart)],{type:'image/svg+xml'}));
+ const a=document.createElement('a');a.href=url;a.download='macro-'+($('segment').selectedIndex+1)+'-'+(page+1)+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000)
+};
+draw()
+</script></html>

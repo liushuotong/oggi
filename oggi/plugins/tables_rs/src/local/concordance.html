@@ -1,0 +1,67 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none'">
+<title>跨组差异结果 · OGGI</title>
+<style>
+*{box-sizing:border-box}body{background:#f2f6f4;color:#16383c;margin:0;font:15px/1.6 system-ui,sans-serif}main{width:min(1260px,95%);margin:24px auto}header,.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header{color:#076456;font-weight:650;border-bottom:1px solid #cadbd8;padding-bottom:14px}a{color:#076456}h1{margin:20px 0 4px}h2{font-size:18px;margin:0}section{background:white;padding:18px;border:1px solid #d5e4df;border-radius:12px;margin:16px 0}p{margin:6px 0 12px}small{color:#476367}.scroll{overflow:auto;max-height:470px;margin:12px 0}table{border-spacing:0;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{padding:8px 11px;text-align:center;border-bottom:1px solid #e0ebe8}th{position:sticky;top:0;background:#e9f1ef;z-index:2}td:first-child,th:first-child{position:sticky;left:0;text-align:left;background:#f6faf8;z-index:1}th:first-child{z-index:3}button,input,select{font:inherit;color:inherit;background:white;border:1px solid #b9ceca;padding:7px 11px;border-radius:7px;max-width:100%}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}#download{color:white;background:#006858}tr.selected td{background:#d6ede6}.up{background:#ffe2d4;color:#943c13}.down{background:#dce9ff;color:#194e88}.missing{background:#f5ebcb}.absent{background:#e8eaec;color:#565e66}.other{background:#f7f9fa}#matrix td{border:1px solid white}#matrix td:first-child{min-width:110px}#matrix th{white-space:normal;min-width:170px}#matrix th:first-child{min-width:105px}#pairs button{width:100%;padding:4px 9px}#status{font-weight:600}
+</style>
+<main><header><span>OGGI　/　结果比较</span><a href="volcano.html">查看各组火山图 ↗</a></header>
+<h1>跨组差异结果</h1><p id="total"></p><small>@LIMITS@。火山图页的临时阈值不会改变本页。</small>
+<section><h2>两两比较</h2><p>点击左侧组对查看明细。仅比较两组都有完整数值的 ID。交并比将同向和反向都计为共同达标。</p>
+<div class="scroll"><table><thead><tr><th>左组 / 右组</th><th>可比较</th><th>排除</th><th>同向</th><th>反向</th><th>仅左</th><th>仅右</th><th>均未达标</th><th>交并比</th></tr></thead><tbody id="pairs"></tbody></table></div></section>
+<section><div class="bar"><h2 id="which"></h2><button id="download">导出当前筛选 TSV</button></div>
+<p>↑ 上调　↓ 下调　· 未达阈值　? 数值缺失　— 无记录</p>
+<div class="bar"><select id="type" aria-label="分类"></select><input id="query" type="search" placeholder="搜索 ID" aria-label="搜索 ID"><span id="status" role="status"></span></div>
+<div class="scroll"><table id="matrix"><thead></thead><tbody></tbody></table></div>
+<div class="bar"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div></section></main>
+<script type="application/json" id="data">@DATA@</script>
+<script>
+'use strict'
+const $=s=>document.querySelector(s)
+const [groups,pairs,rows]=JSON.parse($('#data').textContent)
+const names=['同向','反向','仅左达标','仅右达标','均未达标','排除']
+const state={U:['up','↑'],D:['down','↓'],'.':['other','·'],'?':['missing','?'],'-':['absent','—']}
+let chosen=0,page=0,selected=[]
+$('#total').textContent=groups.length+' 个对比组 · '+rows.length+' 个不同 ID · '+pairs.length+' 个组对'
+;['全部',...names].forEach((label,i)=>$('#type').add(new Option(label,i-1)))
+function category(a,b){
+ if('?-'.includes(a)||'?-'.includes(b))return 5
+ if(a==='.')return b==='.'?4:3
+ return b==='.'?2:a===b?0:1
+}
+function draw(){
+ const body=$('#matrix tbody');body.replaceChildren()
+ for(const [name,code] of selected.slice(page*50,page*50+50)){
+  const tr=body.insertRow();tr.insertCell().textContent=name
+  for(const c of code){const td=tr.insertCell();[td.className,td.textContent]=state[c]}
+ }
+ $('#prev').disabled=page===0;$('#next').disabled=(page+1)*50>=selected.length
+ $('#page').textContent=(page+1)+' / '+Math.max(1,Math.ceil(selected.length/50))
+}
+function filter(){
+ const [i,j]=pairs[chosen],query=$('#query').value.toLowerCase(),type=Number($('#type').value)
+ selected=rows.filter(([name,code])=>(type<0||category(code[i],code[j])===type)&&name.toLowerCase().includes(query))
+ $('#which').textContent=groups[i]+' / '+groups[j]
+ $('#status').textContent=selected.length+' 条匹配记录'
+ $('#download').disabled=!selected.length
+ page=0;draw()
+}
+pairs.forEach(([i,j,n,score],idx)=>{
+ const tr=$('#pairs').insertRow(),button=document.createElement('button')
+ button.textContent=groups[i]+' / '+groups[j]
+ button.onclick=()=>{$('#pairs').rows[chosen].classList.remove('selected');chosen=idx;tr.classList.add('selected');filter()}
+ if(!idx)tr.classList.add('selected')
+ tr.insertCell().append(button)
+ for(const value of [rows.length-n[5],n[5],...n.slice(0,5),score===null?'—':(100*score).toFixed(2)+'%'])tr.insertCell().textContent=value
+})
+const header=$('#matrix thead').insertRow()
+for(const label of ['ID',...groups]){const th=document.createElement('th');th.textContent=label;header.append(th)}
+$('#query').oninput=$('#type').onchange=filter
+$('#prev').onclick=()=>{page--;draw()};$('#next').onclick=()=>{page++;draw()}
+$('#download').onclick=()=>{
+ const line=values=>values.map(v=>'"'+v.replaceAll('"','""')+'"').join('\t')+'\n'
+ const data=[line(['id',...groups]),...selected.map(([name,code])=>line([name,...Array.from(code,c=>state[c][0])]))]
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(data,{type:'text/tab-separated-values;charset=utf-8'}))
+ a.download='selection.tsv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+filter()
+</script></html>

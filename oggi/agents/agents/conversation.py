@@ -430,6 +430,7 @@ class Session:
     def planbox(self):
         same_draft = self.steps == [s for s, _ in self.run_steps]
         return {"items": [{"ordinal": i + 1, "label": display(s),
+                           **({"tbtools": s["tbtools"]} if "tbtools" in s else {}),
                            "status": self.run_steps[i][1] if same_draft else "pending"}
                           for i, s in enumerate(self.steps)]}
 

@@ -1,0 +1,172 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>成员集合聚类 · OGGI</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f6f7;color:#193a45;font:14px/1.55 system-ui;margin:0}main{max-width:1240px;margin:auto;padding:24px}
+header,nav,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small{letter-spacing:.16em;color:#42726e;font-weight:bold}h1{margin:4px 0;font-size:26px}a{color:#006d69;text-underline-offset:4px}
+section{padding:17px;background:white;border:1px solid #d8e4e6;border-radius:14px;margin:15px 0}
+.wrap{overflow:auto;max-height:56vh}table{border-spacing:3px;font-size:13px;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;border:1px solid #c6d7d9;background:white;padding:6px;border-radius:5px;color:inherit;max-width:200px}button{cursor:pointer}
+td button{width:100%;min-width:62px;height:33px;border:0}button:hover,button[aria-pressed=true]{outline:2px solid #ba5a26;outline-offset:-2px}
+th{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px;background:white;position:sticky;top:0;z-index:1}
+tbody th{left:0;text-align:left;padding:0 6px}td{padding:0}svg{display:block}p{color:#4a6570}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.cols div{background:#f1f6f6;padding:12px;border-radius:8px;overflow-wrap:anywhere}
+pre{max-height:170px;overflow:auto;font:13px/1.7 ui-monospace,monospace;white-space:pre-wrap;margin:8px 0}
+@media(max-width:680px){.cols{grid-template-columns:1fr}main{padding:10px}}
+#criteria{display:flex;gap:10px 16px;flex-wrap:wrap}#regions details{padding:10px 0;overflow-wrap:anywhere}#regions summary{cursor:pointer;padding:6px 0}#regions select,#regions input{max-width:100%}#regionsList summary div{height:6px;border-radius:4px;background:#14847c;margin-top:6px}#regionsList details{border-top:1px solid #e3ebed}#regions h2{margin:0}
+</style>
+<main><header><div><small>OGGI　/　GROUPS</small><h1>成员集合聚类</h1></div>
+<nav><a href="matrix.tsv" download>相似度矩阵</a><a href="pairs.tsv" download>逐对统计</a><a href="groups.tsv" download>分组清单</a><a href="merges.tsv" download>合并记录</a><a href="tree.nwk" download>Newick 树</a></nav></header>
+<p id="summary"></p>
+<section><div class="wrap"><table><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table></div>
+<p>树按平均连接法聚类，横向距离从左到右为 1 至 0。格内显示 Jaccard 相似度，颜色越深，共有成员占并集的比例越高。点击格子查看成员。</p></section>
+<section><div class="bar"><nav><label>行 <select id="a"></select></label><label>列 <select id="b"></select></label></nav>
+<label>筛选成员 <input id="query" type="search" placeholder="输入名称片段"></label></div>
+<p id="detail" aria-live="polite"></p><div class="cols" id="lists"></div></section>
+<section id="growth">
+<div class="bar"><h2>选取多少组，能看到多少成员？</h2><a href="accumulation.tsv" download>下载均值表</a></div>
+<p>每种选法等可能，组内不重复计数。实线表示至少出现一次的成员，虚线表示每组都有的成员。曲线使用当前报告的所有组，不受下方筛选影响。</p>
+<svg id="growthPlot" role="img" aria-label="不同选组数下的平均并集与交集" viewBox="0 0 760 220" style="width:100%;max-width:960px;margin:auto"></svg>
+<div class="bar"><label>选取组数 <input type="range" min="1" id="sampleSize"></label><output for="sampleSize" id="estimate" aria-live="polite"></output></div>
+</section><section id="regions">
+<div class="bar"><h2>多组精确交集</h2><nav><a href="patterns.tsv">组合</a><a href="members.tsv">成员</a><a href="spectrum.tsv">频数</a></nav></div>
+<p>每个成员只归入一个组合。选择必含组和排除组，再按出现组数查看独有或共有成员。</p>
+<nav><label>出现组数 <select id="degree"><option value="0">全部</option></select></label>
+<label>查找成员 <input type="search" id="findItem"></label><button id="resetRegions">重置条件</button></nav>
+<details open><summary>设置组条件</summary><div id="criteria"></div></details>
+<p id="totals" aria-live="polite"></p>
+<div id="regionsList"></div>
+<nav><button id="prevRegion">上一页</button><span id="pageRegion"></span><button id="nextRegion">下一页</button></nav>
+</section>
+</main>
+<script>
+'use strict'
+const [names,regions,scores,order,historyRows,curve]=@DATA@
+const copies=@COUNTS@
+const amount=(i,x)=>Object.hasOwn(copies[i],x)?copies[i][x]:0
+const items=names.map(()=>[])
+for(const [keys,values] of regions)for(const k of keys)for(const x of values)items[k].push(x)
+for(const group of items)group.sort()
+const el=id=>document.getElementById(id),sets=items.map(x=>new Set(x))
+function add(p,t,s){const x=document.createElement(t);x.textContent=s;p.append(x);return x}
+el('summary').textContent=names.length+' 个组　·　'+new Set(items.flat()).size+' 个不同成员　·　'+names.length*(names.length-1)/2+' 对比较'
+add(el('head'),'th','距离 1 → 0');add(el('head'),'th','组 / 成员数')
+const coords=[],buttons=[]
+for(const [k,i] of order.entries()){
+ const th=add(el('head'),'th',names[i]);th.title=names[i]
+ for(const id of ['a','b'])add(el(id),'option',names[i]).value=i
+ const tr=el('body').insertRow()
+ if(!k){const td=tr.insertCell();td.rowSpan=order.length;td.id='tree'}
+ coords[i]=[153,k*36+16.5]
+ add(tr,'th',names[i]+' / '+items[i].length).title=names[i]
+ buttons[i]=[]
+ for(const j of order){
+  const v=scores[i][j],b=add(tr.insertCell(),'button',(100*v).toFixed(1)+'%')
+  b.title=names[i]+' × '+names[j]+' · '+v.toFixed(6)
+  b.setAttribute('aria-label',b.title)
+  b.style.background='hsl(174 51% '+(96-v*70)+'%)'
+  b.style.color=v>.61?'white':'#143a3b'
+  b.onclick=()=>{el('a').value=i;el('b').value=j;draw()}
+  buttons[i][j]=b
+ }
+}
+const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+svg.setAttribute('width',156);svg.setAttribute('height',36*names.length-3)
+el('tree').append(svg)
+for(const row of historyRows.trim().split('\n').slice(1)){
+ const [id,l,r,d]=row.split('\t').map(Number),[lx,ly]=coords[l-1],[rx,ry]=coords[r-1],x=153-150*d
+ coords[id-1]=[x,(ly+ry)/2]
+ const path=document.createElementNS(svg.namespaceURI,'path')
+ path.setAttribute('d','M'+lx+' '+ly+' H'+x+' V'+ry+' H'+rx)
+ path.setAttribute('stroke','#437876');path.setAttribute('stroke-width','1.7');path.setAttribute('fill','none');svg.append(path)
+}
+let active
+function draw(){
+ const i=+el('a').value,j=+el('b').value,q=el('query').value.toLowerCase()
+ active?.setAttribute('aria-pressed','false');active=buttons[i][j];active.setAttribute('aria-pressed','true')
+ const shared=items[i].filter(x=>sets[j].has(x)),left=items[i].filter(x=>!sets[j].has(x)),right=items[j].filter(x=>!sets[i].has(x))
+ el('detail').textContent='共有 '+shared.length+'　/　并集 '+(shared.length+left.length+right.length)+'　·　相似度 '+(scores[i][j]*100).toFixed(2)+'%'
+ el('lists').replaceChildren()
+ for(const [title,arr] of [['仅行组',left],['共有',shared],['仅列组',right]]){
+  const filtered=arr.filter(x=>x.toLowerCase().includes(q)),box=add(el('lists'),'div','')
+  add(box,'strong',title+'　'+filtered.length+' / '+arr.length)
+  const lines=copies?filtered.map(x=>x+' ('+amount(i,x)+' / '+amount(j,x)+')'):filtered
+  add(box,'pre',lines.join('\n')||'—')
+ }
+}
+el('b').value=order[1];el('a').onchange=el('b').onchange=el('query').oninput=draw;draw()
+{
+ const filters=names.map((name,i)=>{
+  const label=add(el('criteria'),'label',name+' ')
+  const select=add(label,'select','')
+  for(const [key,text] of [['any','不限'],['yes','必含'],['no','排除']])add(select,'option',text).value=key
+  add(el('degree'),'option',String(i+1)).value=i+1
+  select.onchange=refresh
+  return select
+ })
+ let page=0,rows=[]
+ const size=12
+ function refresh(){
+  const q=el('findItem').value.trim().toLowerCase(),degree=Number(el('degree').value)
+  const active=filters.flatMap((x,i)=>x.value==='any'?[]:[[i,x.value==='yes']])
+  rows=[];page=0
+  let total=0
+  regions.forEach(([keys,values],i)=>{
+   if((degree&&keys.length!==degree)||active.some(([k,must])=>keys.includes(k)!==must))return
+   const hits=q?values.filter(x=>x.toLowerCase().includes(q)):values
+   if(hits.length){rows.push([i,keys,hits]);total+=hits.length}
+  })
+  el('totals').textContent=rows.length+' 个组合 · '+total+' 个成员'
+  render()
+ }
+ function render(){
+  const list=el('regionsList');list.replaceChildren()
+  const peak=Math.max(1,...rows.slice(page*size,(page+1)*size).map(r=>r[2].length))
+  for(const [i,keys,hits] of rows.slice(page*size,(page+1)*size)){
+   const box=add(list,'details',''),line=add(box,'summary','')
+   add(line,'strong','#'+(i+1)+'　'+hits.length+' 个成员　')
+   add(line,'span',keys.map(k=>names[k]).join(' ∩ '))
+   add(line,'div','').style.width=100*hits.length/peak+'%'
+   box.ontoggle=()=>{if(box.open&&box.children.length===1)add(box,'pre',hits.join('\n'))}
+  }
+  el('prevRegion').disabled=!page
+  el('nextRegion').disabled=(page+1)*size>=rows.length
+  el('pageRegion').textContent=(rows.length?page+1:0)+' / '+Math.ceil(rows.length/size)+' 页 · 条长按本页最大值缩放'
+ }
+ el('prevRegion').onclick=()=>{page--;render()}
+ el('nextRegion').onclick=()=>{page++;render()}
+ el('degree').onchange=el('findItem').oninput=refresh
+ el('resetRegions').onclick=()=>{filters.forEach(x=>x.value='any');el('degree').value='0';el('findItem').value='';refresh()}
+ refresh()
+}
+{
+ const plot=el('growthPlot'),slider=el('sampleSize'),n=curve.length,max=curve[n-1][0]
+ const x=i=>80+650*i/(n-1),y=v=>182-158*v/max
+ function draw(tag,attrs,label=''){
+  const node=document.createElementNS(plot.namespaceURI,tag)
+  for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v)
+  node.textContent=label;plot.append(node);return node
+ }
+ for(const v of [...new Set([0,Math.round(max/2),max])]){
+  draw('line',{x1:80,x2:730,y1:y(v),y2:y(v),stroke:'#d8e4e6'})
+  draw('text',{x:69,y:y(v)+5,'text-anchor':'end',fill:'#45616c'},v)
+ }
+ for(const i of new Set(Array.from({length:7},(_,t)=>Math.round(t*(n-1)/6))))
+  draw('text',{x:x(i),y:208,'text-anchor':'middle',fill:'#45616c'},i+1)
+ const guide=draw('line',{y1:19,y2:182,stroke:'#7899a3'})
+ const dots=['#00766a','#b94d18'].map((color,j)=>{
+  draw('polyline',{points:curve.map((r,i)=>x(i)+','+y(r[j])).join(' '),fill:'none',stroke:color,'stroke-width':3,'stroke-dasharray':j?'7 4':'none'})
+  return draw('circle',{fill:color,r:j?4:6,stroke:'white'})
+ })
+ slider.max=n;slider.value=Math.ceil(n/2)
+ function update(){
+  const i=Number(slider.value)-1
+  guide.setAttribute('x1',x(i));guide.setAttribute('x2',x(i))
+  dots.forEach((dot,j)=>{dot.setAttribute('cx',x(i));dot.setAttribute('cy',y(curve[i][j]))})
+  el('estimate').textContent= (i+1)+' / '+n+' 组　平均并集 '+curve[i][0].toFixed(2)+'　平均交集 '+curve[i][1].toFixed(2)
+ }
+ slider.oninput=update
+ plot.onclick=e=>{const b=plot.getBoundingClientRect();slider.value=1+Math.round(((e.clientX-b.left)*760/b.width-80)*(n-1)/650);update()}
+ update()
+}
+</script></html>

@@ -9,6 +9,7 @@ fn run(root: &Path) -> io::Result<ExitCode> {
     cmd.args(["-X", "utf8", "-m", "oggi"])
         .env("PATH", env::join_paths(paths).map_err(io::Error::other)?)
         .env("OGGI_AGENT_TUI_BIN", tools.join("oggi-agents-tui.exe"))
+        .env("OGGI_TABLES_BIN", tools.join("oggi-tables.exe"))
         .env("OGGI_REDUCE_RS", &tools)
         .env("OGGI_SUBCOLI_LIB", tools.join("oggi_subcoli.dll"));
     let args: Vec<_> = env::args_os().skip(1).collect();

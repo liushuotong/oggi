@@ -22,6 +22,13 @@ class Inventory(unittest.TestCase):
             self.assertTrue(all(cell.strip() for cell in row), row)
             self.assertIn(row[8], {"blocked", "done", "excluded"})
             self.assertNotEqual(row[9], "—")
+        links = {r[0]: r[-1] for r in rows}
+        self.assertEqual({key for key, link in links.items() if link == "—"},
+                         {f"store:{i}" for i in (20, 22, 37, 72, 73, 74)})
+        for key, link in links.items():
+            if link != "—":
+                pr = 4 if key.startswith("oggi:") else 5
+                self.assertEqual(link, f"[#{pr}](https://github.com/liushuotong/oggi/pull/{pr})")
         store = [r[:3] for r in rows if r[0].startswith("store:")]
         self.assertEqual(
             Counter(r[2] for r in store),

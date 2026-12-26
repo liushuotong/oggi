@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>Sanger · 分段质量图</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f6;color:#143744;font:15px/1.55 system-ui,sans-serif}main{max-width:1150px;margin:auto;padding:3vw}header,nav,.legend,.tools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+small,a{color:#006f67}small{letter-spacing:2px;font-weight:700}a{text-underline-offset:4px}h1{font-size:30px;margin:3px 0}p{color:#486470;margin:8px 0 18px}section{border:1px solid #d8e4e4;border-radius:15px;background:white;padding:18px}
+.legend{justify-content:flex-start;gap:18px;font-size:14px}.legend span:before{content:"";display:inline-block;background:var(--c);width:18px;height:8px;border-radius:2px;margin-right:6px}
+canvas{width:100%;height:370px;display:block;cursor:crosshair}button,select{padding:7px 12px;background:white;border-radius:7px;color:inherit;border:1px solid #b6c9cc;font:inherit}button{cursor:pointer}button:disabled{opacity:.4}input{flex:1;min-width:80px;accent-color:#05756c}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:10px;background:#f2f7f7;border-radius:10px;padding:14px;margin-top:14px;font-size:13px;color:#47636b}
+b{display:block;font-size:18px;color:#163d48;font-variant-numeric:tabular-nums}
+</style>
+<main><header><div><small>SANGER　/　ABIF + QUAL</small><h1>分段质量图</h1></div><nav><a href="index.html">返回样本列表</a><a href="profile.tsv" download>下载全部分段 TSV ↓</a></nav></header>
+<p id="intro"></p>
+<section><div class="tools"><div class="legend"><span style="--c:#ccecea">P10–P90</span><span style="--c:#78c7bc">P25–P75</span><span style="--c:#006962">中位数</span><span style="--c:#b04f17">平均 Q</span><span style="--c:#5369ad">样本覆盖率</span></div>
+<label>显示范围 <select id="view"><option value="0">全部</option><option value="80">局部 80 段</option><option value="20">局部 20 段</option></select></label></div>
+<canvas aria-label="各位置段的质量分布和样本覆盖率，用下方滑块逐段查看"></canvas>
+<div class="tools"><button id="prev">上一段</button><input aria-label="选择位置段" type="range" min="0" value="0"><button id="next">下一段</button></div>
+<div id="stats" role="status"></div></section>
+<p>横轴为位置，每段等宽。上图按实际观测值统计，虚线表示设定的 Q 阈值。下图显示该段仍有记录的样本比例。短记录结束后不补零。点击图形或移动滑块查看详细值。</p></main>
+<script type="application/json" id="data">@DATA@</script>
+<script>
+const $=s=>document.querySelector(s), [total,width,cut,rows]=JSON.parse($('#data').textContent);
+const canvas=$('canvas'),ctx=canvas.getContext('2d'),slider=$('input'),n=rows.length;
+$('#intro').textContent=total+' 份可读样本　·　每段 '+width+' 个位置　·　共 '+n+' 段　·　达标条件 Q ≥ '+cut;
+slider.max=n-1;
+const topQ=Math.ceil(Math.max(10,cut,...rows.map(r=>Math.max(r[9],r[4])))/10)*10;
+let first,step,count;
+function draw(){
+ const idx=+slider.value,r=rows[idx],w=canvas.clientWidth,d=devicePixelRatio||1;
+ canvas.width=w*d;canvas.height=370*d;ctx.scale(d,d);ctx.font='12px system-ui';
+ count=Math.min(n,+$('#view').value||n);first=Math.max(0,Math.min(n-count,idx-Math.floor(count/2)));
+ step=(w-75)/count;
+ const x=i=>50+(i-first+.5)*step,y=q=>226-194*q/topQ;
+ function line(coords,color,lw=1,fill=false){
+ ctx.beginPath();for(const [a,b] of coords)ctx.lineTo(a,b);
+ if(fill){ctx.fillStyle=color;ctx.fill()}else{ctx.strokeStyle=color;ctx.lineWidth=lw;ctx.stroke()}}
+ function text(s,a,b,align='right'){ctx.fillStyle='#415e69';ctx.textAlign=align;ctx.fillText(s,a,b)}
+ for(let k=0;k<=5;k++){const q=k*topQ/5;line([[50,y(q)],[w-25,y(q)]],'#e1e9eb');text(q,40,y(q)+4)}
+ text('Q',40,18);text('100%',40,267);text('0%',40,330);
+ const points=(fn)=>Array.from({length:count},(_,k)=>[x(first+k),fn(rows[first+k])]);
+ function path(fn){const p=points(fn);return [[50,p[0][1]],...p,[w-25,p.at(-1)[1]]]}
+ for(const [a,b,c] of [[5,9,'#ccecea'],[6,8,'#78c7bc']])line([...path(t=>y(t[a])),...path(t=>y(t[b])).reverse()],c,1,true);
+ ctx.setLineDash([5,4]);line([[50,y(cut)],[w-25,y(cut)]],'#607d84');ctx.setLineDash([]);
+ line(path(t=>y(t[4])),'#b04f17',1.6);line(path(t=>y(t[7])),'#006962',2.2);
+ const coverage=path(t=>327-64*t[2]/total);
+ line([[50,327],...coverage,[w-25,327]],'#e4e8f8',1,true);line(coverage,'#5369ad',2);
+ line([[x(idx),24],[x(idx),329]],'#294454');
+ text(rows[first][0],50,350,'left');text(rows[first+count-1][1],w-25,350);
+ if(w>340)text('位置',w/2,350,'center');
+ $('#prev').disabled=idx===0;$('#next').disabled=idx===n-1;
+ const pair=(a,b)=>r[a].toFixed(1)+'–'+r[b].toFixed(1);
+ $('#stats').replaceChildren(...Object.entries({'位置':r[0]+'–'+r[1],'样本':r[2]+' / '+total,'观测数':r[3],'中位数':r[7].toFixed(2),'平均 Q':r[4].toFixed(2),'P10–P90':pair(5,9),'P25–P75':pair(6,8),'达标率':r[10].toFixed(2)+'%'}).map(([key,val])=>{const el=document.createElement('div'),b=document.createElement('b');b.textContent=val;el.append(key,b);return el}));
+}
+function go(i){slider.value=Math.max(0,Math.min(n-1,i));draw()}
+canvas.onclick=e=>go(first+Math.max(0,Math.min(count-1,Math.floor((e.offsetX-50)/step))));
+$('#prev').onclick=()=>go(+slider.value-1);$('#next').onclick=()=>go(+slider.value+1);
+slider.oninput=draw;$('#view').onchange=draw;window.onresize=draw;draw();
+</script></html>

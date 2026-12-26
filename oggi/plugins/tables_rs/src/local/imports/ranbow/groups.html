@@ -1,0 +1,35 @@
+<style>
+body{background:#f4f7f8;max-width:960px;margin:0 auto;padding:24px}h1{font-size:26px}h2{font-size:20px;margin:24px 0 4px}
+table,section{background:white;border-radius:10px}section{padding:15px;border:1px solid #d6e3e5}
+nav{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:10px 0}
+button,select,input{font:inherit;padding:6px 10px;border:1px solid #b9cdcf;border-radius:7px;background:white;max-width:100%}
+button:enabled{cursor:pointer;color:#086859}#holder{overflow:auto}#holder table{font-size:14px;white-space:nowrap}
+#rows td:first-child{max-width:270px;text-overflow:ellipsis;overflow:hidden}#rows tr:hover{background:#eef9f5}
+#rows td:nth-child(2){font-weight:bold;color:#8f4924}#rows tr.same td:nth-child(2){color:#137664}
+</style>
+<nav><a href="groups.tsv" download>分组明细</a><a href="frequencies.tsv" download>各组合次数</a><a href="group-states.tsv" download>分类统计</a></nav>
+<section><nav><select id="state" aria-label="变化分类"><option value="">全部分类</option>@FILTERS@</select>
+<input type="search" id="query" placeholder="搜索标识" aria-label="搜索标识"><label><input type="checkbox" id="repeat"> 仅重复标识</label></nav>
+<div id="holder"><table><thead><tr><th>标识<th>分类<th>第一份<th>第二份<th>完全重合<th>同标签重合</tr></thead><tbody id="rows"></tbody></table></div>
+<nav><button id="prev">上一页</button><span id="info" aria-live="polite"></span><button id="next">下一页</button></nav></section>
+<p>同一标识下，先判断单侧缺失，再比较总次数、标签分布和指标。重合数按两侧相同组合的较小次数累加。明细保留原始标识，分享前请检查。</p>
+<script>
+const data=@DATA@,$=id=>document.getElementById(id)
+let page=0
+function draw(){
+ const q=$('query').value.toLowerCase(),state=$('state').selectedIndex-1
+ const rows=data.filter(([id,k,a,b])=>(state<0||state===k)&&(!$('repeat').checked||Math.max(a,b)>1)&&id.toLowerCase().includes(q))
+ $('rows').replaceChildren()
+ for(const [id,k,a,b,e,l] of rows.slice(page*20,page*20+20)){
+  const tr=$('rows').insertRow()
+  if(!k)tr.className='same'
+  for(const v of [id,$('state').options[k+1].text.split(' · ')[0],a,b,e,l])tr.insertCell().textContent=v
+  tr.cells[0].title=id
+ }
+ $('prev').disabled=!page
+ $('next').disabled=(page+1)*20>=rows.length
+ $('info').textContent=!data.length?'分组较多，请下载完整 TSV 查看。':rows.length?(page*20+1)+'–'+Math.min((page+1)*20,rows.length)+' / '+rows.length:'没有符合条件的标识'
+}
+$('query').oninput=$('state').onchange=$('repeat').onchange=()=>{page=0;draw()}
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};draw()
+</script>

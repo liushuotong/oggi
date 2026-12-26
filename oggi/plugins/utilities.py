@@ -27,6 +27,10 @@ def add_select(sub):
 
 def add_join(sub):
     parser = _parser(sub, "table-join", "Left join two headered TSVs. Unmatched rows receive empty fields.")
+    from . import rust_tables
+    parser.set_defaults(func=rust_tables.run)
+    parser.add_argument("--backend", choices=("auto", "rust", "python"), default="python",
+                        help="Default: strict Python TSV parsing. Auto prefers Rust when installed.")
     parser.add_argument("--right", required=True, help="Right table with unique keys")
     parser.add_argument("--key", required=True, help="Exact column name shared by both tables")
     return parser

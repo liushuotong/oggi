@@ -38,7 +38,7 @@ def windows(bundle):
     for f in ["python.exe","pythonw.exe"]:
         if not (bundle/"runtime"/f).is_file():raise ValueError("Missing "+f)
     for name in ("oggi.exe",):copy(native/name,bundle/name)
-    for name in [*(n+".exe" for n in NATIVE),"oggi_subcoli.dll"]:copy(native/name,bundle/"bin"/name)
+    for name in [*(n+".exe" for n in NATIVE), "oggi-tables.exe","oggi_subcoli.dll"]:copy(native/name,bundle/"bin"/name)
     for name in ["diamond.exe","DIAMOND-LICENSE.txt","mcl/mcl.exe","mcl/cygwin1.dll","mcl/COPYING"]:
         copy(tools/name,bundle/"bin"/name)
     for folder in CROSS.glob("winbuild.*/clang64/share/licenses"):
@@ -64,7 +64,7 @@ def linux(bundle,work):
     site=runtime/"lib/python3.11/site-packages"
     if not site.exists():
         shutil.copytree(work/"site",site,symlinks=True,ignore=shutil.ignore_patterns("bin","__pycache__","*.pyc",".lock"))
-    for name in NATIVE:copy(work/"rust/x86_64-unknown-linux-musl/release"/name,bundle/"bin"/name)
+    for name in (*NATIVE, "oggi-tables"):copy(work/"rust/x86_64-unknown-linux-musl/release"/name,bundle/"bin"/name)
     shutil.copytree(work/"linux-tools",bundle,dirs_exist_ok=True,symlinks=True)
     package_code(bundle,site)
     for name in ("oggi","oggi-desktop","install.sh","Install.txt"):

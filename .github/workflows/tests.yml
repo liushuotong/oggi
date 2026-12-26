@@ -23,7 +23,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install Python test dependencies
-        run: python -m pip install -e '.[figures]' 'pytest>=8'
+        run: python -m pip install -e '.[figures]' 'pytest>=8' openpyxl Pillow zxing-cpp
+      - name: Install CJK fonts for slide rendering
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Prepare Rust toolchain
         run: rustup toolchain install stable --profile minimal
       - name: Build native report executable
@@ -36,10 +41,23 @@ jobs:
         run: |
           cargo +stable test --locked --manifest-path reduce_rs/Cargo.toml
           cargo +stable test --locked --manifest-path oggi/agents/Cargo.toml
+      - name: Build native plugin backend for regression tests
+        run: |
+          cargo +stable test --release --locked --manifest-path oggi/plugins/tables_rs/Cargo.toml
+          cargo +stable build --release --locked --manifest-path oggi/plugins/tables_rs/Cargo.toml
       - name: Verify Python can load the Rust backend
         run: python -B -c "from oggi.synteny import blocks; assert blocks.resolve_backend('rust') == 'rust'"
       - name: Run all tests with no skips allowed
-        run: python -B tests/run_tests.py
+        shell: bash
+        run: |
+          guard="$(mktemp -d)"
+          export JVM_ATTEMPT="$guard/attempt"
+          for cmd in java javac javap; do
+            printf '%s\n' '#!/bin/sh' 'touch "$JVM_ATTEMPT"' 'exit 1' > "$guard/$cmd"
+            chmod +x "$guard/$cmd"
+          done
+          PATH="$guard:$PATH" python -B tests/run_tests.py
+          test ! -e "$JVM_ATTEMPT"
       - name: Test native research execution and recovery
         run: python -B -m pytest -q tests/research
       - name: Verify macOS installation and terminal frontend

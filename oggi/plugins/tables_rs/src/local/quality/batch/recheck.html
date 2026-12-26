@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>质量复核变化 · OGGI</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.55 system-ui;color:#173842;background:#f1f5f6;margin:0}main{max-width:1100px;margin:auto;padding:28px 18px}
+header,nav,section{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}small{color:#146960;font-weight:700;letter-spacing:.14em}h1{font-size:27px;margin:6px 0}a{color:#076e66;text-underline-offset:4px}
+p{color:#485e65}section,.scroll{border:1px solid #d2e1e3;border-radius:12px;background:white}section{padding:14px;margin:18px 0}
+select,input{background:white;border:1px solid #bbcdcf;padding:7px;border-radius:6px;font:inherit;max-width:100%}.scroll{overflow:auto;max-height:65vh}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}th,td{padding:10px 14px;border-bottom:1px solid #e2eaeb;text-align:right}th{position:sticky;top:0;background:#e2edee}td:first-child,th:first-child{text-align:left}tr[data-state=review] td:nth-child(3){color:#9a410c;font-weight:700}tr[data-state=meets_rules] td:nth-child(3){color:#116b59;font-weight:700}
+</style>
+<main><header><div><small>OGGI　/　SANGER</small><h1>质量复核变化</h1></div>
+<nav><a href="index.html">返回批量报告</a><a href="changes.tsv" download>下载全部变化</a></nav></header>
+<p id="stats"></p><section><label>样本编号 <input type="search" placeholder="例如 S0001" id="query"></label>
+<label>显示 <select id="filter"><option value="all">全部记录</option><option value="changed">状态变化</option><option value="new">转为待复核</option><option value="resolved">待复核转为达标</option><option value="missing">无法读取</option></select></label>
+<strong id="count" aria-live="polite"></strong></section>
+<div class="scroll"><table><thead><tr><th>样本</th><th>原状态</th><th>现状态</th><th>达标位置数</th><th>变化量</th><th>最长连续达标</th><th>变化量</th></tr></thead><tbody></tbody></table></div>
+<p>数值按原值 → 现值显示，变化量为现值减原值。仅可读表示没有设置复核条件。无法读取的记录保留原位置，不计入质量统计。此页只比较质量分，不恢复原始信号。</p></main>
+<script>
+const rows=@ROWS@,labels={readable:'仅可读',review:'待复核',meets_rules:'达标',unreadable:'无法读取'}
+const $=s=>document.querySelector(s)
+const changed=r=>r[1]!==r[2],added=r=>changed(r)&&r[2]==='review'
+$('#stats').textContent='最低 Q 值 '+rows[0][3]+' → '+rows[0][4]+'　·　状态变化 '+rows.filter(changed).length+' 份　·　转为待复核 '+rows.filter(added).length+' 份'
+const filters={all:()=>true,changed,new:added,resolved:r=>r[1]==='review'&&r[2]==='meets_rules',missing:r=>r[2]==='unreadable'}
+function draw(){
+ const q=$('#query').value.trim().toUpperCase()
+ const visible=rows.filter(r=>r[0].includes(q)&&filters[$('#filter').value](r))
+ const body=$('tbody');body.replaceChildren()
+ $('#count').textContent=visible.length+' / '+rows.length+' 份'
+ for(const r of visible){
+  const tr=body.insertRow();tr.dataset.state=r[2]
+  const pair=i=>r[i]===''?'—':r[i]+' → '+r[i+1],diff=i=>r[i]===''?'—':Number(r[i])>0?'+'+r[i]:r[i]
+  for(const v of [r[0],labels[r[1]],labels[r[2]],pair(5),diff(7),pair(8),diff(10)])tr.insertCell().textContent=v
+ }
+}
+$('#filter').onchange=$('#query').oninput=draw;draw()
+</script></html>

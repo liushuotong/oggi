@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>OGGI · 四通道统计</title>
+<style>
+body{background:#f3f6f5;color:#163c40;font:15px/1.6 system-ui;margin:3% auto;width:min(1280px,94%)}
+nav,header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:14px}nav{border-bottom:1px solid #ccdcd8;padding-bottom:12px}a{color:#006c62}b{margin-right:auto}
+section{overflow:auto;background:white;border:1px solid #dae5e2;border-radius:13px;margin:18px 0}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:9px 12px;border-bottom:1px solid #ebeeed}th{background:#e3f0ec}td:first-child,th:first-child{text-align:left}tr.warn{background:#fff2df;color:#914209}tr:hover{background:#eef7ff}
+button,select{background:white;color:inherit;font:inherit;border-radius:8px;padding:6px 9px;border:1px solid #abc3bd}button:disabled{opacity:.45}small{color:#4b6864}
+</style>
+<nav><b>OGGI　/　Sanger 质量检查</b><a href="index.html">返回报告</a><a download href="channels.tsv">下载全部 TSV</a></nav>
+<h1>四通道统计</h1><p id="summary"></p>
+<header><label>信号 <select id="state"><option value="">全部</option><option value="flat">全零或恒定</option><option value="all_zero">全零</option><option value="constant">恒定非零</option><option value="varying">有变化</option></select></label>
+<label>通道 <select id="channel"><option value="">全部</option><option>DATA9</option><option>DATA10</option><option>DATA11</option><option>DATA12</option></select></label>
+<label>排序 <select id="sort"><option value="">样本顺序</option><option value="longest_run">连续相同点最多</option><option value="zeros">零值最多</option><option value="negative">负值最多</option><option value="range">极差最大</option></select></label></header>
+<section><table><thead><tr><th>样本</th><th>通道</th><th>状态</th><th>点数</th><th>最小</th><th>最大</th><th>极差</th><th>均值</th><th>零值</th><th>负值</th><th>最长连续相同点</th><th>采样区间</th><th>区间值</th></tr></thead><tbody></tbody></table></section>
+<footer><b id="count" aria-live="polite"></b><button id="prev">上一页</button><button id="next">下一页</button></footer>
+<p><small>仅统计有完整四通道信号的样本。点击样本查看曲线。采样点从 0 开始，区间包含两端，并列时取最早一段。恒定或负值仅描述文件内的信号，不改变质量判定。</small></p>
+<script>
+const [batch,rows]=@ROWS@, el=id=>document.getElementById(id),names={varying:'有变化',constant:'恒定非零',all_zero:'全零'};
+const flat=rows.filter(r=>r.state!=='varying');
+el('summary').textContent=rows.length/4+' 个样本 · '+rows.length+' 条通道记录 · '+new Set(flat.map(r=>r.sample)).size+' 个样本包含全零或恒定通道';
+let page=0;
+function render(){
+const s=el('state').value,c=el('channel').value,k=el('sort').value;
+const list=rows.filter(r=>(!c||r.channel===c)&&(!s||(s==='flat'?r.state!=='varying':r.state===s)));
+if(k)list.sort((a,b)=>b[k]-a[k]);
+const tbody=document.querySelector('tbody');tbody.replaceChildren();
+for(const r of list.slice(page*40,page*40+40)){
+const tr=tbody.insertRow();if(r.state!=='varying')tr.className='warn';
+const a=document.createElement('a');a.href=(batch?r.sample+'/':'')+'index.html';a.textContent=r.sample;tr.insertCell().append(a);
+for(const v of [r.channel,names[r.state],r.points,r.min,r.max,r.range,Number(r.mean).toFixed(2),r.zeros,r.negative,r.longest_run,r.start+'–'+r.end,r.value])tr.insertCell().textContent=v;
+}
+el('count').textContent=list.length?'共 '+list.length+' 条 · 第 '+(page+1)+' / '+Math.ceil(list.length/40)+' 页':'没有匹配记录';
+el('prev').disabled=!page;el('next').disabled=(page+1)*40>=list.length;
+}
+for(const x of document.querySelectorAll('select'))x.onchange=()=>{page=0;render()};
+el('prev').onclick=()=>{page--;render()};el('next').onclick=()=>{page++;render()};render();
+</script></html>

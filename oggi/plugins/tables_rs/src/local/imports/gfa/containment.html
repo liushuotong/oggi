@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OGGI · GFA 包含记录</title>
+<style>
+body{font:15px/1.6 system-ui;color:#163b44;background:#f1f6f5;margin:4% auto;width:92%;max-width:1180px}
+nav,header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:16px}a{color:#076861}nav a:first-child,footer small{margin-right:auto}
+main{background:white;border:1px solid #d6e5e1;border-radius:15px;padding:22px}h1{font-size:26px;margin:28px 0 4px}p,small{color:#526970}p{margin:0 0 22px}
+input,button,select{background:white;border-radius:7px;font:inherit;color:inherit;padding:7px 11px;border:1px solid #b9d0cc;max-width:100%;box-sizing:border-box}button:enabled{cursor:pointer}button:disabled{opacity:.45}
+table{width:100%;text-align:left;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:20px 0}td,th{border-bottom:1px solid #e0ebe9;padding:11px;overflow-wrap:anywhere;min-width:75px}th{background:#edf6f4}th:first-child,td:first-child{min-width:40px}td:last-child{color:#086b60;min-width:126px}.issue td:last-child{color:#974300}.issue{background:#fffaf4}#stats{color:#095f57;margin-left:auto}
+</style>
+<nav><a href="index.html">← OGGI 组装图</a><a href="paths.html">路径检查</a><a href="containment.tsv" download>下载全部 TSV ↓</a></nav>
+<h1>GFA 包含记录</h1>
+<p>起点从 0 开始，按容器正向坐标显示。仅核对分段引用和起点范围，不验证重叠内容。分量编号来自 L 连接。点击分段名可定位到图中。</p>
+<main><header><input id="search" placeholder="查找两侧分段名" aria-label="查找分段"><select id="filter" aria-label="核对状态"><option value="">全部记录</option><option value="issue">待复核</option><option value="outside_container">起点越界</option><option value="unknown_length">容器长度未知</option><option value="missing_container">缺容器</option><option value="missing_contained">缺被包含段</option><option value="ok">引用及起点正常</option></select><b id="stats"></b></header>
+<div style="overflow:auto"><table><thead><tr><th>行号</th><th>容器 ↗</th><th>被包含段 ↗</th><th>起点</th><th>重叠声明</th><th>分量</th><th>核对结果</th></tr></thead><tbody></tbody></table></div>
+<footer><small id="count" aria-live="polite"></small><button id="prev">上一页</button><button id="next">下一页</button></footer></main>
+<script>
+const rows=__ROWS__, el=id=>document.getElementById(id), labels=Object.fromEntries([...el('filter').options].map(o=>[o.value,o.text]));
+let offset=0,shown=[];
+function segment(cell,id,orient,index){
+ if(index===null){cell.textContent=id+' '+orient;return}
+ const link=document.createElement('a');link.href='index.html#segment-'+index;link.textContent=id+' '+orient;cell.append(link);
+}
+function render(){
+ const body=document.querySelector('tbody');body.replaceChildren();
+ for(const [[line,a,x,b,y,pos,overlap,u,v,status],i,j] of shown.slice(offset,offset+25)){
+  const tr=body.insertRow();if(status!=='ok')tr.className='issue';
+  tr.insertCell().textContent=line;segment(tr.insertCell(),a,x,i);segment(tr.insertCell(),b,y,j);
+  for(const value of [pos,overlap,(u??'—')+' / '+(v??'—'),status.split(',').map(k=>labels[k]).join('、')])tr.insertCell().textContent=value;
+ }
+ el('count').textContent=shown.length?(offset+1)+'–'+Math.min(offset+25,shown.length)+' / '+shown.length+' 条':'没有匹配记录';
+ el('prev').disabled=!offset;el('next').disabled=offset+25>=shown.length;
+}
+function reset(){
+ const q=el('search').value.trim().toLowerCase(),f=el('filter').value;
+ shown=rows.filter(([r])=>[r[1],r[3]].some(s=>s.toLowerCase().includes(q))&&(!f||(f==='issue'?r[9]!=='ok':r[9].split(',').includes(f))));
+ offset=0;render();
+}
+el('stats').textContent=rows.length+' 条包含记录 · '+rows.filter(([r])=>r[9]!=='ok').length+' 条待复核';
+el('search').oninput=el('filter').onchange=reset;el('prev').onclick=()=>{offset-=25;render()};el('next').onclick=()=>{offset+=25;render()};reset();
+</script></html>

@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; media-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>@TITLE@ · OGGI</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f7f3;color:#162e32;font:16px/1.6 system-ui,sans-serif;margin:0}
+main{max-width:850px;margin:5vh auto;padding:20px 6% 56px}header{border-bottom:1px solid #cad7d3;display:flex;align-items:center;justify-content:space-between;letter-spacing:.13em;color:#087366;font:bold 13px system-ui;padding:16px 0}h1{font-size:clamp(30px,5vw,44px);margin:36px 0 24px}
+button,input,article,pre{font:inherit;border:1px solid #cddad4;padding:12px 16px;border-radius:9px;background:white;color:inherit}
+article,pre{margin:12px 0;overflow-wrap:anywhere;padding:20px}pre{white-space:pre-wrap;font:15px/1.6 monospace}article p{margin:4px 0 0;color:#536363}a{color:#006960;font-weight:650}input:not([type=color]),audio{display:block;width:100%;margin:6px 0 20px}button{background:#00695d;color:white;cursor:pointer;border:0}button:hover{background:#074b44}button:disabled{opacity:.45}output{display:block;font-size:clamp(21px,4vw,34px);padding:40px 0;overflow-wrap:anywhere}canvas{display:block;margin:24px 0;width:100%;touch-action:none;box-shadow:0 3px 15px #173e3922;cursor:crosshair}input[type=color]{padding:0;width:45px;height:38px;vertical-align:middle;margin-right:14px}
+</style>
+<main><header><span>OGGI</span><span>本地工具</span></header><h1>@TITLE@</h1>@BODY@</main>
+<script>
+const $=s=>document.querySelector(s)
+if($('#query'))$('#query').oninput=e=>{for(const el of document.querySelectorAll('article'))el.hidden=!el.textContent.toLocaleLowerCase().includes(e.target.value.trim().toLocaleLowerCase())}
+@SCRIPT@
+</script></html>

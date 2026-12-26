@@ -10,7 +10,8 @@
   <a href="#install">Install</a> ·
   <a href="GUIDE.md#quick-start">First analysis</a> ·
   <a href="GUIDE.md">User guide</a> ·
-  <a href="oggi/agents/README.md">Agents</a>
+  <a href="oggi/agents/README.md">Agents</a> ·
+  <a href="docs/tbtools-store-ports.md">Native store tools (preview)</a>
 </p>
 
 **3.3.0** runs on macOS, Windows and Linux with desktop, terminal and command-line interfaces.

@@ -31,8 +31,10 @@ def design_turn(session, text):
 
 def status():
     external = registry.EXTERNAL
-    return {name: "native" if name not in external else "available" if shutil.which(name) else "missing"
-            for name in registry.names()}
+    statuses = {name: "native" if name not in external else "available" if shutil.which(name) else "missing"
+                for name in registry.names()}
+    statuses.update(dict.fromkeys(registry.missing_native_tools(), "missing"))
+    return statuses
 
 
 def workflow_nodes(raw):
@@ -64,6 +66,9 @@ def workflow_nodes(raw):
         actions[row["id"]] = {"tool": tool, "args": args, **{k:v for k,v in files.items() if v}}
         if stdout:
             actions[row["id"]]["stdout"] = stdout
+        if "tbtools" in node:
+            from oggi.plugins.tbtools_map import step_origin
+            actions[row["id"]]["tbtools"] = step_origin(tool, node["tbtools"])
     ordered=validate_graph(dict(nodes=graph,goal="",family="",species=[],inputs=[],
                                 questions=[],reply="template"))["nodes"]
     return [{**row,**actions[row["id"]]} for row in ordered]
@@ -125,8 +130,12 @@ def workflow_steps(nodes):
     ordered = workflow_nodes(nodes)
     if any(not node["tool"] for node in ordered):
         raise ValueError("Choose a tool for each step or ask AI to prepare a plan.")
-    return validate([step(n["tool"], split_args(n["args"]), n.get("inputs", []), n.get("outputs", []), n.get("stdout"))
-                     for n in ordered])
+    candidates = [step(n["tool"], split_args(n["args"]), n.get("inputs", []), n.get("outputs", []), n.get("stdout"))
+                  for n in ordered]
+    for candidate, node in zip(candidates, ordered):
+        if "tbtools" in node:
+            candidate["tbtools"] = node["tbtools"]
+    return validate(candidates)
 
 
 def prepare(session, data, append=False):
@@ -144,9 +153,11 @@ def prepare(session, data, append=False):
         candidates=recipe([tool.split(":",1)[1], *split_args(data["args"])])
     else:
         candidates=[step(tool,split_args(data["args"]),stdout=output or None)]
+    if not workflow and "tbtools" in data:
+        candidates[0]["tbtools"] = data["tbtools"]
     steps = validate([*session.steps, *candidates])
     report = inspect_plan(steps, session.workspace)
-    if workflow and append and report["issues"]:
+    if (workflow or "tbtools" in data) and append and report["issues"]:
         raise ValueError(report["issues"][0]["message"])
     if append:
         session.review_id = None
@@ -156,6 +167,7 @@ def prepare(session, data, append=False):
         checkpoint.autosave(session)
         session.snapshot()
     return {"request":data.get("request"),"command":"\n".join(display(item) for item in steps[-len(candidates):]),"issues":[str(x["message"]) for x in report["issues"]],
+            "origins": [s.get("tbtools") for s in steps[-len(candidates):]],
             "appended":append, "tool":tool}
 
 
