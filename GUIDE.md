@@ -1914,3 +1914,11 @@ read-only and publishes the output only after a successful exit. Paths containin
 parent traversal and output directories reached through symlinks are rejected.
 The executable operates on stdin and stdout. Reports currently fit in memory.
 Run `python -m unittest discover -s tests -p test_native_reports.py` after building.
+
+### BUSCO Review
+
+Count unique markers by status. Ignore unrecognized statuses and reject conflicting states.
+
+`oggi busco-review --input tests/fixtures/native_reports/busco-review/valid.tsv -o busco-review.tsv`
+
+ReportCore 29833ec shared fixture matched. Coverage limited to the tested cases. See the [expected output](tests/fixtures/native_reports/busco-review/expected.tsv).

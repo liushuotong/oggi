@@ -27,7 +27,19 @@ class Report:
     parameters: tuple[str, ...] = ("--input", "--output")
 
 
-REPORTS = ()
+REPORTS = (
+    Report(
+        "busco-review",
+        "BUSCO Review",
+        "BUSCO 报告汇总",
+        "Count unique markers by status. Ignore unrecognized statuses and reject conflicting states.",
+        "按状态汇总已有报告。",
+        "BUSCO full_table.tsv",
+        "TSV",
+        "Add-on",
+        "OGGI ReportCore 29833ec",
+    ),
+)
 
 
 def executable():

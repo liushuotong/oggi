@@ -1,9 +1,11 @@
 // The host owns path validation and atomic publication. Plugins only handle data.
+mod busco_review;
 use std::io::{self, Read, Write};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn dispatch(name: &str, _data: &str) -> Result<Vec<u8>> {
     match name {
+        "busco-review" => busco_review::run(_data),
         _ => Err(format!("Unknown native report: {name}").into()),
     }
 }
