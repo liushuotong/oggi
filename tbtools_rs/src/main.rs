@@ -1,10 +1,12 @@
 // The host owns path validation and atomic publication. Plugins only handle data.
 mod busco_review;
+mod kegg_ko_counts;
 use std::io::{self, Read, Write};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn dispatch(name: &str, _data: &str) -> Result<Vec<u8>> {
     match name {
+        "kegg-ko-counts" => kegg_ko_counts::run(_data),
         "busco-review" => busco_review::run(_data),
         _ => Err(format!("Unknown native report: {name}").into()),
     }

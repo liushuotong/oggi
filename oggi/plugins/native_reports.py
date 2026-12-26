@@ -29,6 +29,17 @@ class Report:
 
 REPORTS = (
     Report(
+        "kegg-ko-counts",
+        "KEGG KO Counts",
+        "KO 计数",
+        "Count distinct first-column IDs per KO in subsequent columns. Repeated annotations count once.",
+        "按 KO 汇总已有注释。",
+        "ID and annotations (TSV)",
+        "TSV",
+        "Add-on",
+        "OGGI ReportCore 29833ec",
+    ),
+    Report(
         "busco-review",
         "BUSCO Review",
         "BUSCO 报告汇总",

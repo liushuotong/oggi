@@ -1922,3 +1922,11 @@ Count unique markers by status. Ignore unrecognized statuses and reject conflict
 `oggi busco-review --input tests/fixtures/native_reports/busco-review/valid.tsv -o busco-review.tsv`
 
 ReportCore 29833ec shared fixture matched. Coverage limited to the tested cases. See the [expected output](tests/fixtures/native_reports/busco-review/expected.tsv).
+
+### KEGG KO Counts
+
+Count distinct first-column IDs per KO in subsequent columns. Repeated annotations count once.
+
+`oggi kegg-ko-counts --input tests/fixtures/native_reports/kegg-ko-counts/valid.tsv -o kegg-ko-counts.tsv`
+
+ReportCore 29833ec shared fixture matched. Coverage limited to the tested cases. See the [expected output](tests/fixtures/native_reports/kegg-ko-counts/expected.tsv).
