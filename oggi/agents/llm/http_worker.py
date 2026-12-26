@@ -1,5 +1,6 @@
 """Serve one blocking urllib request over private pipes, so cancellation closes its socket."""
 import errno
+import http.client
 import json
 import re
 import socket
@@ -127,7 +128,12 @@ def request(body, on_retry=None):
             return {"response": response.read().decode("utf-8")}
     except urllib.error.HTTPError as exc:
         with exc:
-            raw_err = exc.read(16_384)
+            # Redirects are final here. For other errors, a missing diagnostic
+            # body must not discard the status or Retry-After we already received.
+            try:
+                raw_err = b"" if 300 <= exc.code < 400 else exc.read(16_384)
+            except (OSError, http.client.HTTPException):
+                raw_err = b""
             text_err = raw_err.decode("utf-8", errors="replace")
             detail = text_err.lower()
             if exc.code in {400, 404, 422}:

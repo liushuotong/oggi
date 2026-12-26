@@ -7,12 +7,14 @@ import sys
 import threading
 import time
 import unittest
+from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from oggi.agents.agents.conversation import Session
-from oggi.agents.llm import model_selection, pi, provider, settings
+from oggi.agents.llm import http_worker, model_selection, pi, provider, settings
 
 
 class RouteTests(unittest.TestCase):
@@ -113,10 +115,18 @@ class RouteTests(unittest.TestCase):
 
         class Redirect(BaseHTTPRequestHandler):
             def do_POST(self):
+                # Finish reading the POST before closing the connection. Unread
+                # request data can cause a reset instead of a clean end of response.
+                self.rfile.read(int(self.headers["Content-Length"]))
                 requests.append(self.path)
                 self.send_response(307)
                 self.send_header("Location", "/other")
+                self.send_header("Content-Length", "0")
                 self.end_headers()
+
+            def do_GET(self):
+                requests.append(self.path)
+                self.send_error(405)
 
             def log_message(self, *args): pass
 
@@ -132,6 +142,25 @@ class RouteTests(unittest.TestCase):
                 server.shutdown()
                 t.join()
         self.assertEqual(requests, ["/v1/chat/completions", "/v1/messages"])
+
+    def test_http_error_status_survives_interrupted_body(self):
+        request = dict(endpoint="http://localhost/", payload={}, api_key="", timeout=1)
+        for status, failure in [(307, ConnectionResetError()), (429, IncompleteRead(b"")),
+                                (503, ConnectionResetError())]:
+            with self.subTest(status=status), io.BytesIO() as stream:
+                error = HTTPError(request["endpoint"], status, "test", {"Retry-After": "5"}, stream)
+                with patch.object(stream, "read", side_effect=failure) as read, \
+                     patch("urllib.request.build_opener") as opener:
+                    opener.return_value.open.side_effect = error
+                    result = http_worker.request(request)
+                    if status == 307:
+                        read.assert_not_called()
+                    else:
+                        read.assert_called_once()
+                self.assertEqual(result["status"], status)
+                self.assertIn(f"HTTP {status}", result["error"])
+                self.assertEqual(result["retry_after"], "5")
+                self.assertEqual(result["body"], "")
 
     def test_anthropic_environment_does_not_override_existing_custom_endpoint(self):
         with patch.dict(os.environ, {"ANTHROPIC_MODEL": "claude"}), \
