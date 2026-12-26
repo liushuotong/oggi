@@ -1970,3 +1970,13 @@ With JDK 11+ and the release binary available, run
 OGGI's own ReportCore in a temporary directory, with the same GO data, and
 compares three valid cases and one rejection for each bundled report.
 No JDK is needed for normal native use or the fixture tests.
+
+### Matrix heatmap
+
+`oggi matrix-heatmap --input tests/fixtures/native_reports/matrix-heatmap/valid.tsv --title "Measurements" -o heatmap.svg`
+
+The header and first column supply unique labels. Blank cells and NA appear gray.
+Other cells must be finite numbers. Use SVG for vector output. PNG and raster PDF
+require local fonts. Layout and colors are independent of the TBtools-II RPC
+renderer. The [fixture](tests/fixtures/native_reports/matrix-heatmap/expected.svg)
+checks the native rendering without a title. Original RPC parity is pending.

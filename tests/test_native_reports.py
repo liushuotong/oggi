@@ -75,6 +75,8 @@ class NativeReports(unittest.TestCase):
                     (step["inputs"], step["outputs"]), (["i.tsv"], ["o.tsv"])
                 )
                 folder = FIXTURES / name
+                suffix = ".svg" if name == "matrix-heatmap" else ".tsv"
+                self.dest = self.dest.with_suffix(suffix)
                 for case in ("valid", "invalid"):
                     data = (folder / (case + ".tsv")).read_bytes()
                     self.source.write_bytes(data)
@@ -93,7 +95,23 @@ class NativeReports(unittest.TestCase):
                             args.func(args)
                             self.assertEqual(
                                 self.dest.read_bytes(),
-                                (folder / "expected.tsv").read_bytes(),
+                                (folder / ("expected" + suffix)).read_bytes(),
                             )
                             self.dest.unlink()
                     self.assertEqual(self.source.read_bytes(), data)
+
+    def test_heatmap_formats_and_title(self):
+        from xml.etree import ElementTree
+
+        source = FIXTURES / "matrix-heatmap" / "valid.tsv"
+        for ext, signature in [("svg", b"<svg"), ("png", b"\x89PNG"), ("pdf", b"%PDF")]:
+            dest = self.root / ("figure." + ext)
+            args = command_parser("matrix-heatmap").parse_args(
+                ["--input", str(source), "-o", str(dest), "--title", "A & <B>"]
+            )
+            args.func(args)
+            self.assertTrue(dest.read_bytes().startswith(signature))
+            if ext == "svg":
+                root = ElementTree.parse(dest).getroot()
+                self.assertIn("A & <B>", list(root.itertext()))
+                self.assertIn(b"#adb5b9", dest.read_bytes())

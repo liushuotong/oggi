@@ -29,6 +29,19 @@ class Report:
 
 REPORTS = (
     Report(
+        "matrix-heatmap",
+        "Matrix heatmap",
+        "矩阵热图",
+        "Render a labeled numeric matrix, with blank cells or NA shown in gray.",
+        "绘制数值矩阵，空值和 NA 显示为灰色。",
+        "Labeled TSV",
+        "New SVG, PNG or PDF",
+        "Bridge",
+        "TBtools-II RPC version unverified",
+        dependencies=("System fonts for raster output",),
+        parameters=("--input", "--output", "--title"),
+    ),
+    Report(
         "table-cast",
         "TableTools.castLongToWide",
         "长表转宽表",
@@ -126,10 +139,16 @@ def run(report, args):
             raise ValueError("A regular input file is required")
         if ".." in dest.parts or any(p.is_symlink() for p in dest.parents):
             raise ValueError("Unsafe output path")
+        options = []
+        if report.name == "matrix-heatmap":
+            fmt = dest.suffix.lower().lstrip(".")
+            if fmt not in ("svg", "png", "pdf"):
+                raise ValueError("Expected SVG, PNG or PDF output")
+            options = [fmt, args.title]
         binary = executable()
         with source.open("rb") as data, _output(dest) as output:
             result = subprocess.run(
-                [str(binary), report.name],
+                [str(binary), report.name, *options],
                 stdin=data,
                 stdout=output,
                 stderr=subprocess.PIPE,
@@ -150,6 +169,8 @@ def add_parser(report, sub):
     )
     parser.add_argument("--input", required=True, help=report.source)
     parser.add_argument("-o", "--output", required=True, help=report.result)
+    if "--title" in report.parameters:
+        parser.add_argument("--title", default="", help="Optional figure title")
     parser.set_defaults(func=partial(run, report))
     return parser
 

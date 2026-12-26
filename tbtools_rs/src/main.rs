@@ -1,5 +1,6 @@
 // The host owns path validation and atomic publication. Plugins only handle data.
 mod busco_review;
+mod heatmap;
 mod kegg_ko_counts;
 mod plant_go_slim;
 mod table_cast;
@@ -22,16 +23,18 @@ fn dispatch(name: &str, _data: &str) -> Result<Vec<u8>> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [name] = args.as_slice() else {
-        return Err("Expected one command".into());
-    };
-    if name == "--version" {
+    if args == ["--version"] {
         println!("oggi-tbtools {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let mut data = String::new();
     io::stdin().read_to_string(&mut data)?;
-    io::stdout().lock().write_all(&dispatch(name, &data)?)?;
+    let output = match args.as_slice() {
+        [name, fmt, title] if name == "matrix-heatmap" => heatmap::run(&data, fmt, title)?,
+        [name] => dispatch(name, &data)?,
+        _ => return Err("Unexpected arguments".into()),
+    };
+    io::stdout().lock().write_all(&output)?;
     Ok(())
 }
 

@@ -1,3 +1,4 @@
 tests/fixtures/native_reports/*.tsv text eol=lf
 tests/fixtures/native_reports/**/*.tsv text eol=lf whitespace=-blank-at-eol
 tbtools_rs/src/*.tsv text eol=lf
+tests/fixtures/native_reports/**/*.svg text eol=lf
