@@ -30,6 +30,18 @@ class TableDispatch(unittest.TestCase):
                 rust_tables.backend(SimpleNamespace(backend="rust"))
             self.assertIsNone(rust_tables.backend(SimpleNamespace(backend="auto")))
 
+    def test_desktop_backend_status(self):
+        from oggi.agents.agents import desktop_info, desktop_workflow
+
+        with patch.dict(os.environ, OGGI_TABLES_BIN="nonexistent"):
+            status = desktop_workflow.status()
+            ready = desktop_info.query(None, "tool_status")["available"]
+            for name in ("excel-to-tab", "batch-sub", "ena-transfer"):
+                self.assertEqual(status[name], "missing")
+                self.assertFalse(ready[name])
+            self.assertTrue(ready["table-join"])
+            self.assertEqual(ready["table-melt"], status["table-melt"] == "native")
+
     def test_missing_rules_and_escape(self):
         with TemporaryDirectory() as d:
             step = {
@@ -75,6 +87,14 @@ class RustTables(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.call("table-join", *opts)
         self.assertEqual(self.out.read_bytes(), reference)
+
+    def test_default_join_keeps_strict_validation(self):
+        self.right.write_text("id\tv\na\t1\n")
+        for text in ('id\tnote\na\t"unfinished\n', 'id\tnote\na\tvalid\n\n'):
+            self.src.write_text(text)
+            with self.assertRaises(SystemExit):
+                self.call("table-join", "--key", "id", "--right", self.right)
+            self.assertFalse(self.out.exists())
 
     def test_join_failure_cleanup(self):
         self.right.write_text("id\tv\nx\t1\n")

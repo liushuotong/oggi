@@ -10,6 +10,8 @@ from . import member_identification, motifs, phylogeny, synteny
 from oggi.plugins.rust_suite import TOOLS as RUST_TOOLS
 from .member_identification import blast
 
+TABLE_COMMANDS = (*RUST_TOOLS, "excel-to-tab", "batch-sub")
+
 # Each entry pairs native oggi subcommands with standalone programs for that task.
 GROUPS = {
     "Sequence and table utilities": (("fasta-stats", "fasta-select", "table-join"), {}),
@@ -22,10 +24,23 @@ GROUPS = {
     "Orthology": (("orthofinder",), {}),
     "Synteny": (("subcoli", "wgdi", "mcscanx"), synteny.EXTERNAL),
     "Phylogeny": (("busco", "species-tree"), phylogeny.EXTERNAL),
-    "Rust file utilities": ((*RUST_TOOLS, "excel-to-tab", "batch-sub"), {}),
+    "Rust file utilities": (TABLE_COMMANDS, {}),
     "Motif analysis": ((), motifs.EXTERNAL),
 }
 EXTERNAL = {tool: spec for _, external in GROUPS.values() for tool, spec in external.items()}
+
+
+def missing_native_tools():
+    """Both desktop views use the same bundled executable checks."""
+    from oggi.plugins import native_reports, rust_tables
+    missing = set()
+    if rust_tables.executable() is None:
+        missing.update(TABLE_COMMANDS)
+    try:
+        native_reports.executable()
+    except ValueError:
+        missing.update(PARSERS)
+    return missing
 
 
 def catalog():

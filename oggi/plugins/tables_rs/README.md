@@ -9,7 +9,7 @@ Use the Python CLI to publish new files. Its temporary file is committed only on
 The Rust process writes data on stdout and diagnostics on stderr. No shell is involved.
 
 - `oggi excel-to-tab --input book.xlsx --sheet Orders -o orders.tsv` exports a sheet's cell values. The first sheet is the default. Formulas require saved nonempty values. Number formatting is not reproduced. Dates are emitted in ISO format. The sheet must fit in memory.
-- `oggi table-join --input orders.tsv --right prices.tsv --key SKU --backend rust -o joined.tsv` keeps left rows in order and requires unique right keys. The right table is indexed in memory. With auto, Python is used only when the Rust executable is unavailable.
+- `oggi table-join --input orders.tsv --right prices.tsv --key SKU --backend rust -o joined.tsv` keeps left rows in order and requires unique right keys. The right table is indexed in memory. Python remains the default for strict TSV parsing. With auto, Python is used only when the Rust executable is unavailable.
 - `oggi batch-sub --input joined.tsv --rules rules.tsv --preview -o counts.tsv` counts selected matches. Omit `--preview` and choose a new output to apply the substitutions. Rules have a two-column TSV header of `from` and `to`. Matching is literal and case sensitive. The earliest position wins, ties follow rule order and inserted text is never rescanned. Empty replacements delete matches. The tool treats the source as raw UTF-8 text and preserves line endings. Do not use raw replacement to edit field boundaries in structured files.
 
 Test with `python -m unittest discover -s tests -p test_rust_tables.py -v` after installing the project and openpyxl. The Excel fixtures use openpyxl only for tests.

@@ -61,8 +61,10 @@ oggi table-join --input left.tsv --right right.tsv --key id --backend rust -o jo
 ```
 
 The result keeps both left rows and adds the label A to the first. The second
-label is empty. A repeated output path fails. The existing `table-join` defaults
-to automatic selection and retains its Python fallback when the binary is absent.
+label is empty. A repeated output path fails. The existing `table-join` keeps
+strict Python parsing by default. Use `--backend rust` to require Rust or
+`--backend auto` to prefer it. The Rust TSV reader skips empty lines and can
+accept unterminated quoted fields.
 See [usage and file formats](../oggi/plugins/tables_rs/README.md) for further examples.
 
 Use the command name from the linked tables in the desktop catalog or agent.

@@ -40,7 +40,7 @@ def _check_family(item, workspace, produced, upstream, errors):
 
 
 def inspect_plan(steps, workspace):
-    rust_files = set(tools.RUST_TOOLS) | {"excel-to-tab", "batch-sub", "table-join"}
+    rust_files = set(tools.TABLE_COMMANDS) | {"table-join"}
     protected_outputs = rust_files | set(native_reports.PARSERS) | {"figure", "family-counts", "compare-loci", "genome-library"}
     produced = {}
     output_directories = {}

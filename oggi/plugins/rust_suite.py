@@ -2456,7 +2456,7 @@ TABLE_FIELDS = {
         field("right", "右表", "Right TSV", kind="file"),
         field("key", "关联列名", "Key column"),
         field(
-            "backend", "执行引擎", "Backend", "auto", choices=("auto", "rust", "python")
+            "backend", "执行引擎", "Backend", "python", choices=("auto", "rust", "python")
         ),
     ],
 }

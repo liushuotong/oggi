@@ -31,12 +31,9 @@ def design_turn(session, text):
 
 def status():
     external = registry.EXTERNAL
-    from oggi.plugins.rust_tables import executable
     statuses = {name: "native" if name not in external else "available" if shutil.which(name) else "missing"
                 for name in registry.names()}
-    if executable() is None:
-        statuses.update(dict.fromkeys(registry.RUST_TOOLS, "missing"))
-        statuses.update({"batch-sub": "missing", "excel-to-tab": "missing"})
+    statuses.update(dict.fromkeys(registry.missing_native_tools(), "missing"))
     return statuses
 
 
