@@ -48,7 +48,7 @@ class RustTables(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory(prefix="表 格 ")
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.out = self.root / "output"
         self.src = self.root / "input"
         self.right = self.root / "right.tsv"
@@ -138,6 +138,31 @@ class RustTables(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "formula"):
             self.call("excel-to-tab", "--sheet", "表 二")
         self.assertFalse(self.out.exists())
+
+    def test_store_join_and_native_report_roundtrip(self):
+        self.right.write_text("id\tlabel\na\tA\nb\tB\n")
+        (self.root / "left.tsv").write_text("id\tvalue\na\t1\nb\t2\n")
+        actions = [
+            ("table-join", "--input left.tsv --right right.tsv --key id --backend rust -o joined.tsv"),
+            ("table-transpose", "--input joined.tsv -o flipped.tsv"),
+            ("table-transpose", "--input flipped.tsv -o restored.tsv"),
+        ]
+        nodes = [
+            dict(tool=tool, args=args, id=str(i), title=tool, detail=tool,
+                 parents=[str(i - 1)] if i else [])
+            for i, (tool, args) in enumerate(actions)
+        ]
+        session = SimpleNamespace(workspace=self.root, steps=[])
+        view = prepare(session, {"tool": "workflow:custom", "nodes": nodes})
+        self.assertEqual(view["issues"], [])
+        plan = validate([{"tool": t, "args": a.split()} for t, a in actions])
+        self.assertEqual(inspect_plan(plan, self.root)["depends_on"], [[], [1], [2]])
+        _, record = execute(plan, self.root, Event(), lambda *_: None)
+        self.assertEqual(record["status"], "completed", record)
+        expected = b"id\tvalue\tlabel\na\t1\tA\nb\t2\tB\n"
+        for name in ("joined.tsv", "restored.tsv"):
+            self.assertEqual((self.root / name).read_bytes(), expected)
+        self.assertTrue(inspect_plan(plan, self.root)["issues"])
 
     @unittest.skipUnless(Workbook, "install openpyxl for XLSX fixtures")
     def test_desktop_agent_pipeline(self):

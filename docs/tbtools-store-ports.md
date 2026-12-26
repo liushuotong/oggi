@@ -37,10 +37,13 @@ Six entries have no command in this preview. They remain blocked in the manifest
 
 ## From a source checkout
 
-Use an isolated Python environment, then run the following from the repository root.
+Use an isolated Python environment. For the slide rendering tests on Ubuntu,
+install `fonts-noto-cjk`. The macOS renderer uses STHeiti and Windows uses
+Microsoft YaHei. Run the following from the repository root.
 
 ```sh
 python -m pip install -e '.[figures]' 'pytest>=8' openpyxl Pillow zxing-cpp
+cargo build --locked --release --manifest-path tbtools_rs/Cargo.toml
 cargo build --locked --release --manifest-path oggi/plugins/tables_rs/Cargo.toml
 oggi tbtools-map --manifest '#35'
 oggi tbtools-map --manifest P00640

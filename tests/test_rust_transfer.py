@@ -394,9 +394,6 @@ class Transfer(unittest.TestCase):
                 )
             self.assertFalse((self.root / "result.zip").exists())
 
-    @unittest.skipUnless(
-        Path("/System/Library/Fonts/STHeiti Light.ttc").exists(), "needs local CJK font"
-    )
     def test_label_chinese(self):
         img = self.label_image(
             self.slide_run("中文") + self.slide_run("标签", "000000", 1)
