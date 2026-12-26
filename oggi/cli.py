@@ -4,7 +4,7 @@ import importlib
 import sys
 
 from . import __version__
-from .plugins import utilities, tbtools_plugins, genome_library
+from .plugins import native_reports, utilities, tbtools_plugins, genome_library
 from .plugins import family_counts, figures, mcp_tools, paper_tables, plant_reference, tbtools
 from .family.command import add_identify_parser
 from .preprocessing import add_reduce_parser
@@ -34,6 +34,7 @@ def add_research_parser(sub):
 
 
 NATIVE_PARSERS = {
+    **native_reports.PARSERS,
     "fasta-stats": utilities.add_stats,
     "fasta-select": utilities.add_select,
     "table-join": utilities.add_join,
