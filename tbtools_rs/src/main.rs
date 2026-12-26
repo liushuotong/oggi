@@ -11,7 +11,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn dispatch(name: &str, _data: &str) -> Result<Vec<u8>> {
     match name {
-        "table-cast" => table_cast::run(_data),
+        "table-cast" => table_cast::run(_data, true),
         "table-melt" => table_melt::run(_data),
         "table-transpose" => table_transpose::run(_data),
         "plant-go-slim" => plant_go_slim::run(_data),
@@ -31,6 +31,9 @@ fn main() -> Result<()> {
     io::stdin().read_to_string(&mut data)?;
     let output = match args.as_slice() {
         [name, fmt, title] if name == "matrix-heatmap" => heatmap::run(&data, fmt, title)?,
+        [name, flag] if name == "table-cast" && flag == "--no-header" => {
+            table_cast::run(&data, false)?
+        }
         [name] => dispatch(name, &data)?,
         _ => return Err("Unexpected arguments".into()),
     };

@@ -34,5 +34,4 @@ license notices.
 
 ### Gene Ontology plant slim
 
-
 `tbtools_rs/src/goslim_plant.tsv` is an unchanged [plant GO slim](https://current.geneontology.org/ontology/subsets/goslim_plant.tsv) from the Gene Ontology Consortium, retrieved 2026-12-26. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [GO citation policy](https://geneontology.org/docs/go-citation-policy/).

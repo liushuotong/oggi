@@ -11,7 +11,8 @@ from .member_identification import blast
 
 # Each entry pairs native oggi subcommands with standalone programs for that task.
 GROUPS = {
-    "Sequence and table utilities": (("fasta-stats", "fasta-select", "table-join", *PARSERS), {}),
+    "Sequence and table utilities": (("fasta-stats", "fasta-select", "table-join"), {}),
+    "Native TBtools reports": (tuple(PARSERS), {}),
     "Hypothesis testing": (("research",), {}),
     "Figures and integrations": (("family-counts", "figure", "tbtools-heatmap", "tbtools-plugin", "mcp"), {}),
     "Input preparation": (("paper-tables", "fetch-plant", "genome-library", "reduce"), {}),

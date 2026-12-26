@@ -46,11 +46,12 @@ REPORTS = (
         "TableTools.castLongToWide",
         "长表转宽表",
         "Cast three columns in first-seen order. Reject duplicate cells and leave absent values empty.",
-        "按照首次出现的顺序还原宽表。",
-        "Three-column TSV",
+        "按首次出现的顺序还原宽表。无表头时用 --no-header。",
+        "Three-column TSV with a header unless --no-header is set",
         "TSV",
         "Bridge",
-        "TBtools-II version unverified",
+        "TBtools-II 2.550 (see GUIDE for differences)",
+        parameters=("--input", "--output", "--no-header"),
     ),
     Report(
         "table-melt",
@@ -61,7 +62,7 @@ REPORTS = (
         "Wide TSV",
         "TSV (ID, variable, value)",
         "Bridge",
-        "TBtools-II version unverified",
+        "TBtools-II 2.550 (see GUIDE for differences)",
     ),
     Report(
         "table-transpose",
@@ -72,7 +73,7 @@ REPORTS = (
         "TSV",
         "TSV",
         "Bridge",
-        "TBtools-II version unverified",
+        "TBtools-II 2.550 (see GUIDE for differences)",
     ),
     Report(
         "plant-go-slim",
@@ -83,7 +84,7 @@ REPORTS = (
         "ID and annotations (TSV)",
         "TSV",
         "Add-on",
-        "OGGI ReportCore 29833ec",
+        "oggi ReportCore 29833ec",
         "BSD-2-Clause / GO slim CC BY 4.0",
     ),
     Report(
@@ -95,7 +96,7 @@ REPORTS = (
         "ID and annotations (TSV)",
         "TSV",
         "Add-on",
-        "OGGI ReportCore 29833ec",
+        "oggi ReportCore 29833ec",
     ),
     Report(
         "busco-review",
@@ -106,7 +107,7 @@ REPORTS = (
         "BUSCO full_table.tsv",
         "TSV",
         "Add-on",
-        "OGGI ReportCore 29833ec",
+        "oggi ReportCore 29833ec",
     ),
 )
 
@@ -132,19 +133,25 @@ def executable():
     raise ValueError(f"Missing {name}. Set OGGI_TBTOOLS_BIN to its absolute path.")
 
 
+def check_output(name, dest):
+    if ".." in dest.parts or any(p.is_symlink() for p in dest.parents):
+        raise ValueError("Unsafe output path")
+    if name == "matrix-heatmap" and dest.suffix.lower() not in (".svg", ".png", ".pdf"):
+        raise ValueError("Expected SVG, PNG or PDF output")
+
+
 def run(report, args):
     try:
         source, dest = Path(args.input), Path(args.output)
         if not source.is_file():
             raise ValueError("A regular input file is required")
-        if ".." in dest.parts or any(p.is_symlink() for p in dest.parents):
-            raise ValueError("Unsafe output path")
+        check_output(report.name, dest)
         options = []
         if report.name == "matrix-heatmap":
             fmt = dest.suffix.lower().lstrip(".")
-            if fmt not in ("svg", "png", "pdf"):
-                raise ValueError("Expected SVG, PNG or PDF output")
             options = [fmt, args.title]
+        elif report.name == "table-cast" and args.no_header:
+            options = ["--no-header"]
         binary = executable()
         with source.open("rb") as data, _output(dest) as output:
             result = subprocess.run(
@@ -171,6 +178,9 @@ def add_parser(report, sub):
     parser.add_argument("-o", "--output", required=True, help=report.result)
     if "--title" in report.parameters:
         parser.add_argument("--title", default="", help="Optional figure title")
+    if "--no-header" in report.parameters:
+        parser.add_argument("--no-header", action="store_true",
+                            help="Treat the first row as data, as in TBtools-II melt output")
     parser.set_defaults(func=partial(run, report))
     return parser
 

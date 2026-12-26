@@ -2,11 +2,14 @@
 
 [Tracking issue #2](https://github.com/liushuotong/oggi/issues/2) · 2026-12-23 store snapshot (UTC+8).
 The 119 active entries include 12 out-of-scope Pro entries. The 107 remaining
-entries plus four existing bridge operations and three OGGI add-ons give 114
+entries plus four existing bridge operations and three oggi add-ons give 114
 migration targets. Store line numbers disambiguate repeated IDs, including P00640.
 Commented entries, binaries, contacts and download URLs are omitted.
 
-This table tracks upstream **native** acceptance. The routes and I/O below are
+The seven `oggi:` rows have [native commands](../GUIDE.md#native-tbtools-reports).
+For those rows, **blocked** tracks outstanding compatibility work.
+The 107 store entries are an [inventory](https://github.com/liushuotong/oggi/pull/3).
+Their routes and I/O are
 proposed file contracts based on independent prototypes, not statements about
 installed commands or verified TBtools behavior. A dash means no known dependency
 or linked PR. “Unverified” means the contract, version or licence still requires
@@ -36,7 +39,7 @@ Run `python -m unittest discover -s tests -p test_tbtools_inventory.py` after ed
 | store:18 | P00630-Simple Haplotype Caller(RanbowWinOnly) | Data Analyses | Standalone Rust | ranbow.single.eval / result.sing / ZIP | ZIP | — | Unverified | blocked | Partial prototype, original workflow unverified | — |
 | store:19 | P00631-trimPolyA | Data Analyses | Standalone Rust | FASTA / FASTQ (.gz) | FASTA / FASTQ (.gz) / ZIP | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:20 | P00639-Crispr Stitch | Data Analyses | Unverified | Unverified | Unverified | Unverified | Unverified | blocked | No native implementation | — |
-| store:21 | P00640-Sanger Sequencing Result Check Advanced | Data Analyses | Standalone Rust | AB1 / ABI / QUAL (.gz) / ZIP / OGGI quality ZIP | ZIP (TSV + SVG, optional HTML) | — | Unverified | blocked | Partial prototype, original workflow unverified | — |
+| store:21 | P00640-Sanger Sequencing Result Check Advanced | Data Analyses | Standalone Rust | AB1 / ABI / QUAL (.gz) / ZIP / oggi quality ZIP | ZIP (TSV + SVG, optional HTML) | — | Unverified | blocked | Partial prototype, original workflow unverified | — |
 | store:22 | P00641-SuperDecode | Data Analyses | Unverified | Unverified | Unverified | Unverified | Unverified | blocked | No native implementation | — |
 | store:23 | P00100-GO Bubble Plot | Data Visualization | Standalone Rust | TSV (label, value, count, p) | SVG | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:24 | P00110-Batch Bubble Plot | Data Visualization | Standalone Rust | TSV (group, label, value, count, p) | ZIP (SVG + index.tsv) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
@@ -46,11 +49,11 @@ Run `python -m unittest discover -s tests -p test_tbtools_inventory.py` after ed
 | store:28 | P00150-CorrPlot | Data Visualization | Standalone Rust | TSV (id + numeric columns) | ZIP (TSV + SVG) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:29 | P00160-SuperCorrPlot | Data Visualization | Standalone Rust | TSV (id + numeric columns) | ZIP (TSV + SVG + pairs.tsv) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:30 | P00180-Sankey Plot | Data Visualization | Standalone Rust | TSV (source, target, value) | SVG | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
-| store:31 | P00181-ggVennDiagram ShinyApp | Data Visualization | Standalone Rust | TSV (set, item) / TSV (item or Orthogroup, groups..., optional Total) / OGGI membership ZIP | ZIP (TSV + SVG, optional HTML) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
+| store:31 | P00181-ggVennDiagram ShinyApp | Data Visualization | Standalone Rust | TSV (set, item) / TSV (item or Orthogroup, groups..., optional Total) / oggi membership ZIP | ZIP (TSV + SVG, optional HTML) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:32 | P00311-Rectangular Manhattan Plot Shiny | Data Visualization | Standalone Rust | TSV (chrom, position, p) | SVG / HTML | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:33 | P00341-Simple IGV WebApp | Data Visualization | Standalone Rust | BED3/4 | SVG / HTML | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:34 | P00514-PanCoreDistribution | Data Visualization | Standalone Rust | TSV (id + numeric columns) | TSV / ZIP (repeats > 0) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
-| store:35 | P00060-Batch SMART | Sequence Analyses | network / local reports | InterProScan TSV, JSON or XML (.gz) / OGGI annotation ZIP / UniProt IDs (TXT) | TSV / ZIP | curl | Unverified | blocked | Partial prototype, original workflow unverified | — |
+| store:35 | P00060-Batch SMART | Sequence Analyses | network / local reports | InterProScan TSV, JSON or XML (.gz) / oggi annotation ZIP / UniProt IDs (TXT) | TSV / ZIP | curl | Unverified | blocked | Partial prototype, original workflow unverified | — |
 | store:36 | P00061-quickGenome | Sequence Analyses | Standalone Rust | FASTA / FASTA.GZ | TSV / ZIP | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:37 | P00062-CutSignalP | Sequence Analyses | Unverified | Unverified | Unverified | Unverified | Unverified | blocked | No native implementation | — |
 | store:38 | P00063-Fasta_Statistic | Sequence Analyses | Standalone Rust | FASTA | ZIP (records.tsv, summary.tsv) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
@@ -63,7 +66,7 @@ Run `python -m unittest discover -s tests -p test_tbtools_inventory.py` after ed
 | store:45 | P00212-Bed_Extract_Sequence_bySxl | Sequence Analyses | Standalone Rust | FASTA + BED | FASTA | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:46 | P00213-GeneWindowCounter | Sequence Analyses | Standalone Rust | GFF3 + TSV (chrom, length) | TSV | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:47 | P00271-Quick Interval Gene Anno | Sequence Analyses | Standalone Rust | GFF3 + BED | TSV | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
-| store:48 | P00290-Batch Protein Anno in InterPro | Sequence Analyses | network / local reports | InterProScan TSV, JSON or XML (.gz) / OGGI annotation ZIP / UniProt IDs (TXT) | TSV / ZIP | curl | Unverified | blocked | Partial prototype, original workflow unverified | — |
+| store:48 | P00290-Batch Protein Anno in InterPro | Sequence Analyses | network / local reports | InterProScan TSV, JSON or XML (.gz) / oggi annotation ZIP / UniProt IDs (TXT) | TSV / ZIP | curl | Unverified | blocked | Partial prototype, original workflow unverified | — |
 | store:49 | P00313-Rapid Gene Family Members Initial Identification | Sequence Analyses | Standalone Rust | InterProScan JSON or XML (.gz) / InterPro or architecture ZIP / TSV (id, entry, type, name) | ZIP (families, members, proteins, optional genes and matrices) | — | Unverified | blocked | Partial prototype, original workflow unverified | — |
 | store:50 | P00320-My BLAT GUI Wrapper | Sequence Analyses | CLI wrapper / local reports | PSL / FASTA (.gz) + reference FASTA (.gz) | TSV / PSL / ZIP | blat | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:51 | P00321-Diamond GUI Wrapper | Sequence Analyses | CLI wrapper / local reports | 12-column TSV / protein FASTA | TSV / ZIP | diamond | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
@@ -80,7 +83,7 @@ Run `python -m unittest discover -s tests -p test_tbtools_inventory.py` after ed
 | store:62 | P00384-GeneCorrectionStatistics | Sequence Analyses | Standalone Rust | GFF3 + GFF3 | ZIP (changes.tsv, summary.tsv) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:63 | P00390-Fastq to Fasta | Sequence Analyses | Standalone Rust | FASTQ | FASTA | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:64 | P00391-Fasta Sort By Length | Sequence Analyses | Standalone Rust | FASTA | FASTA | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
-| store:65 | P00400-CGSuite | Sequence Analyses | CLI wrapper / local reports | TSV (set, item) / TSV (item or Orthogroup, groups..., optional Total) / OGGI membership ZIP / ZIP (manifest.tsv + coords or FASTA files) | TSV / ZIP | nucmer show-coords | Unverified | blocked | Partial prototype, original workflow unverified | — |
+| store:65 | P00400-CGSuite | Sequence Analyses | CLI wrapper / local reports | TSV (set, item) / TSV (item or Orthogroup, groups..., optional Total) / oggi membership ZIP / ZIP (manifest.tsv + coords or FASTA files) | TSV / ZIP | nucmer show-coords | Unverified | blocked | Partial prototype, original workflow unverified | — |
 | store:66 | P00401-WGDI_Prepare | Data Analyses | Standalone Rust | GFF3 + TSV (chrom, length) | ZIP (genes.gff, genome.lens) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:67 | P00402-WGDI_Genome_Compare | Data Analyses | Standalone Rust | ancestor TSV or lens / wgdi-export ZIP × 2 or reference + alignment CSV or blockinfo CSV or ksfit CSV / fit summary TSV / ZIP | TSV / ZIP | — | Unverified | blocked | Partial prototype, original workflow unverified | — |
 | store:68 | P00480-Quick Protein Anno | Sequence Analyses | network / local reports | TXT + TSV (id, annotation) / UniProt IDs / protein FASTA | TSV / ZIP | curl diamond | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
@@ -126,10 +129,10 @@ Run `python -m unittest discover -s tests -p test_tbtools_inventory.py` after ed
 | store:108 | P00510-Mine Sweep Game | Misc | Standalone Rust | TXT (title or ID/URL + optional label) | HTML | — | Unverified | blocked | No independent parity implementation | — |
 | store:109 | P00520-Batch Paper Fetch | Misc | network / local reports | TXT (arXiv / PLOS ONE) | ZIP (manifest.tsv, optional PDF) | curl | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
 | store:110 | P00521-Paper PDF Word Frequency | Misc | Standalone Rust | PDF / ZIP | TSV (word, count) | — | Unverified | blocked | No shared TBtools-II reference fixture verified | — |
-| oggi:table-transpose | TableTools.transpose | Bridge | Standalone Rust | TSV | TSV | — | BSD-2-Clause | blocked | Legacy bridge only, shared reference comparison needed | — |
-| oggi:table-melt | TableTools.melt | Bridge | Standalone Rust | Wide TSV | TSV (ID, variable, value) | — | BSD-2-Clause | blocked | Legacy bridge only, shared reference comparison needed | — |
-| oggi:table-cast | TableTools.castLongToWide | Bridge | Standalone Rust | Three-column TSV | TSV | — | BSD-2-Clause | blocked | Legacy bridge only, shared reference comparison needed | — |
-| oggi:matrix-heatmap | tbtools-heatmap | Bridge | Standalone Rust | TSV | SVG, PNG or PDF | OS fonts for PNG/PDF | BSD-2-Clause | blocked | Legacy bridge only, shared reference comparison needed | — |
-| oggi:plant-go-slim | Plant GO Slim | Add-on | Standalone Rust | ID and annotations (TSV) | TSV | — | BSD-2-Clause / GO data CC BY 4.0 | blocked | Native implementation and ReportCore comparison needed | — |
-| oggi:kegg-ko-counts | KEGG KO Counts | Add-on | Standalone Rust | ID and annotations (TSV) | TSV | — | BSD-2-Clause | blocked | Native implementation and ReportCore comparison needed | — |
-| oggi:busco-review | BUSCO Review | Add-on | Standalone Rust | BUSCO full_table.tsv | TSV | — | BSD-2-Clause | blocked | Native implementation and ReportCore comparison needed | — |
+| oggi:table-transpose | TableTools.transpose | Bridge | Standalone Rust | TSV | TSV | — | BSD-2-Clause | blocked | 2.550 matches the rectangular fixture but accepts ragged rows | [#4](https://github.com/liushuotong/oggi/pull/4) |
+| oggi:table-melt | TableTools.melt | Bridge | Standalone Rust | Wide TSV | TSV (ID, variable, value) | — | BSD-2-Clause | blocked | 2.550 omits the header and accepts duplicate column keys | [#4](https://github.com/liushuotong/oggi/pull/4) |
+| oggi:table-cast | TableTools.castLongToWide | Bridge | Standalone Rust | Three-column TSV, optional --no-header | TSV | — | BSD-2-Clause | blocked | 2.550 handles duplicate cells and missing values differently | [#4](https://github.com/liushuotong/oggi/pull/4) |
+| oggi:matrix-heatmap | tbtools-heatmap | Bridge | Standalone Rust | TSV | SVG, PNG or PDF | OS fonts for PNG/PDF | BSD-2-Clause | blocked | Independent renderer, awaiting a versioned RPC comparison | [#4](https://github.com/liushuotong/oggi/pull/4) |
+| oggi:plant-go-slim | Plant GO Slim | Add-on | Standalone Rust | ID and annotations (TSV) | TSV | — | BSD-2-Clause / GO data CC BY 4.0 | done | ReportCore 29833ec, 3 matching outputs and 1 matching rejection | [#4](https://github.com/liushuotong/oggi/pull/4) |
+| oggi:kegg-ko-counts | KEGG KO Counts | Add-on | Standalone Rust | ID and annotations (TSV) | TSV | — | BSD-2-Clause | done | ReportCore 29833ec, 3 matching outputs and 1 matching rejection | [#4](https://github.com/liushuotong/oggi/pull/4) |
+| oggi:busco-review | BUSCO Review | Add-on | Standalone Rust | BUSCO full_table.tsv | TSV | — | BSD-2-Clause | done | ReportCore 29833ec, 3 matching outputs and 1 matching rejection | [#4](https://github.com/liushuotong/oggi/pull/4) |

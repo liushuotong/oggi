@@ -51,6 +51,23 @@ class NativeReports(unittest.TestCase):
         self.assertEqual(self.dest.read_bytes(), b"keep")
         self.assertEqual(self.source.read_bytes(), b"source")
 
+    def test_desktop_and_plan_preflight(self):
+        from oggi.agents.agents import desktop_info
+        from oggi.agents.analysis_dag.readiness import inspect_plan
+
+        def check(tool, output):
+            steps = validate([{"tool": tool, "args": ["--input", self.source.name, "-o", output]}])
+            return inspect_plan(steps, self.root)
+
+        self.assertEqual(check("table-melt", "long.tsv")["status"], "ready")
+        self.assertEqual(check("table-melt", self.source.name)["status"], "blocked")
+        self.assertEqual(check("matrix-heatmap", "plot.tsv")["status"], "blocked")
+        self.assertEqual(check("table-melt", "../out.tsv")["status"], "blocked")
+        with patch.dict(os.environ, OGGI_TBTOOLS_BIN=str(self.root / "absent")):
+            status = desktop_info.query(None, "tool_status")["available"]
+            self.assertTrue(all(status[r.name] is False for r in REPORTS))
+            self.assertIn("Missing oggi-tbtools", check("table-melt", "long.tsv")["issues"][0]["message"])
+
     def test_registered_fixtures(self):
         tools = [t["name"] for group in catalog() for t in group["tools"]]
         self.assertEqual(len(REPORTS), len({r.name for r in REPORTS}))
@@ -99,6 +116,14 @@ class NativeReports(unittest.TestCase):
                             )
                             self.dest.unlink()
                     self.assertEqual(self.source.read_bytes(), data)
+
+    def test_cast_headerless_keeps_first_observation(self):
+        self.source.write_bytes(b"b\tZ\t1\nb\tA\t2\na\tZ\t3\na\tA\t4\n")
+        args = command_parser("table-cast").parse_args(
+            ["--no-header", "--input", str(self.source), "-o", str(self.dest)]
+        )
+        args.func(args)
+        self.assertEqual(self.dest.read_bytes(), b"\tZ\tA\nb\t1\t2\na\t3\t4\n")
 
     def test_heatmap_formats_and_title(self):
         from xml.etree import ElementTree

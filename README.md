@@ -36,6 +36,10 @@ oggi --version
 
 Conda and pip install the CLI and terminal agent. Install the desktop application separately.
 
+The seven [native TBtools reports](GUIDE.md#native-tbtools-reports) require the
+`oggi-tbtools` executable. See the [plugin inventory](docs/tbtools-plugins.md)
+for compatibility with the legacy Java and RPC integrations.
+
 ### Windows and Linux desktops
 
 Open the installed desktop or run `oggi gui` from a workspace. The
@@ -63,5 +67,3 @@ Run `oggi agents` in an analysis directory. Use `/plan` to draft a workflow,
 [Methodological pitfalls in plant pangenome gene family identification may lead to biased evolutionary inferences](https://doi.org/10.64898/2026.05.15.725319)
 
 [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
-
-See the [native TBtools tracker](https://github.com/liushuotong/oggi/issues/2) and [native report setup](GUIDE.md#native-tbtools-reports). Existing Java and RPC integrations are legacy compatibility paths.
