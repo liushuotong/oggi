@@ -2,11 +2,13 @@
 mod busco_review;
 mod kegg_ko_counts;
 mod plant_go_slim;
+mod table_transpose;
 use std::io::{self, Read, Write};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn dispatch(name: &str, _data: &str) -> Result<Vec<u8>> {
     match name {
+        "table-transpose" => table_transpose::run(_data),
         "plant-go-slim" => plant_go_slim::run(_data),
         "kegg-ko-counts" => kegg_ko_counts::run(_data),
         "busco-review" => busco_review::run(_data),

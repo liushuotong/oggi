@@ -1938,3 +1938,11 @@ Count direct GO identifiers per record, without parent propagation. Retain unmat
 `oggi plant-go-slim --input tests/fixtures/native_reports/plant-go-slim/valid.tsv -o plant-go-slim.tsv`
 
 ReportCore 29833ec shared fixture matched. Coverage limited to the tested cases. See the [expected output](tests/fixtures/native_reports/plant-go-slim/expected.tsv).
+
+### TableTools.transpose
+
+Transpose a rectangular TSV, including the first row. Reject ragged input.
+
+`oggi table-transpose --input tests/fixtures/native_reports/table-transpose/valid.tsv -o table-transpose.tsv`
+
+Native command available. Original TableTools fixture still required. See the [expected output](tests/fixtures/native_reports/table-transpose/expected.tsv).

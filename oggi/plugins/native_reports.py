@@ -29,6 +29,17 @@ class Report:
 
 REPORTS = (
     Report(
+        "table-transpose",
+        "TableTools.transpose",
+        "表格转置",
+        "Transpose a rectangular TSV, including the first row. Reject ragged input.",
+        "交换表格行列。",
+        "TSV",
+        "TSV",
+        "Bridge",
+        "TBtools-II version unverified",
+    ),
+    Report(
         "plant-go-slim",
         "Plant GO Slim",
         "植物 GO Slim 汇总",

@@ -6,3 +6,6 @@ license = "BSD-2-Clause"
 publish = false
 
 [workspace]
+
+[dependencies]
+csv = "1.3"
