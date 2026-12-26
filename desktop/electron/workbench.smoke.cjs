@@ -74,19 +74,56 @@ app.once('browser-window-created',(_,win)=>{
    await wait('!!document.querySelector("aside")')
    await delay(400)
    await capture('default')
+   const verifyComposer=()=>js(`(()=>{
+    const panel=document.querySelector('[data-panel=chat]'),bar=panel.querySelector('.toolbar')
+    const styles=panel.style.width
+    try{
+     return [180,240,280,320,360,414,520,640,800].filter(width=>{
+      panel.style.width=width+'px'
+      const controls=Array.from(bar.querySelectorAll('button'),e=>e.getBoundingClientRect())
+      const send=bar.querySelector('.send').getBoundingClientRect(),box=bar.getBoundingClientRect()
+      const collides=controls.some((r,i)=>controls.slice(i+1).some(b=>Math.min(r.right,b.right)-Math.max(r.left,b.left)>1&&Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top)>1))
+      return collides || bar.scrollWidth>bar.clientWidth+1 || Math.abs(send.right-box.right)>1 ||
+       controls.some(r=>r.width<20||r.left<box.left-1||r.right>box.right+1||
+         (width>=320&&Math.abs(r.top+r.height/2-send.top-send.height/2)>1))
+     })
+    }finally{panel.style.width=styles}
+   })()`)
+   assert.deepEqual(await verifyComposer(),[])
    await text('设置')
+   const delivery=()=>js('Array.from(document.querySelectorAll(".deliverySettings select"),el=>el.value)')
+   assert.deepEqual(await delivery(),['default','default'])
+   await js(`document.querySelectorAll('.deliverySettings select').forEach((el,i)=>{
+    el.value=i?'queue':'next';el.dispatchEvent(new Event('change',{bubbles:true}))
+   })`)
+   await delay(150)
+   const saved=JSON.parse(fs.readFileSync(path.join(cfg,'desktop.json')))
+   assert.deepEqual([saved.chatDelivery,saved.researchDelivery],['next','queue'])
    await text('英文')
+   assert.deepEqual(await delivery(),['next','queue'])
    await click('.settings [aria-label=Close]')
    await wait('document.documentElement.lang==="en"')
    const audit=async id=>{
     const unexpected=await js(`[...document.querySelectorAll('button,[role=tab],[aria-label],[placeholder],h2,h3,small,label,[title]')].filter(x=>x.getBoundingClientRect().width&&x.getBoundingClientRect().height).flatMap(e=>[e.innerText,e.title,e.placeholder,e.getAttribute('aria-label')]).filter(x=>typeof x==='string'&&(/[\u4e00-\u9fff]|oggi\\.view\\.|flexlayout\\.ui\\./.test(x))).map(x=>x.slice(0,80))`)
     assert.deepEqual(unexpected,[],id+' untranslated labels: '+unexpected.slice(0,6))
    }
+   assert.deepEqual(await verifyComposer(),[])
    await capture('english')
    await audit('default')
    for(const id of ['trajectory','workflow','research','chat']){await tab(id);await audit(id)}
    await click('[aria-label="Show right sidebar"]')
    await click('[aria-label="Show bottom panel"]')
+   // Toolbar panels must escape the narrow dock without crossing window edges.
+   for(const selector of ['.modelButton','.composerTools>button:first-child','.composerTools>button:last-child']){
+    await click(selector)
+    await wait('!!document.querySelector(".toolbarPopup")')
+    assert(await js(`(()=>{
+     const el=document.querySelector('.toolbarPopup'),r=el.getBoundingClientRect()
+     return r.width>0 && r.height>0 && r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
+       getComputedStyle(el).animationName==='none' && document.elementFromPoint(r.left+12,r.top+12)?.closest('.toolbarPopup')===el
+    })()`),selector+' popup clipped or animated')
+    await click(selector)
+   }
    for(const id of ['plan','tasks','results','files','git','sessions']){await tab(id);await audit(id)}
    await tab('git')
    await text('data');await text('reads');await click('[data-panel=git] [role=treeitem][title$="sample.txt"]')

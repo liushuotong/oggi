@@ -94,9 +94,6 @@ def query(session, section, name=""):
                 name = tool["name"]
                 if tool.get("kind") == "preview":
                     availability[name] = True
-                elif name == "tbtools-plugin":
-                    from oggi.plugins.tbtools_plugins import runtime
-                    availability[name] = runtime() is not None
                 elif name in registry.EXTERNAL:
                     availability[name] = bool(shutil.which(name))
                 elif mode == "conda":

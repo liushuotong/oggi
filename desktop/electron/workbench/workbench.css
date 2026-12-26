@@ -51,14 +51,20 @@
 .termBox .xterm-viewport::-webkit-scrollbar-corner{background:transparent}
 .shell .chatMenu{max-height:calc(100vh - 16px)}
 @container(max-width:640px){
- .wbView .auto .designer{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(205px,auto) minmax(420px,1fr);overflow:auto}
+ .wbView .auto .designer{grid-template-columns:minmax(0,1fr);grid-template-rows:max-content minmax(420px,1fr);overflow:auto}
  .wbView .designer .discuss{border:0;padding:0;gap:6px}
- .wbView .designer .discuss>.scroll{max-height:140px}
+ .wbView .designer .discuss>.scroll{flex:0 1 auto;min-height:64px;max-height:140px}
  .wbView .designer .discuss p{margin:4px 0}
- .wbView .toolbar,.wbView .previewFoot,.wbView .previewHead{flex-wrap:wrap}
+ .wbView .previewFoot,.wbView .previewHead{flex-wrap:wrap}
  .wbView .trajectory{padding:8px;overflow:auto}
  .wbView .welcome{font-size:1.3em}
- .wbView .composer{max-width:calc(100% - 16px)}
+ .wbView .chat>.composer{width:calc(100% - 32px);margin-block:8px 16px;padding:11px 10px 10px;border-radius:18px}
+}
+@container(max-width:460px){
+ .wbView .chat>.composer{width:calc(100% - 24px);margin-bottom:12px}
+}
+@container(max-width:300px){
+ .wbView .chat>.composer{width:calc(100% - 12px);padding:8px;border-radius:14px}
 }
 /* Thin framed panes, with a wide invisible resize target. */
 .shell.workbench{background:var(--side);padding:0 5px 5px;--frame:color-mix(in srgb,var(--edge) 74%,var(--side))}
@@ -82,7 +88,7 @@
 .shell .flexlayout__tab{border-radius:0 0 7px 7px}
 .shell .flexlayout__tabset_tabbar_outer{height:34px;padding:0 5px;border-bottom-color:var(--frame)}
 .shell .flexlayout__tabset_tabbar_inner_tab_container_top{border:none}
-.shell .flexlayout__tab_button{height:33px;font-size:.91em;padding:0 7px;margin:0;color:color-mix(in srgb,var(--muted) 73%,var(--side));position:relative}
+.shell .flexlayout__tab_button{height:33px;font-size:clamp(11px,.91em,17px);padding:0 7px;margin:0;color:color-mix(in srgb,var(--muted) 73%,var(--side));position:relative}
 .shell .flexlayout__tab_button--selected,.shell .flexlayout__tab_button:hover{background:transparent;color:var(--text)}
 .shell .flexlayout__tab_button--selected{font-weight:520}
 .shell .flexlayout__tab_button--selected:after{content:'';position:absolute;bottom:0;left:7px;right:7px;border-bottom:1.5px solid var(--muted)}
@@ -127,6 +133,42 @@
 
 .materialTree{display:flex;min-height:48px;max-height:184px;flex:none}
 .materialTree.outputsTree{min-height:75px;max-height:280px}
-.treeAction{position:absolute;right:2px;height:23px}
+.treeAction{position:absolute;right:2px;display:flex;align-items:center}
+.treeRowGauge{position:absolute;top:0;width:1px;height:max(23px,1.55em);visibility:hidden;pointer-events:none}
 .treeAction button.icon{width:23px;height:23px;padding:4px}
 .treeAction button.icon svg{width:14px;height:14px}
+
+/* Keep pane controls reachable when a split or a large text size reduces space. */
+.wbView>.plan,.wbView>.wbPanel,.wbView>.wbTree{min-width:0;overflow:auto;overflow-wrap:anywhere}
+.wbView>.plan .outline{flex-shrink:0}
+.wbView .parameterHost{min-width:0;overflow-wrap:anywhere}
+.wbView .editor .deps{flex-shrink:0}
+.wbView .editor .deps label{align-items:baseline}
+.wbView .editor .flex{flex-wrap:wrap}
+.wbView .wbTree>.fileTree{min-height:46px}
+.wbView .wbTree>input,.wbView .wbTree>button{flex-shrink:0}
+@container(max-width:300px){
+ .wbView>.plan,.wbView>.wbTree,.wbView>.wbPanel,.wbView .editor,.wbView .trajectory{font-size:clamp(12px,1em,16px);padding:8px}
+ .wbView>.auto{padding-inline:6px}
+ .wbView .monitor{padding-right:0}
+ .wbView .nav{padding-inline:5px;gap:6px}
+ .wbView .plugins>.flex{flex-wrap:wrap}
+ .wbView .plugins>.flex input{flex:1 1 100%}
+ .wbView .welcome{font-size:clamp(15px,1.3em,20px);padding-inline:8px}
+ .wbView .chat>.composer textarea{font-size:clamp(13px,1em,17px)}
+}
+
+.wbView .discuss,.wbView .workflowReview{overflow-wrap:anywhere}
+.wbView .workflowReview{overflow:auto}
+.wbView .workflowReview>.scroll{min-height:110px}
+.wbView .workflowReview>.flex,.wbView .directCheck>.flex{flex-wrap:wrap}
+@container(max-width:460px){
+ .wbView .designer .discuss{font-size:clamp(12px,1em,16px)}
+ .wbView .designer .composer{padding:8px}
+ .wbView .designer .composer textarea{max-height:6em}
+ .wbView .trajectory .trajStats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .wbView .trajectory .trajStats>div{padding:6px 8px}
+}
+@container(max-width:245px){
+ .wbView .trajectory .trajStats{grid-template-columns:1fr}
+}

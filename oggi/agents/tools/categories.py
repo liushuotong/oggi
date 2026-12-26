@@ -12,42 +12,52 @@ def _group(key, zh, en, topics, *tools):
     return dict(id=key, zh=zh, en=en, topics=topics.split(), tools=list(tools))
 
 
-def _store_groups():
-    from oggi.plugins.rust_suite import TOOLS, WAVE2, STATISTICS, VISUAL, FILES, LOCAL, REPORTS, TRANSFER, FORMATS, EXTRA, IMPORTS, MAPPERS
-    return [
-        _group("rust-utils", "绘图、文件与抽选", "Plots, files and sampling", "family tree synteny",
-               *(dict(name=k, **TOOLS[k]) for k in WAVE2)),
-        _group("rust-stats", "矩阵统计", "Matrix statistics", "family tree synteny",
-               *(dict(name=k, **v) for k,v in STATISTICS.items())),
-        _group("rust-vis", "图形与文档", "Charts and documents", "family tree synteny",
-               *(dict(name=k, **v) for k,v in VISUAL.items())),
-        _group("rust-data", "记录与区间", "Records and intervals", "family tree synteny",
-               *(dict(name=k, **v) for k,v in FILES.items())),
-        _group("rust-local", "本地工具与报告", "Local utilities and reports", "family tree synteny",
-               *(dict(name=k, **v) for k,v in LOCAL.items())),
-        _group("rust-reports", "矩阵与结果绘图", "Matrices and result plots", "family tree synteny",
-               *(dict(name=k, **v) for k,v in REPORTS.items())),
-        _group("rust-transfer", "转换与获取", "Conversion and retrieval", "family tree synteny",
-               *(dict(name=k, **v) for k,v in TRANSFER.items())),
-        _group("rust-formats", "文件汇总与比对", "File summaries and mapping", "family tree synteny",
-               *(dict(name=k, **v) for k,v in (FORMATS | MAPPERS).items())),
-        _group("rust-extra", "树、集合与其他工具", "Trees, sets and more", "family tree synteny",
-               *(dict(name=k, **v) for k,v in EXTRA.items())),
-        _group("rust-imports", "导入与比较", "Import and comparison", "family tree synteny",
-               *(dict(name=k, **v) for k,v in IMPORTS.items())),
-        _group("rust-tables", "工作表与文本替换", "Worksheets and text replacement", "family tree synteny",
-               _tool("excel-to-tab", "Excel 转 TSV", "Excel to TSV",
-                     "导出指定工作表的值，不重新计算公式。", "Export a sheet without recalculating formulas.",
-                     "XLSX 文件和可选工作表名", "XLSX with optional sheet name", "UTF-8 表格", "UTF-8 TSV"),
-               _tool("batch-sub", "批量文本替换", "Batch literal replacement",
-                     "按规则表进行一次替换，可先预览命中数。", "Apply non-cascading replacements or preview per-rule counts.",
-                     "UTF-8 文本和 from、to 两列规则表", "UTF-8 text and a from/to TSV", "新文本或命中统计", "New text or match counts")),
-    ]
+def _with_native_tools(groups):
+    from oggi.plugins.rust_suite import TOOLS
+    from oggi.plugins.native_reports import REPORTS
+
+    tools = {name: dict(name=name, **spec) for name, spec in TOOLS.items()}
+    for r in REPORTS:
+        tools[r.name] = _tool(r.name, r.zh, r.label, r.summary_zh, r.summary,
+                              r.source, r.source, r.result, r.result)
+    tools["excel-to-tab"] = _tool("excel-to-tab", "Excel 转 TSV", "Excel to TSV",
+        "导出指定工作表的值，不重新计算公式。", "Export a sheet without recalculating formulas.",
+        "XLSX 文件和可选工作表名", "XLSX with optional sheet name", "UTF-8 表格", "UTF-8 TSV")
+    tools["batch-sub"] = _tool("batch-sub", "批量文本替换", "Batch literal replacement",
+        "按规则表进行一次替换，可先预览命中数。", "Apply non-cascading replacements or preview per-rule counts.",
+        "UTF-8 文本和 from、to 两列规则表", "UTF-8 text and a from/to TSV", "新文本或命中统计", "New text or match counts")
+    # Group by task across providers. Workflows keep one option per CLI command.
+    additions = {
+        "annotations": "annotation-diff split-records annotation-lookup intron-gxf coding-summary restore-gff",
+        "sequence-utils": "fasta-revcomp sequence-sort fastq-to-fasta fasta-sort-length fasta-summary protein-summary sequence-clean trim-polya abif-quality",
+        "table-utils": "table-transpose table-melt table-cast excel-to-tab batch-sub",
+        "domains": "domain-extract interpro-table",
+        "membership": "family-members",
+        "motif": "fimo-summary motif-crosswalk",
+        "abundance": "pan-core-table",
+        "completeness": "busco-review genome-summary",
+        "alignment": "alignment-summary sam-flags tabular-hits paf-summary psl-summary bwa-map restore-sam ani-matrix",
+        "gene-tree": "tree-root tree-support",
+        "viewer": "tree-diagram newick-tips",
+        "genome-blocks": "wgdi-export collinearity-table coords-summary lens-compare block-ribbons genome-dotplot plant-landmarks",
+        "figures": "matrix-heatmap go-bubble batch-bubble bubble-filter barplot sankey-plot set-overlap manhattan-plot volcano-plot draw-overlay",
+        "statistics": "sample-distance matrix-pca corrplot super-corrplot correlation-matrix set-similarity weighted-adjacency",
+        "expression": "cell-counts count-contrast contrast-summary qpcr-summary relative-expression",
+        "enrichment": "plant-go-slim kegg-ko-counts set-enrichment ranked-sets cytoscape-export",
+        "intervals": "bed-extract gene-windows interval-annotate interval-genes repeat-mask bed-intersect interval-view peak-summary",
+        "variants": "vcf-summary freebayes-call ranbow-eval delta-view paf-differences gfa-view",
+        "resources": "ena-transfer paper-fetch pubmed-summary pdf-words slides-export video-fetch web-directory",
+        "utilities": "form-builder plugin-status r-packages random-select rolling-draw qr-code local-dictionary random-player valley-post tile-survey",
+    }
+    for group in groups:
+        group["tools"].extend(tools.pop(name) for name in additions.get(group["id"], "").split())
+    if tools:
+        raise ValueError(f"Uncategorized tools: {sorted(tools)}")
+    return groups
 
 
 def catalog():
-    from oggi.plugins.native_reports import REPORTS
-    return [
+    return _with_native_tools([
         _group("references", "植物参考数据", "Plant reference data", "family tree synteny",
                _tool("genome-library", "按科下载植物基因组", "Plant genome library",
                      "按组装版本保存参考基因组、蛋白和注释。", "Save matched plant RefSeq assemblies, proteins and annotations.",
@@ -63,22 +73,25 @@ def catalog():
                      "Keep the longest isoform per gene and extract proteins and genomic coordinates.",
                      "配对的基因组 FASTA 和 GFF 目录", "Matching genome FASTA and GFF directories",
                      "各组装的 GFF、PEP、BED 和清单", "GFF, PEP, BED and an assembly manifest")),
-        _group("sequence-utils", "FASTA 统计与提取", "FASTA statistics and selection", "family tree synteny",
+        _group("sequence-utils", "序列处理与统计", "Sequence processing and statistics", "family tree synteny",
                _tool("fasta-stats", "统计序列长度", "Summarize sequence lengths",
                      "逐条统计 FASTA 序列长度，计入比对缺口。", "Measure each FASTA sequence, including alignment gaps.",
                      "核酸或蛋白 FASTA", "DNA or protein FASTA", "含 ID 和长度的 TSV", "TSV with ID and length"),
                _tool("fasta-select", "按 ID 提取序列", "Extract sequences by ID",
                      "按 ID 精确匹配，保留原始序列顺序。", "Select exact IDs in the original FASTA order.",
                      "FASTA 和 ID 清单", "FASTA and an ID list", "筛选后的 FASTA", "Selected FASTA records")),
-        _group("native-reports", "TBtools 原生工具", "Native TBtools reports", "family tree synteny",
-               *(_tool(r.name, r.zh, r.label, r.summary_zh, r.summary, r.source, r.source,
-                       r.result, r.result) for r in REPORTS)),
-        _group("table-utils", "表格关联", "Tabular data joins", "family tree synteny",
+        _group("table-utils", "表格与文本处理", "Tables and text", "family tree synteny",
                _tool("table-join", "按键合并表格", "Join tables by key",
                      "用共有标识符关联两张表，例如将功能注释加入基因清单。",
                      "Match rows by a shared key, for example to add annotations to a gene list.",
                      "两个 TSV 和共有列，右表键唯一", "Two TSVs and a shared column with unique right-hand keys", "保留左表全部行的 TSV", "TSV retaining all left-hand rows")),
-        *_store_groups(),
+        _group("statistics", "矩阵统计与网络", "Matrix statistics and networks", "family tree synteny"),
+        _group("expression", "表达量与差异分析", "Expression and contrasts", "family"),
+        _group("enrichment", "功能注释与富集", "Functional annotation and enrichment", "family"),
+        _group("intervals", "基因组区间与峰", "Genomic intervals and peaks", "synteny"),
+        _group("variants", "变异与组装图", "Variants and assembly graphs", "synteny"),
+        _group("resources", "数据获取与文档", "Retrieval and documents", "family tree synteny"),
+        _group("utilities", "辅助工具", "Utilities", "family tree synteny"),
         _group("database", "序列数据库构建", "Sequence database preparation", "family",
                _tool("makeblastdb", "建立 BLAST 库", "Build a BLAST database",
                      "将核酸或蛋白序列编入本地检索库。", "Index nucleotide or protein sequences for local searches.",
@@ -158,7 +171,7 @@ def catalog():
                      "统计保守直系同源基因的完整、重复、片段和缺失情况。", "Score complete, duplicated, fragmented and missing conserved orthologs.",
                      "FASTA 或组装清单、谱系数据集", "FASTA or manifest and lineage dataset",
                      "各组装 BUSCO 结果和建树清单", "BUSCO results and tree-input manifest")),
-        _group("alignment", "多序列比对与修剪", "Multiple alignment and trimming", "tree family",
+        _group("alignment", "序列比对与修剪", "Alignment and trimming", "tree family",
                _tool("mafft", "多序列比对", "Align homologous sequences",
                      "对齐家族成员或单拷贝标记序列。", "Align family members or single-copy markers.",
                      "未比对 FASTA", "Unaligned FASTA", "多序列比对，写至标准输出", "Alignment on standard output"),
@@ -177,7 +190,7 @@ def catalog():
                      "比对和修剪 BUSCO 标记，构建基因树后用 ASTRAL-IV 汇总。", "Align and trim BUSCO markers, infer gene trees and summarize them with ASTRAL-IV.",
                      "BUSCO 结果，可选配对 CDS", "BUSCO results and optional matching CDS",
                      "标记比对、基因树和物种树", "Marker alignments, gene trees and species tree")),
-        _group("viewer", "树形浏览", "Tree inspection", "tree",
+        _group("viewer", "树形浏览与绘图", "Tree inspection and plots", "tree",
                _tool("newick", "预览 Newick 树", "Preview a Newick tree",
                      "搜索叶节点，切换拓扑和枝长视图。", "Find tips and switch between topology and branch lengths.",
                      "Newick 树文件", "Newick file", "交互式树图", "Interactive tree view")),
@@ -196,22 +209,16 @@ def catalog():
                      "比较家族基因上下游窗口内的同源基因排列。", "Compare the arrangement of homologs flanking family loci.",
                      "组装清单、家族基因表和可选命中表", "Assembly manifest, member map and optional hits",
                      "窗口命中、显著区块和锚点", "Window hits, significant blocks and anchors")),
-        _group("figures", "比较基因组绘图", "Comparative genomics plots", "family tree synteny",
+        _group("figures", "绘图与可视化", "Plots and visualization", "family tree synteny",
                _tool("figure", "绘制家族结果", "Plot family results",
                      "绘制拷贝数、存在缺失、结构域、共线性或基因树图。", "Plot copy number, presence/absence, domains, synteny or gene trees.",
-                     "计数矩阵、Newick 树或特征表", "Count matrix, Newick tree or feature table", "可编辑 PDF 或 SVG", "Editable PDF or SVG"),
-               _tool("tbtools-heatmap", "绘制 TBtools 热图", "Render a TBtools heatmap",
-                     "通过本地运行的 TBtools-II 将矩阵绘制成热图。", "Send a labeled matrix to a running local TBtools-II instance.",
-                     "带行列名的矩阵", "Labeled matrix", "PDF、PNG 或 SVG 热图", "PDF, PNG or SVG heatmap")),
+                     "计数矩阵、Newick 树或特征表", "Count matrix, Newick tree or feature table", "可编辑 PDF 或 SVG", "Editable PDF or SVG")),
         _group("research", "假设检验与研究记录", "Hypothesis testing and study records", "",
                _tool("research", "检验研究假设", "Evaluate a research hypothesis",
                      "针对数据表提出研究问题，跟踪检验过程和报告。", "Evaluate a question against a data table and track the run.",
                      "工作区 CSV 或 TSV、研究问题", "Workspace CSV or TSV and question", "运行记录与报告", "Run record and report")),
         _group("integration", "外部工具集成", "External integrations", "",
-               _tool("tbtools-plugin", "后台调用 TBtools", "Headless TBtools",
-                     "由 AI 选择工作区文件并安排输出，支持有后台接口的插件。", "Use AI to select workspace files and run a compatible plugin without a window.",
-                     "已安装插件和工作区文件", "Installed plugin and workspace files", "插件结果文件", "Plugin result file"),
                _tool("mcp", "查询 MCP 服务", "Inspect MCP services",
                      "查看已配置的 MCP 服务、工具和资源。", "List configured MCP servers, tools and resources.",
                      "服务配置和操作", "Server configuration and operation", "工具列表或调用结果", "Tool list or operation result")),
-    ]
+    ])

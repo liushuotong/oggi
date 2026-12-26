@@ -1,4 +1,4 @@
-.composerActions{bottom:calc(100% + 7px);left:0;padding:5px;min-width:168px;color:var(--text)}
+.composerActions{width:max-content;padding:5px;min-width:168px;color:var(--text)}
 .composerActions button{width:100%;padding:10px 12px}
 .modal.researchModal{display:flex;width:min(1000px,94vw);max-height:91vh;padding:12px 8px 0 24px;border-radius:22px}
 .research{flex:1;padding:0 14px 24px 0;container-type:inline-size}
@@ -20,10 +20,9 @@
 .researchRow{display:grid;overflow-wrap:anywhere;gap:5px}
 .researchForm label,.researchList label{font-size:.92em}
 .researchTeam{container-type:inline-size}
-.researchPick{display:grid;grid-template-columns:3.5em minmax(0,1fr) minmax(0,1.55fr) 26px 26px;align-items:center;gap:6px}
 .researchSelect{display:flex;align-items:center;gap:6px;position:relative;min-width:0;padding:8px 10px;background:var(--bg);border-radius:9px;border:1px solid var(--edge);font-size:.92em}
 .researchSelect:focus-within,.researchSelect:hover{border-color:var(--muted)}
-.researchSelect span{flex:1;min-width:0;overflow-wrap:anywhere}
+.researchSelect span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .researchSelect svg{width:14px;height:14px;color:var(--muted)}
 .researchPick select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .researchPick .icon{padding:3px;width:26px;height:28px}
@@ -39,17 +38,12 @@
 .researchGrid>div:last-child{display:contents}
 .researchTeam{grid-row:1}
 }
-@container (max-width:470px){.researchPick .researchSelect:nth-of-type(2){grid-column:2;grid-row:2}
+@container (max-width:470px){
 .researchModes{display:grid;grid-template-columns:1fr 1fr}
 }
 .researchPick+.researchPick{padding-top:12px;border-top:1px solid var(--edge)}
 .researchTeam>.flex:first-child,.researchForm>.flex:first-child{min-height:34px;flex-wrap:wrap}
 .researchTeam>.flex:first-child button{padding-inline:4px}
-@container (max-width:470px){.researchPick{grid-template-columns:3.8em minmax(0,1fr) 26px}
-.researchPick>.icon:nth-child(4){grid-row:2;grid-column:3}
-.researchPick>.icon:nth-child(5){grid-row:1;grid-column:3}
-.researchPick>span{display:none}
-}
 .monitor{padding-bottom:32px}
 .monitor .researchGrid{align-items:start;grid-template-columns:minmax(0,1.42fr) minmax(0,1fr)}
 .monitor .overview{margin-bottom:16px;padding:16px 21px 20px}
@@ -87,9 +81,21 @@
 }
 @container (max-width:500px){.jobStats{grid-template-columns:1fr 1fr}
 }
-.researchPrompt{flex-wrap:wrap;background:var(--sub);border-radius:12px;padding:5px 10px;margin-bottom:9px;font-size:.94em}
+.researchPrompt{position:relative;flex-wrap:wrap;background:var(--sub);border-radius:12px;padding:5px 40px 5px 10px;margin-bottom:9px;font-size:clamp(13px,.94em,16px)}
 .researchPrompt small{min-width:115px}
 .researchPrompt>button{padding:6px}
+.researchPrompt>.icon{position:absolute;right:5px;top:5px}
+@container(max-width:585px){
+ .researchPrompt{gap:4px 8px}
+ .researchPrompt small.grow{flex:1 1 50%;min-width:0}
+ .researchPrompt>button:not(.icon){flex:1 1 auto;justify-content:center}
+}
+@container(max-width:390px){
+ .researchPrompt{padding-right:8px}
+ .researchPrompt b{flex:1 1 70%;padding-right:28px}
+ .researchPrompt small.grow{flex-basis:100%}
+ .researchPrompt>button:not(.icon){padding-inline:2px;gap:3px}
+}
 
 .monitor .plateVersion{margin:0 0 16px;flex-wrap:wrap}.plateVersion select{max-width:12em}.plateVersion .primary{flex-shrink:0}
 
@@ -261,9 +267,7 @@
 .researchPickHead{display:flex;align-items:center;gap:6px;min-height:26px}
 .researchPickHead small{font-size:.9em;color:var(--text);font-weight:500}
 .researchPickSelects{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;min-width:0}
-.researchSelect span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.researchPick+.researchPick{padding-top:12px}
-.researchActions{position:sticky;bottom:0;z-index:2;display:flex;flex-direction:column;gap:8px;background:var(--soft);padding:11px 0 3px;border-top:1px solid var(--edge);margin-top:2px}
+.researchActions{display:flex;flex-direction:column;gap:8px;background:var(--soft);padding:11px 0 3px;border-top:1px solid var(--edge);margin-top:2px}
 .researchActions button{width:100%;justify-content:center}
 .researchLink{min-width:0;white-space:nowrap;overflow:hidden}
 .researchLink>span{min-width:0}
@@ -311,3 +315,37 @@
 .ppLimitHint{color:var(--muted);line-height:1.55;font-size:.83em}
 .ppLimitModal{width:min(700px,95vw)}
 @container (max-width:520px){.ppLimitRow{grid-template-columns:1fr}.ppLimitControl{justify-content:flex-start;flex-wrap:wrap}}
+
+/* The flow can also be docked in a narrow side panel. */
+@container(max-width:320px){
+ .monitor .ppFlow,.monitor .ppViewBar,.monitor .ppToolbar,.monitor .researchTitle{font-size:clamp(12px,1em,16px);overflow-wrap:anywhere}
+ .monitor .researchTitle{flex-wrap:wrap;gap:6px}
+ .monitor .researchTitle h2{flex-basis:6em}
+ .ppViewBar .researchSegments{flex-wrap:wrap}
+ .ppViewBar .researchSegments button{white-space:normal;flex:1 1 auto}
+ .research .ppToolbar,.ppStageHead,.ppBands,.ppBand,.ppStep,.ppBranch{padding:7px}
+ .ppStageHead{gap:6px}
+ .ppStageMeta{padding-left:0}
+ .ppBranchWrap,.ppGateRow{padding-inline:5px}
+ .ppBranches{grid-template-columns:minmax(0,1fr)}
+ .ppStats span,.ppTools button,.ppPill,.ppBranch .ppLoop{white-space:normal;overflow-wrap:anywhere}
+ .ppBranch,.ppBranch .flex,.ppStageHead>*{min-width:0}
+ .ppBandTitle{gap:5px}
+}
+
+@media(max-width:540px),(max-height:440px){
+ .modal.ppEditorModal{max-height:calc(100vh - 16px);font-size:clamp(12px,1em,16px);overflow-wrap:anywhere}
+ .ppEditorHead,.ppEditorFoot{padding:7px 10px;gap:4px}
+ .ppEditorHead h3{line-height:1.3}
+ .ppEditorBody{padding:10px;gap:10px}
+ .ppEditorFoot{justify-content:flex-end}
+ .ppEditorFoot>button{font-size:clamp(12px,.9em,14px);padding:6px;gap:4px}
+ .ppEditorFoot>.grow{display:none}
+ .ppPickRow select.grow{flex:1 1 17em}
+ .ppPickRow button{margin-left:auto}
+ .ppSkillRow{flex-wrap:wrap}
+ .ppSkillRow>.grow{flex-basis:60%}
+}
+@media(max-height:360px){
+ .ppEditorModal .ppEditorFoot{max-height:31vh;overflow:auto}
+}

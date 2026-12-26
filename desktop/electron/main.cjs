@@ -28,7 +28,7 @@ if(at>=0&&exists(process.argv[at+1]))cwd=p.resolve(process.argv[at+1])
 let window,bridge,closing=false
 const terminals=require('./services/terminals.cjs')({event,python,env})
 function event(event_type,payload){if(window&&!window.isDestroyed())window.webContents.send('event',{event_type,payload})}
-const allowed=new Set('refresh_state desktop_profiles desktop_default_model desktop_save_profile desktop_profile_preview desktop_switch_profile desktop_delete_profile desktop_restore_profiles desktop_remove_model desktop_profile_models desktop_effort desktop_fast desktop_chat_profile desktop_threshold desktop_compact desktop_jobs desktop_genomes desktop_skills desktop_tbtools desktop_info desktop_settings desktop_plan_mode list_instructions desktop_auto_title desktop_suggestions desktop_poll desktop_history desktop_design_turn desktop_workflows desktop_tool_status desktop_tool_prepare desktop_environment desktop_chat_action list_chats switch_chat desktop_agents desktop_research desktop_research_pipeline desktop_runtime submit_user_turn cancel_current_turn'.split(' '))
+const allowed=new Set('refresh_state desktop_profiles desktop_default_model desktop_save_profile desktop_profile_preview desktop_switch_profile desktop_delete_profile desktop_restore_profiles desktop_remove_model desktop_profile_models desktop_effort desktop_fast desktop_chat_profile desktop_threshold desktop_compact desktop_jobs desktop_genomes desktop_skills desktop_info desktop_settings desktop_plan_mode list_instructions desktop_auto_title desktop_suggestions desktop_poll desktop_history desktop_design_turn desktop_workflows desktop_tool_status desktop_tool_prepare desktop_environment desktop_chat_action list_chats switch_chat desktop_agents desktop_research desktop_research_pipeline desktop_runtime submit_user_turn cancel_current_turn'.split(' '))
 function send(command_type,payload={}){
  if(bridge?.stdin.writable)bridge.stdin.write(JSON.stringify({command_type,payload})+'\n')
 }
@@ -77,7 +77,7 @@ ipcMain.handle('request',async(e,name,a,b)=>{
   await shell.openExternal(url.href);return
  }
  case 'save':
-  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','compactPercent','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','layout','shortcuts','collapsedProjects'])if(key in a)prefs[key]=a[key]
+  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','compactPercent','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','layout','shortcuts','collapsedProjects','chatDelivery','researchDelivery'])if(key in a)prefs[key]=a[key]
   fs.mkdirSync(p.dirname(cfg),{recursive:true,mode:0o700});fs.writeFileSync(cfg+'.next',JSON.stringify(prefs),{mode:0o600});fs.renameSync(cfg+'.next',cfg);return
  case 'dir':{
   const path=dirPath(a||cwd)

@@ -542,20 +542,14 @@ Use `/workspace` to browse folders, `/cd PATH` to switch with Tab completion,
 `/cd -` to go back and `/pwd` to display the current directory.
 Use ↑ and ↓ in the main input to recall commands and questions from this session.
 Use `/skills` for family figures, including pan/core accumulation curves. Ask the assistant to read a configured MCP resource or apply a server prompt, or browse servers with `/mcp`. The MCP client reads `~/.config/oggi/mcp.json` or a JSON, JSONC or TOML configuration selected with `OGGI_MCP_CONFIG` and supports stdio, Streamable HTTP and SSE. Use `/mcp resources SERVER` or `/mcp prompts SERVER` to browse a server in the terminal. Other MCP clients can launch `oggi mcp serve` over stdio. Install optional wheel extras with `pip install "oggi[figures,mcp]"`.
-In **Settings → Plugins & skills → TBtools**, install a trusted local Pure Java `.plugin` or `.zip` archive.
-Keep the original top-level folder containing one main JAR with `Plugin.PluginInject` and any bundled dependencies.
-Installation copies files to `~/.local/share/oggi/tbtools`. Uninstall removes the installed folder.
-Choose **Automations → Plugins**, add plugins in order, optionally include the current design and select **Prepare with AI**.
-The agent inspects the workspace and proposes input and output files. Review the steps before running them.
-Plugins run headlessly with your user permissions. Only install trusted code.
 
-The adapter recognizes one public static `void` or `boolean process(...)` method in a public class named `PluginInject` or ending in `Core`.
-It expects one to four input paths followed by one output path, all of type `File`, `Path` or `String`.
-Check this convention against the plugin documentation. Swing-only panels and ambiguous signatures are unavailable.
-Set `OGGI_TBTOOLS_JAR` and `JAVA_HOME` for nonstandard installations. The local JDK must include `javap` and support Java 11 source launch.
-The three built-in TableTools operations use the local TBtools-II library directly.
+In **Settings → Tools & extensions → Tools**, search by original name, ID or command.
+The TBtools badge identifies native ports within each category. Filter by TBtools to see them all.
+Choose a category or page, select a workspace input and a new output, then check the preview.
+Add the command to your plan for review and execution or place it on the workflow canvas.
+Desktop builds use the native Rust executables. Some modes require additional tools or network access.
+See the [store mapping](docs/tbtools-store-ports.md) for supported operations and limits.
 
-For a labeled matrix, `oggi tbtools-heatmap --matrix counts.tsv -o counts.pdf` uses a running local TBtools-II session.
 Completed family analyses can save a testable hypothesis and its supporting observations alongside the run manifest.
 
 Ask about papers by topic or use `/literature TOPIC` to search Europe PMC and Crossref. Follow up on a DOI to check a claim against article passages, figure captions and tables when available. The composer highlights Markdown as you type. Sent questions and replies render Markdown. Use Ctrl+J to insert a newline.

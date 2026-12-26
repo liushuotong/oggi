@@ -17,7 +17,7 @@ GROUPS = {
     "Sequence and table utilities": (("fasta-stats", "fasta-select", "table-join"), {}),
     "Native TBtools reports": (tuple(PARSERS), {}),
     "Hypothesis testing": (("research",), {}),
-    "Figures and integrations": (("family-counts", "figure", "tbtools-heatmap", "tbtools-plugin", "mcp"), {}),
+    "Figures and integrations": (("family-counts", "figure", "mcp"), {}),
     "Input preparation": (("paper-tables", "fetch-plant", "genome-library", "reduce"), {}),
     "Family member identification": (("identify", "compare-loci"), member_identification.EXTERNAL),
     "Clustering": (("cluster", "cdhit", "mmseqs"), {}),

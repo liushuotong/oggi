@@ -61,7 +61,14 @@ def stage(platform,source,bundle):
         runtime=bundle/"runtime"
         site=runtime/("Lib" if win else "lib/python3.11")/"site-packages"
     stage_frontend(platform,res)
-    for f in ["cli.py","agents/agents/environment.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/pipeline.py","agents/research/desktop.py","agents/research/publication.py","agents/research/questions.py","agents/research/scoping.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/codex_cli.py","agents/llm/provider.py","agents/llm/policy.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/agents/subagents.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
+    # Keep desktop CLI, workflow and plugin browser on the same native tools.
+    for name in ("PluginHost.java", "tbtools_plugins.py", "tbtools.py"):
+        (site/"oggi/plugins"/name).unlink(missing_ok=True)
+    for f in ["plugins/native_reports.py","plugins/native_inventory.py","plugins/rust_suite.py","plugins/rust_tables.py",
+              "plugins/tbtools_map.py","plugins/tbtools_map.tsv","plugins/tbtools_nonpro.tsv","plugins/utilities.py",
+              "agents/tools/categories.py","agents/tools/registry.py","agents/tools/file_arguments.py",
+              "agents/analysis_dag/plan.py","agents/analysis_dag/readiness.py",
+              "cli.py","agents/agents/environment.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/pipeline.py","agents/research/desktop.py","agents/research/publication.py","agents/research/questions.py","agents/research/scoping.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/codex_cli.py","agents/llm/provider.py","agents/llm/policy.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/agents/subagents.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
         copy(ROOT/"oggi"/f,site/"oggi"/f)
     for path in sorted((ROOT/"oggi/agents/runtime").glob("*.py")):
         copy(path,site/"oggi/agents/runtime"/path.name)

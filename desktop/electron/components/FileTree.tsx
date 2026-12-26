@@ -10,7 +10,6 @@ type TreeProps={
  onMenu?:(e:React.MouseEvent,entry:Entry)=>void,collapse?:number
 }
 const memories=new Map<string,{expanded:Set<string>,scroll:number}>()
-const rowHeight=23
 
 // Virtualized tree for directories and sparse lists (Git, artifacts, attachments).
 export function FileTree({root,t,mode='file',entries,filter='',hidden=false,refresh=0,remember,selected,onPick,onMenu,action,collapse=0}:TreeProps){
@@ -26,6 +25,8 @@ export function FileTree({root,t,mode='file',entries,filter='',hidden=false,refr
  const [cursor,focus]=useState('')
  const [viewport,measure]=useState({top:memory.scroll,height:500})
  const host=useRef<HTMLDivElement>(null)
+ const ruler=useRef<HTMLDivElement>(null)
+ const [rowHeight,setRowHeight]=useState(23)
  const pending=useRef(new Set<string>())
  const generation=useRef(0)
  const index=useMemo(()=>{
@@ -46,8 +47,13 @@ export function FileTree({root,t,mode='file',entries,filter='',hidden=false,refr
  },[root,entries])
  useEffect(()=>{
   const el=host.current!
-  const obs=new ResizeObserver(()=>measure(v=>({...v,height:el.clientHeight||v.height})))
+  const gauge=ruler.current!
+  const obs=new ResizeObserver(()=>{
+   measure(v=>({...v,height:el.clientHeight||v.height}))
+   if(gauge.offsetHeight)setRowHeight(gauge.offsetHeight)
+  })
   obs.observe(el)
+  obs.observe(gauge)
   return ()=>obs.disconnect()
  },[])
  useEffect(()=>{
@@ -127,21 +133,22 @@ export function FileTree({root,t,mode='file',entries,filter='',hidden=false,refr
      el.scrollTop=Math.max((j+1)*rowHeight-el.clientHeight,Math.min(el.scrollTop,j*rowHeight))
     }
    }}>
+  <div ref={ruler} className="treeRowGauge" aria-hidden="true"/>
   {!rows.length&&<small>{t('没有匹配的文件','No matching files')}</small>}
   <div style={{height:rows.length*rowHeight,position:'relative'}}>
    {rows.slice(first,first+Math.ceil(viewport.height/rowHeight)+16).map((row,i)=>{
     const Arrow=row.open?ChevronDown:ChevronRight,Kind=row.folder?(row.open?FolderOpen:Folder):File
     return <React.Fragment key={row.path}><button title={row.note||row.path} role="treeitem" tabIndex={-1} aria-level={row.level+1}
       aria-expanded={row.folder?row.open:undefined} aria-selected={row.path===(cursor||selected)}
-      style={{top:(first+i)*rowHeight,paddingLeft:6+row.level*14,paddingRight:action&&!row.folder?30:5}} disabled={!!row.note}
+      style={{top:(first+i)*rowHeight,height:rowHeight,paddingLeft:"min("+(6+row.level*14)+"px,42%)",paddingRight:action&&!row.folder?30:5}} disabled={!!row.note}
       onClick={e=>{if(e.detail>1&&row.folder)return;choose(row,e.detail>1)}}
       onContextMenu={e=>onMenu?.(e,row)}>
       {row.note?<small className="clip">{row.note}</small>:<>
-       {row.level>0&&<span className="wbGuides" style={{width:row.level*14}}/>}
+       {row.level>0&&<span className="wbGuides" style={{width:row.level*14,maxWidth:"38%"}}/>}
        {row.folder?<Arrow/>:<span style={{width:14}}/>}<Kind/><span className="clip grow">{row.label||row.name}</span>
        {row.status&&<code>{row.status}</code>}</>}
      </button>
-     {action&&!row.folder&&!row.note&&<div className="treeAction" style={{top:(first+i)*rowHeight}}>{action(row)}</div>}
+     {action&&!row.folder&&!row.note&&<div className="treeAction" style={{top:(first+i)*rowHeight,height:rowHeight}}>{action(row)}</div>}
     </React.Fragment>
    })}
   </div>

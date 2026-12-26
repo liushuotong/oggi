@@ -1,11 +1,12 @@
 """oggi command registry and dispatch shared by the CLI and terminal agent."""
 import argparse
 import importlib
+import importlib.util
 import sys
 
 from . import __version__
-from .plugins import native_reports, utilities, tbtools_plugins, genome_library
-from .plugins import family_counts, figures, mcp_tools, paper_tables, plant_reference, tbtools
+from .plugins import native_reports, utilities, genome_library
+from .plugins import family_counts, figures, mcp_tools, paper_tables, plant_reference
 from .plugins import rust_suite, rust_tables
 from .family.command import add_identify_parser
 from .preprocessing import add_reduce_parser
@@ -47,8 +48,6 @@ NATIVE_PARSERS = {
     "figure": figures.add_parser,
     "family-counts": family_counts.add_parser,
     "genome-library": genome_library.add_parser,
-    "tbtools-plugin": tbtools_plugins.add_parser,
-    "tbtools-heatmap": tbtools.add_parser,
     "mcp": mcp_tools.add_parser,
     plant_reference.COMMAND: plant_reference.add_parser,
     "reduce": add_reduce_parser,
@@ -58,6 +57,13 @@ NATIVE_PARSERS = {
     **{name: rust_suite.parser(name) for name in rust_suite.TOOLS},
     "mcscanx": add_mcscanx_parser,
 }
+
+
+# Only standalone distributions with the legacy adapters expose these commands.
+if importlib.util.find_spec("oggi.plugins.tbtools_plugins") is not None:
+    from .plugins import tbtools_plugins, tbtools
+    NATIVE_PARSERS["tbtools-plugin"] = tbtools_plugins.add_parser
+    NATIVE_PARSERS["tbtools-heatmap"] = tbtools.add_parser
 
 
 def command_parser(command):

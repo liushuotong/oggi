@@ -110,14 +110,6 @@ def main():
     from ..plugins.genome_library import serve
     genomes = serve(emit)
 
-    def desktop_tbtools(data, cwd):
-        from ..plugins.tbtools_plugins import manage
-        try:
-            result = manage(data["action"], data.get("value", ""), cwd)
-        except Exception as exc:
-            result = {"error": str(exc)}
-        emit("desktop_tbtools", result)
-
     info_lock = threading.Lock()
     info_pending = {}
     info_running = set()
@@ -319,8 +311,6 @@ def main():
                     emit("desktop_skills",skills.manage(data))
                 except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
                     emit("desktop_skills",{"error":str(exc) if isinstance(exc,ValueError) and not isinstance(exc,UnicodeError) else "无法读取或安装，请检查文件与权限。"})
-            elif kind == "desktop_tbtools":
-                threading.Thread(target=desktop_tbtools, args=(data, session.workspace), daemon=True).start()
             elif kind == "desktop_info":
                 enqueue_info(data)
             elif kind == "desktop_fast":

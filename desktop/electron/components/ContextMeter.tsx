@@ -1,5 +1,5 @@
-import React,{useLayoutEffect,useState,useRef} from 'react'
-import {createPortal} from 'react-dom'
+import React,{useState} from 'react'
+import {ToolbarPopup} from './ToolbarPopup'
 import {ChevronDown,ChevronRight} from 'lucide-react'
 
 const assumedLimit=1_000_000
@@ -39,8 +39,6 @@ export function ContextMeter({a,t,pref,send,info,anchor}){
  const {v,counts,total,limit,manual,reported,estimated}=contextUsage(a)
  const [edit,E]=useState(false),[value,V]=useState('')
  const [draft,D]=useState<number|null>(null)
- const box=useRef<HTMLDivElement>(null)
- const doc=anchor?.ownerDocument||document
  const capacity=budget(limit,draft??a.prefs.compactPercent)
  const free=Math.max(0,capacity.tokens-total)
  const buffer=Math.max(0,limit-Math.max(total,capacity.tokens))
@@ -60,21 +58,6 @@ export function ContextMeter({a,t,pref,send,info,anchor}){
  const items=[...parts.map(([id,label,color])=>({id,label,color,n:counts[id]||0})),
   {id:'free',label:t('可用空间','Free space'),color:'var(--hi)',n:free},
   {id:'buffer',label:t('自动压缩缓冲','Auto-compact buffer'),color:'var(--hi)',n:buffer}]
- useLayoutEffect(()=>{
-  const el=box.current,win=doc.defaultView
-  if(!el||!anchor||!win)return
-  const position=()=>{
-   const r=anchor.getBoundingClientRect()
-   const left=Math.max(8,Math.min(win.innerWidth-el.offsetWidth-8,r.right-el.offsetWidth+54))
-   el.style.left=left+'px'
-   el.style.top=Math.max(8,Math.min(win.innerHeight-el.offsetHeight-8,r.top-el.offsetHeight-10))+'px'
-  }
-  position()
-  const obs=new win.ResizeObserver(position)
-  obs.observe(el);obs.observe(anchor)
-  win.addEventListener('resize',position)
-  return ()=>{obs.disconnect();win.removeEventListener('resize',position)}
- },[anchor,doc])
  function save(reset=false){
   const contextWindows={...a.prefs.contextWindows}
   if(reset)delete contextWindows[v.meter_key]
@@ -87,7 +70,7 @@ export function ContextMeter({a,t,pref,send,info,anchor}){
  const commit=next=>{D(null);pref({compactPercent:next})}
  const compact=method=>send('desktop_compact',{session:a.sid,model_id:a.s.model_id,method})
  const editTitle=(manual?t('手动上限','Manual limit'):estimated?t('估算上限','Estimated limit'):t('模型上限','Model limit'))+' · '+fmt(limit)
- return createPortal(<div ref={box} role="dialog" aria-label={t('上下文','Context')} className="meter scroll">
+ return <ToolbarPopup anchor={anchor} label={t('上下文','Context')} className="meter">
   <div className="meterHeading">
    <b>{t('上下文','Context')}</b>
    <button className="editLimit" aria-expanded={edit} title={editTitle} disabled={!v.meter_key}
@@ -134,5 +117,5 @@ export function ContextMeter({a,t,pref,send,info,anchor}){
     {record.summary&&<button onClick={()=>info('context_summary')}>{record.summary_end!=null?t('此前摘要','Prior summary'):t('查看摘要','View summary')}<ChevronRight/></button>}
    </div>}
   </section>
- </div>,doc.querySelector('.shell')||doc.body)
+ </ToolbarPopup>
 }

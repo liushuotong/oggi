@@ -1,3 +1,5 @@
+import {ToolbarPopup} from './components/ToolbarPopup'
+import {ToolCatalog, NativeForm, formArgs} from './components/ToolCatalog'
 import {Research,ResearchProgress} from './Research'
 import {handlePipelineEvent} from './ResearchPipeline'
 import {ShortcutSettings,shortcutAction} from './Shortcuts'
@@ -26,12 +28,12 @@ const api=window.oggi,send=api.send,call=api.call,mac=api.platform==='darwin'
 const file=(s='')=>s.split(/[\\/]/).pop()||s
 const num=(n)=>n==null?'—':n.toLocaleString('en-US')
 const short=(n)=>n==null?'—':new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(n)
-let store:any={page:'chat',panel:'',prefs:{},q:{},stream:[],threads:[],projects:[],info:{},s:{},gen:{},plugins:{},design:{},boards:{},drafts:{},activity:[],ready:false}
+let store:any={page:'chat',panel:'',prefs:{},q:{},stream:[],threads:[],projects:[],info:{},s:{},gen:{},design:{},boards:{},drafts:{},activity:[],ready:false}
 let notify,unsub,counter=0,requests={},afterPick,timeout
 const typedAnswers=new Set<string>()
 function AnswerBody({a,r,i}){
  const key=a.sid+':'+r.turn+':'+i
- const [animate]=state(()=>!r.notice&&r.role==='agent'&&r.turn>0&&!r.streaming&&!r.wasStreaming&&
+ const [animate]=state(()=>!r.restored&&!r.notice&&r.role==='agent'&&r.turn>0&&!r.streaming&&!r.wasStreaming&&
   i===a.stream.length-1&&a.prefs.typing!==false&&!typedAnswers.has(key))
  effect(()=>{if(animate){typedAnswers.add(key);if(typedAnswers.size>4000)typedAnswers.delete(typedAnswers.values().next().value)}},[animate,key])
  return <RichText text={r.streaming?r.text.replace(/\n[ \t]*(?:\*\*)?next_steps\s*[:：][\s\S]*$/i,''):r.text} typing={animate&&a.prefs.typing!==false} language={a.prefs.language}/>
@@ -198,8 +200,18 @@ function draft(text){set({drafts:{...store.drafts,[store.sid]:text}})}
 function compose(text){draft([store.drafts[store.sid],text].filter(Boolean).join('\n'));set({page:'chat',panel:'',popup:''})}
 function browse(path,cb,mode='file'){afterPick=cb;set({picker:{mode,path}})}
 const level=k=>({off:t('关闭','Off'),none:t('无','None'),minimal:t('最低','Minimal'),default:t('默认','Default'),low:t('低','Low'),medium:t('中','Medium'),high:t('高','High'),xhigh:t('极高','Extra high'),max:t('最高','Max')})[k]||k
+// A checkpoint sends reset, history rows, then the new session snapshot.
+// Keep the previous conversation visible until its replacement is complete.
+let restoredRows:any[]|null=null
 function receive({event_type:k,payload:p}){
  const a=store,turn=p.turn_id||0
+ if(k==='transcript_reset'){
+  // Only conversation switches end with a session snapshot. A plain reset is immediate.
+  restoredRows=p.conversation?[]:null
+  if(!restoredRows)set({stream:[],checkChoices:[],nextSteps:[],design:{},popup:'',steps:[],researchMode:null,queued:0})
+  return
+ }
+ if(k==='offline'||k==='error'||k==='desktop_error')restoredRows=null
  if(k==='state_snapshot'){
   const cwd=p.session.workspace,sid=p.session.session_id,projects=[cwd,...a.projects.filter(x=>x!==cwd)].slice(0,20)
   p.commands=p.commands?.map(c=>c.name==='discover'?{...c,description:t('独立选题与查新 · 可用 --through 限定年份','Discover questions · use --through for a year cutoff')}:c.name==='web'?{...c,description:t('联网检索公开网页和论文','Search the web and literature')}:c.name==='compact'?{...c,description:t('压缩上下文，保留原始聊天记录','Compact context locally')}:c.name==='login'?{...c,description:t('登录 ChatGPT','Sign in to ChatGPT')}:c)
@@ -208,8 +220,11 @@ function receive({event_type:k,payload:p}){
    set({picker:null,text:null,contextMenu:null,menu:'',popup:'',report:null,liveResearch:null})
    if(cwd!==a.cwd)dock?.projectChanged(cwd)
   }
-  set({s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[],...(cwd!==a.cwd||sid!==a.sid?{runtime:null,projectGoal:null,conversationInbox:null,runtimeCursor:0,runtimeEvents:[],runtimeUnread:0}:{})})
-  if(!a.ready)set({booted:true,stream:[],checkChoices:[],nextSteps:[],design:{},popup:'',researchMode:null,queued:0})
+  const transcript=!a.ready||restoredRows?{
+   booted:true,stream:restoredRows??[],checkChoices:[],nextSteps:[],design:{},popup:'',researchMode:null,queued:0
+  }:{}
+  restoredRows=null
+  set({...transcript,s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[],...(cwd!==a.cwd||sid!==a.sid?{runtime:null,projectGoal:null,conversationInbox:null,runtimeCursor:0,runtimeEvents:[],runtimeUnread:0}:{})})
   if(cwd!==a.cwd||sid!==a.sid||!a.ready){pref({folder:cwd,projects});send('desktop_history',{paths:projects})}
   if(sid!==a.sid||a.s.active_model_profile_id!==p.active_model_profile_id||a.s.thinking_effort!==p.thinking_effort){if(p.thinking_effort||p.active_model_profile_id?.startsWith('chatgpt/'))info('effort_levels')}
   if(!a.ready||sid!==a.sid||cwd!==a.cwd||a.s.active_model_profile_id!==p.active_model_profile_id)info('context')
@@ -243,11 +258,10 @@ function receive({event_type:k,payload:p}){
  if(k==='desktop_history')set({threads:p.items||[]})
  if(['desktop_chat_records','chats_open'].includes(k))send('desktop_history',{paths:a.projects})
  if(k==='next_steps'&&p.session===a.sid)set({nextSteps:p.items})
- if(k==='transcript_reset')set({checkChoices:[],nextSteps:[],stream:[],design:{},popup:'',steps:[],researchMode:null,queued:0})
  if(k==='turn_started')set({checkChoices:[],nextSteps:[],stage:null,busy:true,begin:Date.now()})
  if(k==='progress_delta')set({stage:{...p,start:Date.now()}})
  if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(dock?.model.getNodeById('trajectory')?.isVisible())info('trajectory');if(dock?.model.getNodeById('research')||a.researchChat)info('research');if(['agents','goals'].includes(a.panel))send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})}
- if(k==='queued_input_update')set({queued:p.count,queuedItems:p.items||[]})
+ if(k==='queued_input_update')set({queued:p.count})
  if(k==='planbox_update')set({steps:p.items||[]})
  if(k==='desktop_design')set({design:p,designBusy:false})
  if(k==='desktop_design_done'){set({designBusy:false});refresh()}
@@ -303,27 +317,27 @@ function receive({event_type:k,payload:p}){
    if(skillStatus){info('installed');info('context')}
   }
  }
- if(k==='desktop_tbtools'){if(p.error)err(p.error);else set({plugins:p});set({pluginBusy:false})}
+
  if(k==='settings_finished')send('refresh_state')
  if(k==='settings_notice'&&!p.text.startsWith('Thinking effort:'))err(p.text)
  if(k==='error'||k==='answer_reset')set({nextSteps:[]})
  if(k==='offline')set({ready:false,booted:true,busy:false,compacting:false,stage:null,queued:0,stream:a.stream.map(row=>row.streaming?{...row,streaming:false}:row.status==='running'?{...row,status:'cancelled',ms:Date.now()-row.start}:row)})
  if(k==='api_error')set({connectionError:{message:p.message}})
- if(['desktop_error','error','api_error','profile_error'].includes(k)){err(p.message||p.text||p.error);set({pluginBusy:false})}
+ if(['desktop_error','error','api_error','profile_error'].includes(k)){err(p.message||p.text||p.error)}
  if(k==='terminal')receiveTerminal(p)
  if(k==='answer_reset')set({stream:a.stream.filter(x=>!(x.turn===turn&&x.streaming))})
  if(['answer_delta','transcript_delta','markdown_document','thinking_end','thinking_delta','execution_detail'].includes(k)){
-  const rows=a.stream.slice(),msg={...(p.item||p)}
+  const rows=restoredRows??a.stream.slice(),msg={...(p.item||p)}
   if(msg.role==='user'&&msg.text?.startsWith('/workflow ')&&msg.text.includes('\n{')){
    try{const [head,...body]=msg.text.split('\n');const parsed=JSON.parse(body.join('\n'));const list=parsed.nodes?.map(x=>x.title)||parsed.tbtools_plugins
    if(list)msg.text=[head.slice(10),parsed.goal,list.join(' → ')].filter(Boolean).join('\n')}catch{}
   }
   if(msg.text==='New conversation'||msg.text?.startsWith('Resumed · '))return
   if(['answer_delta','transcript_delta','markdown_document'].includes(k)){
-   const index=rows.findIndex(x=>x.turn===turn&&x.streaming)
+   const index=restoredRows?-1:rows.findIndex(x=>x.turn===turn&&x.streaming)
    const live=k==='answer_delta',role=msg.role||'agent'
-   const row={role,text:(live&&index>=0?rows[index].text:'')+(msg.text||''),streaming:live,wasStreaming:live||index>=0,notice:msg.item_type==='notice',turn}
-   if(role==='user'&&rows.at(-1)?.role==='user'&&rows.at(-1).text===row.text)return
+   const row={role,restored:!!p.restored||!!restoredRows,text:(live&&index>=0?rows[index].text:'')+(msg.text||''),streaming:live,wasStreaming:live||index>=0,notice:msg.item_type==='notice',turn}
+   if(!restoredRows&&role==='user'&&rows.at(-1)?.role==='user'&&rows.at(-1).text===row.text)return
    if(index>=0&&role==='agent')rows[index]=row;else rows.push(row)
   }else{
    const thinking=k==='thinking_delta'||k==='thinking_end'
@@ -337,7 +351,7 @@ function receive({event_type:k,payload:p}){
     truncated:p.truncated,start:old?.start??Date.now()}
    if(i<0)rows.push(row);else rows[i]=row
   }
-  set({stream:rows,...(msg.role==='user'?{}:{stage:null})})
+  if(!restoredRows)set({stream:rows,...(msg.role==='user'?{}:{stage:null})})
  }
 }
 function setup(){
@@ -497,11 +511,14 @@ function Chat({a}){
  const pending=a.busy&&(a.compacting||(!hasActivity&&(a.stage||entries.at(-1)?.role!=='agent')))
  effect(()=>{box.current?.focus()},[a.sid])
  effect(()=>{if(d.startsWith('@')&&!a.skills&&!a.skillBusy)skillAction()},[d.startsWith('@')])
- effect(()=>{if(!box.current)return;box.current.style.height='auto';box.current.style.height=Math.min(160,Math.max(43,box.current.scrollHeight))+'px'},[d])
- effect(()=>{if(feed.current&&pinned.current)feed.current.scrollTop=feed.current.scrollHeight},[entries,a.stage])
+ React.useLayoutEffect(()=>{if(feed.current&&pinned.current)feed.current.scrollTop=feed.current.scrollHeight},[entries,a.stage])
  const greet=[t('你好，今天想研究什么？','Hello. What would you like to explore?'),t('今天，想从哪个问题开始？','What question shall we start with today?'),t('欢迎回来，今天有什么新想法？','Welcome back. What’s on your mind?'),t('有了新发现？一起看看。','Found something interesting? Let’s take a look.'),t('先从一个小问题开始吧。','Let’s start with one small question.'),t('今天的数据里，藏着什么线索？','What clues are in today’s data?')]
- const [delivery,Delivery]=state('default')
- effect(()=>{if(!a.busy)Delivery('default')},[a.busy])
+ const showStop=a.busy&&!d.trim()
+ const delivery=researchBusy?(a.prefs.researchDelivery||'default'):(a.prefs.chatDelivery||'default')
+ const modelName=a.s.model_label?.endsWith('unconfigured')?t('配置模型','Set model'):a.s.model_label?.split(' · ').pop()
+ const goal=a.projectGoal
+ const goalText=goal?.status==='blocked'?t('已达上限','Limit reached'):goal?.status==='reviewing'?t('验收中','Reviewing'):
+  t('目标模式','Goal mode')+(goal?' · '+goal.turns+'/'+(goal.turn_limit??'∞'):'')
  const sendNow=()=>{if(!a.ready||!d.trim()||store.drafts[a.sid]!==d)return
   if(chatRef.test(d.trim())){draft('');visitChat(d);return}
   if(['/plan','/plan off'].includes(d.trim())){
@@ -527,7 +544,7 @@ function Chat({a}){
    send('desktop_agents',{models:a.picks,message:d});draft('');set({picks:[]});return
   }
   draft('');pinned.current=true;ask(d,a.busy?delivery:'')}
- const meterButton=ref<HTMLButtonElement>(null)
+ const meterButton=ref<HTMLButtonElement>(null),modelButton=ref<HTMLButtonElement>(null),controls=ref<HTMLDivElement>(null)
  const {total:tokens,limit}=contextUsage(a)
  const skillNames=a.skills?.map(x=>x.name)||a.info.context?.skills||[]
  const selectedSkill=(a.skills||[]).find(x=>d.startsWith('@'+x.name+' '))
@@ -557,7 +574,6 @@ function Chat({a}){
    <button onClick={()=>openResearch(d)}>{t('材料与模型','Sources and models')}<ChevronRight/></button>
    <button onClick={()=>openResearchFlow('')}><Workflow/>{t('流程与技能','Flow & skills')}</button>
    <Icon i={X} label={t('退出自主研究模式','Exit research mode')} click={()=>set({researchMode:null})}/></div>}
- {!!(a.queued&&a.queuedItems?.length)&&<small className="block" role="status">{t('等待处理','Waiting')} · {a.queuedItems.map(x=>(x.priority?t('优先 ','Next '):'')+'#'+x.id).join(' · ')}</small>}
  {a.popup==='meter'&&<ContextMeter {...{a,t,pref,send,info}} anchor={meterButton.current}/>}
 
  {a.picks?.length>0&&<div className="flex wrap chosen"><Users/>{a.picks.map(x=><span key={x.id+x.model}>{x.label} · {x.model||'Codex'}</span>)}<Icon i={X} label={t('取消多模型','Clear models')} click={()=>set({picks:[]})}/></div>}
@@ -565,35 +581,33 @@ function Chat({a}){
   <div className="flex wrap">{shortcuts.map(x=><button key={x} onClick={()=>{draft('@'+selectedSkill.name+' '+x);box.current.focus()}}>{x}</button>)}</div></div>}
  {matchingSkills.length>0&&<div className="scroll suggestions">{matchingSkills.map(name=><button key={name} onClick={()=>chooseSkill(name)}><FileText/>@{name}</button>)}</div>}
  {commands?.length>0&&<div className="scroll suggestions">{commands.map(x=><button key={x.usage} onClick={()=>{if(x.insert_text==='/research'){draft('');set({researchMode:a.sid});box.current.focus()}else{draft(x.insert_text);box.current.focus()}}}><code>{x.usage}</code><small>{x.description}</small></button>)}</div>}
- <textarea ref={box} rows={1} value={d} placeholder={researchBusy?t('补充要求，或输入暂停研究、停止研究','Add instructions, pause or stop research'):a.researchMode===a.sid?t('说明研究方向、目标期刊或参考论文','Describe a topic, target journal or references'):a.s.plan_mode?t('规划模式，输入 /plan off 退出','Planning mode · Type /plan off to exit'):t('描述任务，输入 / 查看命令','Describe your task or type / for commands')} onChange={e=>draft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();sendNow()}}}/>
- <div className="flex toolbar">
+ <textarea ref={box} rows={1} value={d} placeholder={researchBusy&&delivery!=='default'?t('输入研究结束后处理的消息','Message to send after research'):researchBusy?t('补充要求，或输入暂停研究、停止研究','Add instructions, pause or stop research'):a.researchMode===a.sid?t('说明研究方向、目标期刊或参考论文','Describe a topic, target journal or references'):a.s.plan_mode?t('规划模式，输入 /plan off 退出','Planning mode · Type /plan off to exit'):t('描述任务，输入 / 查看命令','Describe your task or type / for commands')} onChange={e=>draft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();sendNow()}}}/>
+ <div className="toolbar">
+ <div className="flex composerTools" ref={controls}>
  <Icon i={Plus} label={t('添加','Add')} click={()=>set({popup:a.popup==='add'?'':'add'})}/>
- {a.popup==='add'&&<div className="pop composerActions">
+ {a.popup==='add'&&<ToolbarPopup align="start" anchor={controls.current?.firstElementChild} className="pop composerActions" label={t('添加','Add')}>
   <button onClick={()=>{set({popup:''});browse(a.cwd,path=>draft(d+' "'+path+'"'))}}><FilePlus2/>{t('添加文件','Attach file')}</button>
   <button disabled={!a.ready} onClick={()=>{set({popup:'skillPicker'});skillAction()}}><Plug/>{t('使用技能','Use skill')}</button>
   <button disabled={!a.ready} onClick={()=>{set({popup:'',researchMode:a.sid});box.current?.focus()}}><FlaskConical/>{t('自主研究','Research')}</button>
- </div>}
- {a.popup==='skillPicker'&&<div className="pop composerActions skillPicker">
+ </ToolbarPopup>}
+ {a.popup==='skillPicker'&&<ToolbarPopup align="start" anchor={controls.current?.firstElementChild} className="pop composerActions skillPicker" label={t('使用技能','Use skill')}>
   <div className="scroll">{(a.skills||[]).map(x=><button className="break" key={x.name} title={x.description} onClick={()=>chooseSkill(x.name)}>{x.local?<Server/>:<FileText/>}{x.name}</button>)}</div>
   <hr/><button onClick={()=>{set({openSkills:true,toolsTab:'skills'});nav('tools')}}><Plus/>{t('安装和管理技能','Install and manage skills')}</button>
- </div>}
- <button className="clip" title={a.cwd} onClick={()=>browse(a.cwd,path=>openChat(path),'folder')}><Folder/>{file(a.cwd)}</button>
- <button className={'icon goalToggle'+(a.projectGoal?' active':'')} title={t('目标模式','Goal mode')} aria-label={t('目标模式','Goal mode')} onClick={()=>nav('goals')}>
-  <Target/>{a.projectGoal&&<span>{a.projectGoal.status==='blocked'?t('已达上限','Limit reached'):a.projectGoal.status==='reviewing'?t('验收中','Reviewing'):t('目标模式','Goal mode')+' · '+a.projectGoal.turns+'/'+(a.projectGoal.turn_limit??'∞')}</span>}
+ </ToolbarPopup>}
+ <button className="clip projectButton" title={a.cwd} aria-label={t('切换项目','Switch project')+' · '+file(a.cwd)} onClick={()=>browse(a.cwd,path=>openChat(path),'folder')}><Folder/><span className="clip">{file(a.cwd)}</span></button>
+ <button className={'icon goalToggle'+(goal?' active':'')} title={goalText} aria-label={t('目标模式','Goal mode')} onClick={()=>nav('goals')}>
+  <Target/>{goal&&<span className="clip">{goalText}</span>}
  </button>
  <div className="grow"/>
- <button ref={meterButton} title={t('上下文','Context')} aria-label={t('上下文','Context')} onClick={()=>{info('context');set({popup:a.popup==='meter'?'':'meter'})}}><svg width="17" height="17" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="3" opacity=".28"/>{limit?<circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="3" transform="rotate(-90 10 10)" pathLength="100" strokeDasharray={Math.min(100,100*tokens/limit)+' 100'}/>:<circle cx="10" cy="10" r="2" fill="currentColor"/>}</svg></button>
- <div className="effortHost">
- {a.popup==='effort'&&<div className="pop effortCard"><Effort a={a} chat/></div>}
- <button title={a.s.model_label} className={'modelButton '+(a.popup==='effort'?'active':'')} onClick={()=>set({popup:a.popup==='effort'?'':'effort'})}><span className="clip">{a.s.model_label?.endsWith('unconfigured')?t('配置模型','Set model'):a.s.model_label?.split(' · ').pop()}</span><small>{level(effort)}</small></button>
+ <button ref={meterButton} className="icon" title={t('上下文','Context')} aria-label={t('上下文','Context')} onClick={()=>{info('context');set({popup:a.popup==='meter'?'':'meter'})}}><svg width="17" height="17" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="3" opacity=".28"/>{limit?<circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="3" transform="rotate(-90 10 10)" pathLength="100" strokeDasharray={Math.min(100,100*tokens/limit)+' 100'}/>:<circle cx="10" cy="10" r="2" fill="currentColor"/>}</svg></button>
  </div>
- {a.busy&&!!d.trim()&&<><select aria-label={t('消息投递方式','Message delivery')} value={delivery} onChange={e=>Delivery(e.target.value)}>
-  <option value="default">{researchBusy?t('补充当前研究','Steer this research'):t('按顺序排队','Queue')}</option>
-  {researchBusy&&<option value="queue">{t('研究结束后排队','Queue after research')}</option>}
-  <option value="next">{t('下一条优先处理','Process next')}</option>
- </select><Icon i={ArrowUp} label={t('投递消息','Deliver message')} click={sendNow}/></>}
-
- <Icon i={a.busy?Square:ArrowUp} cls="send" label={a.busy?t('停止','Stop'):t('发送','Send')} click={()=>a.busy?send('cancel_current_turn'):sendNow()} disabled={!a.busy&&(!a.ready||!d.trim())}/>
+ <div className="effortHost">
+ {a.popup==='effort'&&<ToolbarPopup anchor={modelButton.current} className="pop effortCard" label={t('对话模型','Chat model')}><Effort a={a} chat/></ToolbarPopup>}
+ <button ref={modelButton} title={[a.s.model_label,level(effort)].filter(Boolean).join(' · ')} className={'modelButton '+(a.popup==='effort'?'active':'')} onClick={()=>set({popup:a.popup==='effort'?'':'effort'})}><span className="clip">{modelName}</span><small>{level(effort)}</small></button>
+ </div>
+ {showStop
+  ?<Icon key="stop" i={Square} cls="send stop" label={t('停止','Stop')} click={()=>send('cancel_current_turn')}/>
+  :<Icon key="send" i={ArrowUp} cls="send" label={t('发送','Send')} click={sendNow} disabled={!a.ready||!d.trim()}/>}
  </div></div></div>
 }
 function Plan({a}){
@@ -887,45 +901,35 @@ function WorkflowList({a,flows,inspect}){
 const workflowFlows=()=>[['family',t('基因家族鉴定','Gene family identification'),'identify → subcoli → cluster'],['phylogeny',t('系统发育','Phylogeny'),'busco → species-tree'],['combined',t('联合分析','Combined workflow'),'identify → subcoli → busco → species-tree → cluster']]
 const quoteArg=v=>api.platform==='win32'?'"'+String(v).replaceAll('"','\\"')+'"':"'"+String(v).replaceAll("'","'\\''")+"'"
 const wsPath=(cwd,p)=>{const c=String(cwd).replaceAll('\\','/').replace(/\/$/,''),v=String(p||'').replaceAll('\\','/');return v.startsWith(c+'/')?v.slice(c.length+1):v}
-const tbPluginFromArgs=args=>{const m=String(args||'').match(/--plugin\s+(?:"([^"]*)"|'([^']*)'|([^\s]+))/);return m?m[1]||m[2]||m[3]||'':''}
-const setTbPluginArg=(args,name)=>{const a=String(args||''),m=a.match(/--plugin\s+(?:"[^"]*"|'[^']*'|[^\s]+)/),flag='--plugin '+quoteArg(name);return m?a.slice(0,m.index)+flag+a.slice(m.index+m[0].length):flag+(a.trim()?' '+a.trim():'')}
-
-function ToolDetail({a,item,back,addTbToWorkflow,checkEnvironment}){
+function ToolDetail({a,item,back,addToWorkflow,checkEnvironment}){
  const type=item.name.split(':')[1],lang=t('zh','en')
- const [args,A]=state(''),[fields,F]=state({}),[tbInputs,TbI]=state(()=>Array(item.inputs||0).fill('')),[tbOut,TbO]=state('')
- effect(()=>{A('');F({});TbI(Array(item.inputs||0).fill(''));TbO('result.tsv');set({report:null});info('tools',item.name)},[item.name,item.tbName||''])
- const report=a.report?.tool===item.name?a.report:null
+ const [args,A]=state(''),[fields,F]=state(item.preset||{}),[request,Request]=state('')
+ effect(()=>{info('tools',item.name)},[item.name])
+ const report=request&&a.report?.request===request?a.report:null
+ const update=(key,value)=>{F(old=>({...old,[key]:value}));Request('')}
  const inputs=[['manifest',t('组装清单','Manifest')],['gff-dir',t('注释目录','GFF directory')],['genome-dir',t('基因组目录','Genome folder')],...(type!=='phylogeny'?[['hmm','HMM'],['ref',t('参考蛋白（可选）','Reference proteins (optional)')]]:[]),...(type!=='family'?[['lineage',t('BUSCO 谱系','BUSCO lineage')]]:[]),['threads',t('线程数','Threads')],['output',t('输出目录','Output folder')]]
- const tbWords=['--plugin',item.tbName,...tbInputs.filter(v=>v.trim()).flatMap(v=>['--input',wsPath(a.cwd,v)]),...(tbOut.trim()?['-o',wsPath(a.cwd,tbOut)]:[])].map(quoteArg).join(' ')
- const words=type?inputs.filter(([k])=>fields[k]).map(([k])=>'--'+k+' '+quoteArg(fields[k])).join(' '):item.tbName?tbWords:args
- const prepare=append=>send('desktop_tool_prepare',{tool:item.name,args:words,append})
- const ok=item.tbName?a.plugins.available:a.info.tool_status?.available?.[item.name]
+ const words=type?inputs.filter(([k])=>fields[k]).map(([k])=>'--'+k+' '+quoteArg(fields[k])).join(' '):item.fields?formArgs(item.fields,fields,quoteArg):args
+ const prepare=append=>{
+  const id=crypto.randomUUID()
+  Request(id)
+  send('desktop_tool_prepare',{tool:item.name,args:words,append,request:id,...(item.origin?{tbtools:item.origin}:{})})
+ }
+ const ok=a.info.tool_status?.available?.[item.name]
  const help=a.info.tools?.name===item.name?a.info.tools.text:''
- const label=item.tbName||item[lang]||item.title
+ const label=item[lang]||item.title
+ const checked=!!report&&!report.issues?.length
  return <div className="col toolDetail"><div className="flex wrap"><button className="selfStart" onClick={()=>{back();set({report:null})}}><ChevronLeft/>{t('返回工具列表','Back to tools')}</button><h3 className="grow" style={{margin:0}}>{label}</h3>{ok!=null&&<small className={'toolState'+(ok===false?' bad':'')}>{ok?t('可用','Ready'):t('当前环境不可用','Unavailable')}</small>}</div>
- {ok===false&&<div className="card flex wrap"><small className="grow">{t('当前运行环境缺少所需程序或 TBtools-II 运行时。','This environment is missing a required executable or the TBtools-II runtime.')}</small><button onClick={checkEnvironment}>{t('检查运行环境','Check runtime')}</button></div>}
- {item.tbName?<><p>{t('选择工作区内的输入文件和新的输出文件名，预览确认后加入计划或工作流。','Choose workspace input files and a new output name, preview, then add to plan or workflow.')}</p>{tbInputs.map((v,i)=><label className="flex" key={i}><span className="fieldname">{t('输入文件 ','Input file ')}{i+1}</span><input className="grow" value={v} placeholder={t('工作区内文件路径','Workspace file path')} onChange={e=>{const next=[...tbInputs];next[i]=e.target.value;TbI(next)}}/><Icon i={FolderOpen} label={t('浏览','Browse')} click={()=>browse(a.cwd,path=>{const next=[...tbInputs];next[i]=wsPath(a.cwd,path);TbI(next)})}/></label>)}<label className="flex"><span className="fieldname">{t('输出文件','Output file')}</span><input className="grow" value={tbOut} placeholder="result.tsv" onChange={e=>TbO(e.target.value)}/></label><small className="break">{words}</small></>:
- type?<><p>{t('使用已有组装清单，或选择注释与基因组目录。','Use an existing manifest or both GFF and genome folders.')}</p>{inputs.map(([k,title])=><label className="flex" key={k}><span className="fieldname">{title}</span><input className="grow" value={fields[k]||''} placeholder={'--'+k} onChange={e=>{F({...fields,[k]:e.target.value});set({report:null})}}/>{k!=='threads'&&<Icon i={FolderOpen} label={t('浏览','Browse')} click={()=>browse(a.cwd,v=>{F({...fields,[k]:v});set({report:null})},k.endsWith('dir')||k==='output'?'folder':'file')}/>}</label>)}</>:
- <><p>{item['purpose_'+lang]}</p><pre className="toolHelp">{help||t('正在读取参数说明…','Loading tool help…')}</pre><textarea rows={3} value={args} placeholder={t('命令参数','Arguments')} onChange={e=>{A(e.target.value);set({report:null})}}/></>}
- <div className="flex wrap"><button className="active" onClick={()=>prepare(false)}>{t('检查并预览','Check & preview')}</button><button className="primary" disabled={!report||report.issues?.length>0} onClick={()=>prepare(true)}>{t('加入计划','Add to plan')}</button><button onClick={()=>compose(t('请根据工作区文件准备 ','Use workspace inputs to prepare ')+label+(item.tbName?'（TBtools 插件）':''))}>{t('交给 AI','Ask AI')}</button>{item.tbName&&<button disabled={!tbInputs.every(v=>v.trim())||!tbOut.trim()} onClick={()=>addTbToWorkflow(item.tbName,tbWords,label)}><Workflow/>{t('加入工作流画布','Add to canvas')}</button>}</div>
- {report&&<pre className="toolHelp">{report.command}{'\n'}{report.issues?.join('\n')}</pre>}</div>
-}
-
-function PluginPackages({a}){
- const [q,Q]=state(''),[remove,R]=state(''),[busy,B]=state(false)
- const run=(action,value='')=>{B(true);set({pluginBusy:true});send('desktop_tbtools',{action,value})}
- effect(()=>{if(!a.plugins.tools)run('list')},[])
- const rows=(a.plugins.tools||[]).filter(x=>!x.builtin&&(x.name+x.zh+x.en).toLowerCase().includes(q.toLowerCase()))
- return <div className="col">
-  <div className="card col"><div className="flex wrap"><b className="grow">{t('TBtools 插件包（.plugin / .zip）','TBtools plugin packages (.plugin / .zip)')}</b><small className={'toolState'+(a.plugins.available?'':' bad')}>{a.plugins.available?t('运行环境已就绪','Host ready'):t('缺少 TBtools-II','Host missing')}</small></div>
-   {a.plugins.available?<small className="break">{t('宿主 JAR：','Host JAR: ')}{a.plugins.host}</small>:<small>{t('后台调用需要 TBtools-II 与 JDK 11+。可通过环境变量 OGGI_TBTOOLS_JAR 指向 TBtools_JRE1.6.jar 后重启应用。','Headless execution requires TBtools-II and JDK 11+. Point OGGI_TBTOOLS_JAR at TBtools_JRE1.6.jar and restart if auto-detection fails.')}</small>}
-   <div className="flex wrap wsActions"><button className="outline" disabled={busy||a.pluginBusy} onClick={()=>browse(a.cwd,path=>{run('install',path);Q('')})}><Plus/>{t('安装本地插件','Install plugin')}</button><button onClick={()=>{run('list');info('tool_status')}}><RefreshCw/>{t('刷新','Refresh')}</button></div></div>
-  <div className="flex presetSearch"><input className="grow bare" value={q} onChange={e=>Q(e.target.value)} placeholder={t('搜索已安装的插件包','Search installed plugin packages')}/><Icon i={RefreshCw} label={t('刷新','Refresh')} click={()=>run('list')}/></div>
-  <div className="card">{rows.map(x=><div className="row flex wrap" key={x.name}><Box/><div className="grow"><b>{x.name}</b><small className="block">{x[t('zh','en')]}</small></div>
-   <button disabled={!x.inputs||a.busy} onClick={()=>compose(t('使用 TBtools 插件自动选择输入和保存结果。插件名为 ','Use the TBtools plugin with workspace inputs and save results. Plugin ')+x.name)}>{t('用于对话','Use in chat')}</button>
-   {remove===x.name?<><button onClick={()=>R('')}>{t('取消','Cancel')}</button><button onClick={()=>{run('remove',x.name);R('')}}>{t('确认卸载','Confirm remove')}</button></>:<button disabled={busy||a.pluginBusy} onClick={()=>R(x.name)}>{t('卸载','Remove')}</button>}</div>)}
-   {!rows.length&&<div className="empty">{t('暂无匹配的已安装插件包','No matching installed plugin packages')}</div>}</div>
+ {ok===false&&<div className="card flex wrap"><small className="grow">{t('当前运行环境缺少所需程序。','A required executable is missing.')}</small><button onClick={checkEnvironment}>{t('检查运行环境','Check runtime')}</button></div>}
+ {item.fields?<NativeForm item={item} values={fields} update={update} pick={key=>browse(a.cwd,path=>update(key,wsPath(a.cwd,path)))} help={help} t={t}/>:
+ type?<><p>{t('使用已有组装清单，或选择注释与基因组目录。','Use an existing manifest or both GFF and genome folders.')}</p>{inputs.map(([k,title])=><label className="flex" key={k}><span className="fieldname">{title}</span><input className="grow" value={fields[k]||''} placeholder={'--'+k} onChange={e=>{update(k,e.target.value)}}/>{k!=='threads'&&<Icon i={FolderOpen} label={t('浏览','Browse')} click={()=>browse(a.cwd,v=>{update(k,v)},k.endsWith('dir')||k==='output'?'folder':'file')}/>}</label>)}</>:
+ <><p>{item['purpose_'+lang]}</p><pre className="toolHelp">{help||t('正在读取参数说明…','Loading tool help…')}</pre><textarea rows={3} value={args} placeholder={t('命令参数','Arguments')} onChange={e=>{A(e.target.value);Request('')}}/></>}
+ <div className="flex wrap">
+  <button className="active" disabled={ok===false||a.busy} onClick={()=>prepare(false)}>{t('检查并预览','Check & preview')}</button>
+  <button className="primary" disabled={!checked||ok===false||a.busy} onClick={()=>prepare(true)}>{t('加入计划','Add to plan')}</button>
+  <button onClick={()=>compose(t('请根据工作区文件准备 ','Use workspace inputs to prepare ')+label+(item.fields?' · '+item.name+(item.origin?' #'+item.origin.row:'')+' '+words:''))}>{t('交给 AI','Ask AI')}</button>
+  {item.fields&&<button disabled={!checked||ok===false} onClick={()=>addToWorkflow(item,words,label)}><Workflow/>{t('加入工作流画布','Add to canvas')}</button>}
  </div>
+ {report&&<pre className="toolHelp">{report.command}{'\n'}{report.issues?.join('\n')}</pre>}</div>
 }
 
 function McpManager({a}){
@@ -948,30 +952,32 @@ function McpManager({a}){
 }
 
 function Tools({a}){
- const tab=['catalog','packages','skills','mcp','environment'].includes(a.toolsTab)?a.toolsTab:'catalog'
- const [q,Q]=state(''),[item,I]=state(null),[cat,C]=state('')
- effect(()=>{send('desktop_tbtools',{action:'list'});info('tool_status')},[])
- const lang=t('zh','en')
- const tbItems=(a.plugins.tools||[]).filter(x=>x.inputs>0).map(x=>({name:'tbtools-plugin',tbName:x.name,zh:x.name,en:x.name,inputs:x.inputs,kind:'command',purpose_zh:'通过 TBtools-II 后台执行，可预览并加入计划或工作流画布。',purpose_en:'Run through the TBtools-II headless host and add to a plan or canvas.'}))
- const groups=[...(tbItems.length?[{id:'tbtools-headless',zh:'TBtools 插件',en:'TBtools plugins',tools:tbItems}]:[]),...a.catalog.groups.map(g=>({...g,tools:g.tools.filter(i=>!['tbtools-plugin','mcp'].includes(i.name))}))].filter(g=>g.tools.length)
- const changeTab=k=>{Q('');C('');I(null);document.querySelector('.settingsbody')?.scrollTo(0,0);set({toolsTab:k,openSkills:k==='skills',report:null})}
- const addTbToWorkflow=(plugin,argsText,title)=>{
+ const tab=['catalog','skills','mcp','environment'].includes(a.toolsTab)?a.toolsTab:'catalog'
+ const empty={query:'',category:'',page:1}
+ const [filter,Filter]=state(empty),[item,I]=state(null)
+ effect(()=>{info('tool_status')},[])
+ const scrollTop=()=>document.querySelector('.settingsbody')?.scrollTo(0,0)
+ const changeTab=k=>{Filter(empty);I(null);scrollTop();set({toolsTab:k,openSkills:k==='skills',report:null})}
+ const addToWorkflow=(item,args,title)=>{
   const key=store.sid,existing=store.boards[key],base=existing?.rows||store.design?.nodes||[]
-  const prev=base.length?base[base.length-1].id:null
-  const node={id:'tb-'+Date.now().toString(36),parents:prev?[prev]:[],tool:'tbtools-plugin',args:argsText,title,detail:title}
+  const node={id:'rust-'+crypto.randomUUID(),parents:base.slice(-1).map(x=>x.id),tool:item.name,args,title,detail:title,...(item.origin?{tbtools:item.origin}:{})}
   const rows=[...base,node]
-  set({boards:{...store.boards,[key]:{...existing,rows,undo:[...(existing?.undo||[]),base].slice(-24)}},report:null,panel:'',page:'auto',autoTab:'design',boardKey:crypto.randomUUID()})
+  try{checkNodes(rows)}catch(e){return err(e)}
+  set({boards:{...store.boards,[key]:{...existing,rows,undo:[...(existing?.undo||[]),base].slice(-24)}},report:null,panel:'',boardKey:crypto.randomUUID()})
+  dock.open('workflow')
  }
  const openItem=i=>{
-  if(i.name==='genome-library')return nav('genomes')
-  I(i);set({report:null})
+  if(i?.name==='genome-library')return nav('genomes')
+  if(i?.kind==='preview')return browse(a.cwd,async x=>set({text:await call('read',x)}))
+  scrollTop();I(i);set({report:null})
  }
- return <div className="col toolsHub"><Tabs pairs={[['catalog',t('工具','Tools')],['packages',t('插件包','Packages')],['skills',t('技能','Skills')],['mcp','MCP'],['environment',t('运行环境','Runtime')]]} value={tab} change={changeTab}/>
- {tab==='environment'?<Environment a={a}/>:tab==='skills'?<SkillLibrary a={a}/>:tab==='packages'?<PluginPackages a={a}/>:tab==='mcp'?<McpManager a={a}/>:item?<ToolDetail a={a} item={item} checkEnvironment={()=>changeTab('environment')} back={()=>I(null)} addTbToWorkflow={addTbToWorkflow}/>:<>
-  <div className="flex filters"><input className="grow" value={q} onChange={e=>Q(e.target.value)} placeholder={t('搜索工具、用途或文件格式','Search tools or formats')}/><select value={cat} onChange={e=>C(e.target.value)}><option value="">{t('所有分类','All categories')}</option>{groups.map(g=><option key={g.id} value={g.id}>{g[lang]} ({g.tools.length})</option>)}</select></div>
-  {!a.plugins.available&&<div className="card flex wrap"><small className="grow">{t('安装 TBtools-II 后，可在此直接运行支持后台接口的 TBtools 插件。','Install TBtools-II to run compatible TBtools plugins here directly.')}</small><button onClick={()=>changeTab('packages')}>{t('查看插件包','View packages')}</button></div>}
-  {groups.filter(g=>!cat||cat===g.id).map(g=>{const items=g.tools.filter(i=>JSON.stringify(i).toLowerCase().includes(q.toLowerCase()));return items.length?<div key={g.id}><h3>{g[lang]}</h3>{items.map(i=>{const ok=i.tbName?a.plugins.available:i.name==='genome-library'?true:a.info.tool_status?.available?.[i.name];return <button key={i.tbName||i.name} className="card wide" onClick={()=>{if(i.kind==='preview')return browse(a.cwd,async x=>set({text:await call('read',x)}));openItem(i)}}><div className="grow"><b>{i[lang]}</b>{(i.tbName?'tbtools-plugin':i.name)!==i[lang]&&<>　<code>{i.tbName?'tbtools-plugin':i.name}</code></>}{[['purpose',t('用途','Use')],['input',t('输入','Input')],['output',t('输出','Output')]].filter(([k])=>i[k+'_'+lang]).map(([k,title])=><div className="desc" key={k}><span>{title}</span>{i[k+'_'+lang]}</div>)}</div>{ok!=null&&<small className={'toolState'+(ok===false?' bad':'')}>{ok?t('可用','Ready'):t('缺少依赖','Missing')}</small>}<ChevronRight/></button>})}</div>:null})}
- </>}</div>
+ return <div className="col toolsHub">
+  <Tabs pairs={[['catalog',t('工具','Tools')],['skills',t('技能','Skills')],['mcp','MCP'],['environment',t('运行环境','Runtime')]]} value={tab} change={changeTab}/>
+  {tab==='environment'?<Environment a={a}/>:tab==='skills'?<SkillLibrary a={a}/>:tab==='mcp'?<McpManager a={a}/>:
+   item?<ToolDetail a={a} item={item} checkEnvironment={()=>changeTab('environment')} back={()=>openItem(null)} addToWorkflow={addToWorkflow}/>:
+   <ToolCatalog catalog={a.catalog} available={a.info.tool_status?.available} filter={filter}
+     change={delta=>{Filter(prev=>({...prev,...delta}));scrollTop()}} open={openItem} t={t}/>}
+ </div>
 }
 function Genomes({a}){
  const [family,F]=state(a.lastFamily||''),[chosen,C]=state([]),[q,Q]=state(''),[tab,T]=state(a.genTab||'online')
@@ -1107,7 +1113,6 @@ function Board({a}){
    send('desktop_workflows',{action:'save',version:1,id:copy?'':board?.id||'',name:name.trim(),nodes:rows})
  }
  effect(()=>{if(a.workflows)Name(false)},[a.workflows])
- effect(()=>{send('desktop_tbtools',{action:'list'})},[])
  effect(()=>{if(lib)send('desktop_workflows',{action:'list'})},[lib])
  effect(()=>{if(board?.name)Title(board.name)},[board?.name])
  const source=ref(data.nodes)
@@ -1128,10 +1133,9 @@ function Board({a}){
  const graphWidth=useViewportStore(s=>s.width),graphHeight=useViewportStore(s=>s.height)
  effect(()=>{
   if(!nodesReady||!graphWidth||!graphHeight)return
-  const duration=a.prefs.motion===false||matchMedia('(prefers-reduced-motion: reduce)').matches?0:100
-  const timer=setTimeout(()=>flow.fitView({padding:16,maxZoom:1,duration}),60)
+  const timer=setTimeout(()=>flow.fitView({padding:16,maxZoom:1,duration:0}),60)
   return ()=>clearTimeout(timer)
- },[nodesReady,rows,graphWidth,graphHeight,flow,a.prefs.motion])
+ },[nodesReady,rows,graphWidth,graphHeight,flow])
  const sendDesign=()=>{if(!msg.trim()||a.designBusy||a.busy)return;send('desktop_design_turn',{message:msg+(board?'\n'+t('基于当前流程修订','Revise the existing design')+JSON.stringify(rows):'')});M('');set({designBusy:true})}
  const end=ref(null)
  effect(()=>{end.current?.scrollIntoView({block:'nearest'})},[data.discussion,a.designBusy])
@@ -1180,12 +1184,12 @@ function Board({a}){
  {focus&&a.parameterHost&&createPortal(<div className="editor col"><div className="flex"><b className="grow">{t('编辑步骤','Edit step')}</b><Icon i={X} label={t('关闭','Close')} click={()=>F(null)}/></div><select value={focus.tool||''} aria-label={t('选择工具','Select tool')} onChange={e=>{
   const tool=tools.find(v=>v.name===e.target.value)
   if(tool)info('tools',tool.name)
-  F({...focus,tool:tool?.name||'',args:tool?.name==='tbtools-plugin'?'--plugin ':'',inputs:[],outputs:[],stdout:null,title:tool?.[t('zh','en')]||focus.title,detail:tool?.['purpose_'+t('zh','en')]||focus.detail})
+  F({...focus,tool:tool?.name||'',args:'',tbtools:undefined,inputs:[],outputs:[],stdout:null,title:tool?.[t('zh','en')]||focus.title,detail:tool?.['purpose_'+t('zh','en')]||focus.detail})
  }}>
  <option value="">{t("自定义步骤（可选工具）","Custom step · optional tool")}</option>
  {a.catalog.groups.map(g=><optgroup key={g.id} label={g[t('zh','en')]}>{g.tools.filter(v=>v.kind==='command').map(v=><option value={v.name} key={v.name}>{v[t('zh','en')]} · {v.name}</option>)}</optgroup>)}
  </select>
- {focus.tool==='tbtools-plugin'&&<><select aria-label={t('选择 TBtools 插件','Select TBtools plugin')} value={tbPluginFromArgs(focus.args)} onChange={e=>F({...focus,args:setTbPluginArg(focus.args,e.target.value),title:e.target.value||focus.title})}><option value="">{t('选择具体 TBtools 插件…','Choose a TBtools plugin…')}</option>{(a.plugins.tools||[]).filter(x=>x.inputs>0).map(x=><option key={x.name} value={x.name}>{x.name}</option>)}</select><small>{t('参数格式：--plugin 名称 --input 输入文件（可多次） -o 新输出文件','Arguments: --plugin NAME --input FILE (repeatable) -o NEW_OUTPUT')}</small></>}<input autoFocus value={focus.title} placeholder={t('名称','Name')} onChange={e=>F({...focus,title:e.target.value})}/><textarea rows={3} value={focus.detail} placeholder={t('用途、输入和输出','Purpose, inputs and outputs')} onChange={e=>F({...focus,detail:e.target.value})}/>{focus.tool&&<>{focus.tool!=='tbtools-plugin'&&<input aria-label={t('标准输出文件','Stdout file')} placeholder={t('标准输出文件（可选）','Stdout file (optional)')} value={focus.stdout||''} onChange={e=>F({...focus,stdout:e.target.value||null})}/>}<textarea aria-label={t("工具参数","Arguments")} rows={2} placeholder={t("工具参数，可在生成计划时补充","Optional arguments")} value={focus.args||''} onChange={e=>F({...focus,args:e.target.value})}/><details onToggle={e=>{if(e.currentTarget.open)info('tools',focus.tool)}}><summary>{t('参数说明','Tool help')}</summary><pre>{a.info.tools?.name===focus.tool?a.info.tools.text:''}</pre></details></>}<small>{t('前置步骤','Dependencies')}</small>
+ <input autoFocus value={focus.title} placeholder={t('名称','Name')} onChange={e=>F({...focus,title:e.target.value})}/><textarea rows={3} value={focus.detail} placeholder={t('用途、输入和输出','Purpose, inputs and outputs')} onChange={e=>F({...focus,detail:e.target.value})}/>{focus.tool&&<><input aria-label={t('标准输出文件','Stdout file')} placeholder={t('标准输出文件（可选）','Stdout file (optional)')} value={focus.stdout||''} onChange={e=>F({...focus,stdout:e.target.value||null})}/><textarea aria-label={t("工具参数","Arguments")} rows={2} placeholder={t("工具参数，可在生成计划时补充","Optional arguments")} value={focus.args||''} onChange={e=>F({...focus,args:e.target.value})}/><details onToggle={e=>{if(e.currentTarget.open)info('tools',focus.tool)}}><summary>{t('参数说明','Tool help')}</summary><pre>{a.info.tools?.name===focus.tool?a.info.tools.text:''}</pre></details></>}<small>{t('前置步骤','Dependencies')}</small>
  <div className="scroll deps">{rows.filter(x=>x.id!==focus.id).map(x=><label key={x.id}><input type="checkbox" checked={focus.parents.includes(x.id)} onChange={e=>F({...focus,parents:e.target.checked?[...focus.parents,x.id]:focus.parents.filter(k=>k!==x.id)})}/>{x.title}</label>)}</div>
  <div className="flex">{rows.some(x=>x.id===focus.id)&&<button onClick={()=>remove(focus.id)}>{t('移除','Remove')}</button>}<div className="grow"/><button className="primary" onClick={()=>{const n={...focus,detail:focus.detail||focus.title};save(rows.some(x=>x.id===n.id)?rows.map(x=>x.id===n.id?n:x):[...rows,n])}}>{t('保存','Save')}</button></div></div>,a.parameterHost)}
  </div>
@@ -1259,7 +1263,7 @@ function App(){
  const cmd={chat:()=>openChat(),search:()=>set({search:true,searchDoc:e.target.ownerDocument}),settings:()=>nav('general'),sidebar:()=>dock.toggle('left'),panel:()=>dock.toggle('bottom'),auxiliary:()=>dock.toggle('right'),folder:()=>browse(store.cwd,p=>openChat(p),'folder'),terminal:()=>{const zone=dock.zoneOf('terminal');if(e.target.closest?.('.xterm')&&zone&&zone!=='center')dock.toggle(zone);else dock.open('terminal')}}
  if(cmd[id]){e.preventDefault();cmd[id]()}
  }
- const click=e=>{if(!e.target.closest('.meter,.toolbar')&&store.popup)set({popup:''});if(!e.target.closest('.project,.thread')&&store.menu)set({menu:''})}
+ const click=e=>{if(!e.target.closest('.toolbarPopup,.toolbar')&&store.popup)set({popup:''});if(!e.target.closest('.project,.thread')&&store.menu)set({menu:''})}
  bindDocument=(doc,off=false)=>{
   if(off&&doc!==document){
    if(store.searchDoc===doc)set({search:false})
@@ -1360,9 +1364,23 @@ function SettingsPanel({a}){
  {k==='general'&&<>
  <h3>{t('外观','Appearance')}</h3><div className="card">{row(t('外观','Theme'),t('选择应用的明暗外观','Choose a color scheme'),<Tabs pairs={[[false,<><Sun/>{t('浅色','Light')}</>],[true,<><Moon/>{t('深色','Dark')}</>],['auto',<><Monitor/>{t('跟随系统','System')}</>]]} value={a.prefs.dark??'auto'} change={dark=>pref({dark})}/>)}
  {row(t('语言','Language'),t('选择界面显示语言','Choose the interface language'),<Tabs pairs={[['en',t('英文','English')],['zh',t('简体中文','Simplified Chinese')]]} value={a.prefs.language||'zh'} change={language=>pref({language})}/>)}
- {sw('motion',t('界面动画','Interface animations'),t('切换页面和展开面板时使用轻微过渡','Animate navigation and panel transitions'))}
+ {sw('motion',t('界面动画','Interface animations'),t('展开文件夹和操作控件时使用过渡动画','Animate folders and controls'))}
  {row(t('字体大小','Font size'),'11–24 px',<FontSize a={a}/>)}</div>
  <h3>{t('对话','Conversation')}</h3><div className="card">{sw('typing',t('逐字显示回答','Stream text'),'')}{sw('suggestions',t('下一步建议','Next steps'),t('根据近期对话提供可编辑的建议，不自动发送。','Use recent conversation to suggest drafts. Nothing is sent automatically.'))}{sw('auto_title',t('AI 自动命名','AI chat titles'),t('使用当前模型读取近期对话。手动命名的标题会保留。','Uses recent messages with the current model. Manual titles are preserved.'))}<Effort a={a}/></div>
+ <h3>{t('任务进行时的新消息','New messages during a task')}</h3>
+ <div className="card deliverySettings">
+  {row(t('普通对话','Chat'),t('当前回复完成后处理新消息。','Process new messages after the current reply.'),
+   <select aria-label={t('对话消息顺序','Chat message order')} value={a.prefs.chatDelivery||'default'} onChange={e=>pref({chatDelivery:e.target.value})}>
+    <option value="default">{t('按发送顺序','In order sent')}</option>
+    <option value="next">{t('优先于普通消息','Before regular messages')}</option>
+   </select>)}
+  {row(t('自主研究','Research'),t('选择新消息是否用于正在进行的研究。','Choose whether to apply new messages to the active research task.'),
+   <select aria-label={t('研究期间的新消息','Messages during research')} value={a.prefs.researchDelivery||'default'} onChange={e=>pref({researchDelivery:e.target.value})}>
+    <option value="default">{t('补充当前研究','Steer current research')}</option>
+    <option value="queue">{t('研究结束后按顺序处理','Queue until research ends')}</option>
+    <option value="next">{t('研究结束后优先处理','Prioritize after research')}</option>
+   </select>)}
+ </div>
  <small>oggi　3.3.0</small></>}
  {k==='usage'&&<Usage a={a}/>}{k==='models'&&<Connections a={a} t={t} send={send} pref={pref} nav={nav} changeView={connectionView} screen={providerView}/>}{k==='tools'&&<Tools a={a}/>}
  {k==='genomes'&&<Genomes a={a}/>}
