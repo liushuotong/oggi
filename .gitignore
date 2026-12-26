@@ -31,3 +31,4 @@ conda-bld/
 .DS_Store
 /*-Agent-dev.zip
 /desktop/electron/node_modules/
+/tbtools_rs/target/

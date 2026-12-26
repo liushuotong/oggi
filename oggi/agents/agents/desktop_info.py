@@ -87,6 +87,12 @@ def query(session, section, name=""):
         from . import environment
         mode = environment.current()["mode"]
         commands = set(environment.current()["commands"])
+        from oggi.plugins import native_reports
+        try:
+            native_reports.executable()
+            reports_ready = True
+        except ValueError:
+            reports_ready = False
         availability = {}
         for group in catalog():
             for tool in group["tools"]:
@@ -100,6 +106,8 @@ def query(session, section, name=""):
                     availability[name] = bool(shutil.which(name))
                 elif mode == "conda":
                     availability[name] = name in commands
+                elif name in native_reports.PARSERS:
+                    availability[name] = reports_ready
                 elif name == "figure":
                     availability[name] = importlib.util.find_spec("matplotlib") is not None
                 else:

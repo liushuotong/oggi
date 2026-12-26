@@ -28,6 +28,7 @@ class NativeInventory(unittest.TestCase):
                          {f"store:{i}" for i in (20, 22, 37, 72, 73, 74)})
         for item in rows:
             self.assertTrue(item["reason"])
+            self.assertEqual(bool(item["pr"]), bool(item["command"]))
             if item["command"]:
                 self.assertTrue(item["parameters"], item["id"])
             else:

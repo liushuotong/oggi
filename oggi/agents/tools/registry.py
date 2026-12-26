@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import oggi
+from oggi.plugins.native_reports import PARSERS
 from . import member_identification, motifs, phylogeny, synteny
 from oggi.plugins.rust_suite import TOOLS as RUST_TOOLS
 from .member_identification import blast
@@ -12,6 +13,7 @@ from .member_identification import blast
 # Each entry pairs native oggi subcommands with standalone programs for that task.
 GROUPS = {
     "Sequence and table utilities": (("fasta-stats", "fasta-select", "table-join"), {}),
+    "Native TBtools reports": (tuple(PARSERS), {}),
     "Hypothesis testing": (("research",), {}),
     "Figures and integrations": (("family-counts", "figure", "tbtools-heatmap", "tbtools-plugin", "mcp"), {}),
     "Input preparation": (("paper-tables", "fetch-plant", "genome-library", "reduce"), {}),

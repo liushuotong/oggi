@@ -46,6 +46,7 @@ def _store_groups():
 
 
 def catalog():
+    from oggi.plugins.native_reports import REPORTS
     return [
         _group("references", "植物参考数据", "Plant reference data", "family tree synteny",
                _tool("genome-library", "按科下载植物基因组", "Plant genome library",
@@ -69,6 +70,9 @@ def catalog():
                _tool("fasta-select", "按 ID 提取序列", "Extract sequences by ID",
                      "按 ID 精确匹配，保留原始序列顺序。", "Select exact IDs in the original FASTA order.",
                      "FASTA 和 ID 清单", "FASTA and an ID list", "筛选后的 FASTA", "Selected FASTA records")),
+        _group("native-reports", "TBtools 原生工具", "Native TBtools reports", "family tree synteny",
+               *(_tool(r.name, r.zh, r.label, r.summary_zh, r.summary, r.source, r.source,
+                       r.result, r.result) for r in REPORTS)),
         _group("table-utils", "表格关联", "Tabular data joins", "family tree synteny",
                _tool("table-join", "按键合并表格", "Join tables by key",
                      "用共有标识符关联两张表，例如将功能注释加入基因清单。",

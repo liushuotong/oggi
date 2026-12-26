@@ -53,7 +53,8 @@ _GUIDES = {
         " during discovery. The local library stores matching genomic.fna.gz, protein.faa.gz and genomic.gff.gz."
     ),
     "plugins": (
-        " For OGGI equivalents use help tool=tbtools:<name or ID>, clarify ambiguous matches and check scope. For original Java plugins use help tool=tbtools-plugin for the live catalog. Use only exact names with inputs>0."
+        " For store equivalents use help tool=tbtools:<name or ID>, clarify ambiguous matches and check scope."
+        " For legacy TBtools plugins use help tool=tbtools-plugin for the live catalog. Use only exact names with inputs>0."
         " For selected plugins, use find or list to locate matching workspace files, or use a previous step's output."
         " Choose input paths yourself when unambiguous; ask only for unresolved choices. Pick new relative output paths"
         " under results/tbtools/ by default. Use action plan with tool tbtools-plugin and args"
@@ -154,7 +155,9 @@ def prompt_spec(workspace, prompt="", plan_only=False, workflow=False,
         "then abstract or fulltext by DOI with a targeted focus. Verify numbers, units, denominators, and links "
         "against the original passage. For plant accessions use search, paper, dataset, tables or references. "
         "For plant families use help tool=plant-family:LATIN_NAME, local-genomes and genome-library. "
-        "For TBtools use help tool=tbtools:<name or ID>, then help for the mapped command. Clarify multiple matches. For original Java plugins use help tool=tbtools-plugin and installed headless tools only. "
+        "Use native TBtools report commands directly. For store entries use help tool=tbtools:<name or ID>, "
+        "then help for the mapped command. Clarify multiple matches. "
+        "For legacy plugins use help tool=tbtools-plugin and installed headless tools only. "
         "Detailed guidance accompanies relevant results; help tool=guide:TOPIC supports research, genomes, "
         "plugins, papers, datasets and families. "
         "Return one JSON object per turn. Actions: {action:'list',path:'.'} lists a local directory; "

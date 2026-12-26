@@ -2,6 +2,11 @@
 from pathlib import Path
 
 def native(tool, args, inputs, outputs):
+    from oggi.plugins.native_reports import PARSERS
+    if tool in PARSERS:
+        inputs.append(args.input)
+        outputs.append(args.output)
+        return
     if tool == "genome-library":
         outputs.append(args.output)
         return

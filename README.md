@@ -37,6 +37,10 @@ oggi --version
 
 Conda and pip install the CLI and terminal agent. Install the desktop application separately.
 
+The seven [native TBtools reports](GUIDE.md#native-tbtools-reports) require the
+`oggi-tbtools` executable. See the [plugin inventory](docs/tbtools-plugins.md)
+for compatibility with the legacy Java and RPC integrations.
+
 ### Windows and Linux desktops
 
 Open the installed desktop or run `oggi gui` from a workspace. The

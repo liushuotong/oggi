@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CROSS = ROOT / "build/cross"
-NATIVE = ("oggi-agents-tui", "agat_sp_keep_longest_isoform", "agat_sp_extract_sequences", "agat_convert_sp_gff2bed")
+NATIVE = ("oggi-agents-tui", "oggi-tbtools", "agat_sp_keep_longest_isoform", "agat_sp_extract_sequences", "agat_convert_sp_gff2bed")
 
 
 def copy(src,dst):

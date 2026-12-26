@@ -1901,3 +1901,95 @@ must not be described as entirely BSD-only. External executables retain their
 own licenses.
 
 See the [project citation](README.md#citation).
+
+## Native TBtools reports
+
+See the [plugin inventory](docs/tbtools-plugins.md) for compatibility and
+[issue #2](https://github.com/liushuotong/oggi/issues/2) for migration plans.
+The existing Java host and RPC commands remain available as legacy paths.
+Native reports use a separate executable and never install or invoke Java.
+For source builds run `cargo build --locked --release --manifest-path tbtools_rs/Cargo.toml`.
+For binary installs place the matching `oggi-tbtools` (`.exe` on Windows) in
+the distribution's bin directory or set `OGGI_TBTOOLS_BIN` to its absolute path.
+Restore executable permissions on Unix after unpacking a CI artifact.
+The Python wheel alone does not install this binary.
+
+Each report accepts a UTF-8 TSV and a fresh output path. The host opens the input
+read-only and publishes the output only after a successful exit. Paths containing
+parent traversal and output directories reached through symlinks are rejected.
+The executable operates on stdin and stdout. Reports currently fit in memory.
+Run `python -m unittest discover -s tests -p test_native_reports.py` after building.
+
+### BUSCO Review
+
+Count unique markers by status. Ignore unrecognized statuses and reject conflicting states.
+
+`oggi busco-review --input tests/fixtures/native_reports/busco-review/valid.tsv -o busco-review.tsv`
+
+ReportCore 29833ec shared fixture matched. Coverage limited to the tested cases. See the [expected output](tests/fixtures/native_reports/busco-review/expected.tsv).
+
+### KEGG KO Counts
+
+Count distinct first-column IDs per KO in subsequent columns. Repeated annotations count once.
+
+`oggi kegg-ko-counts --input tests/fixtures/native_reports/kegg-ko-counts/valid.tsv -o kegg-ko-counts.tsv`
+
+ReportCore 29833ec shared fixture matched. Coverage limited to the tested cases. See the [expected output](tests/fixtures/native_reports/kegg-ko-counts/expected.tsv).
+
+### Plant GO Slim
+
+Count direct GO identifiers per record, without parent propagation. Retain unmatched IDs as not_in_slim.
+
+`oggi plant-go-slim --input tests/fixtures/native_reports/plant-go-slim/valid.tsv -o plant-go-slim.tsv`
+
+ReportCore 29833ec shared fixture matched. Coverage limited to the tested cases. See the [expected output](tests/fixtures/native_reports/plant-go-slim/expected.tsv).
+
+### TableTools.transpose
+
+Transpose a rectangular TSV, including the first row. Reject ragged input.
+
+`oggi table-transpose --input tests/fixtures/native_reports/table-transpose/valid.tsv -o table-transpose.tsv`
+
+On macOS, TBtools-II 2.550 produced identical bytes for the valid fixture.
+It accepted the ragged fixture, which the native command rejects. See the [expected output](tests/fixtures/native_reports/table-transpose/expected.tsv).
+
+### TableTools.melt
+
+Melt a wide TSV in row order. Preserve empty values and require unique row and column keys.
+
+`oggi table-melt --input tests/fixtures/native_reports/table-melt/valid.tsv -o table-melt.tsv`
+
+TBtools-II 2.550 omitted the header and accepted duplicate column labels.
+The native command writes a header and rejects duplicate labels. See the [expected output](tests/fixtures/native_reports/table-melt/expected.tsv).
+
+### TableTools.castLongToWide
+
+Cast three columns in first-seen order. Reject duplicate cells and leave absent values empty.
+
+`oggi table-cast --input tests/fixtures/native_reports/table-cast/valid.tsv -o table-cast.tsv`
+
+By default the first row is a header. For headerless triples from TBtools-II
+2.550 melt, pass `--no-header` to keep the first observation. This leaves the
+top-left header cell blank. Native melt output already has a header.
+
+TBtools-II 2.550 treated a header as data, joined duplicate values with a
+semicolon and filled absent cells with `NA`. It failed on the valid native
+fixture containing a trailing empty field. See the [expected output](tests/fixtures/native_reports/table-cast/expected.tsv).
+
+### Optional reference check for maintainers
+
+With JDK 11+ and the release binary available, run
+`python scripts/check_report_reference.py`. This developer-only check compiles
+oggi's own ReportCore in a temporary directory, with the same GO data, and
+compares three valid cases and one rejection for each bundled report.
+No JDK is needed for normal native use or the fixture tests.
+
+### Matrix heatmap
+
+`oggi matrix-heatmap --input tests/fixtures/native_reports/matrix-heatmap/valid.tsv --title "Measurements" -o heatmap.svg`
+
+The header and first column supply unique labels. Blank cells and NA appear gray.
+Other cells must be finite numbers. Use SVG for vector output. PNG and raster PDF
+require local fonts. Layout and colors are independent of the TBtools-II RPC
+renderer. The [fixture](tests/fixtures/native_reports/matrix-heatmap/expected.svg)
+checks the native rendering without a title. Original RPC parity is pending.

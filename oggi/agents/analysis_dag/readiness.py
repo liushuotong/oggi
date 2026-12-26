@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 import oggi
+from oggi.plugins import native_reports
 from .plan import parse
 from ..tools import registry as tools
 
@@ -40,7 +41,7 @@ def _check_family(item, workspace, produced, upstream, errors):
 
 def inspect_plan(steps, workspace):
     rust_files = set(tools.RUST_TOOLS) | {"excel-to-tab", "batch-sub", "table-join"}
-    protected_outputs = rust_files | {"figure", "family-counts", "compare-loci", "genome-library"}
+    protected_outputs = rust_files | set(native_reports.PARSERS) | {"figure", "family-counts", "compare-loci", "genome-library"}
     produced = {}
     output_directories = {}
     issues = []
@@ -55,11 +56,17 @@ def inspect_plan(steps, workspace):
                 from oggi.plugins.rust_suite import check_programs
                 rust_args = parse(oggi.command_parser(item["tool"]), item["args"])
                 backend(rust_args)
-                if hasattr(rust_args,"utility"):
+                if hasattr(rust_args, "utility"):
                     check_programs(rust_args)
                 for name in item["inputs"] + item["outputs"]:
                     if not (workspace / name).resolve().is_relative_to(workspace.resolve()):
                         errors.append(f"Input and output files must be inside the workspace: {name}")
+            if item["tool"] in native_reports.PARSERS:
+                from ..agents import environment
+                if environment.current()["mode"] == "bundled":
+                    native_reports.executable()
+                args = parse(oggi.command_parser(item["tool"]), item["args"])
+                native_reports.check_output(item["tool"], workspace / args.output)
             elif item["tool"] == "tbtools-plugin":
                 from oggi.plugins.tbtools_plugins import prepare
                 prepare(parse(oggi.command_parser("tbtools-plugin"), item["args"]), workspace)
@@ -117,7 +124,7 @@ def inspect_plan(steps, workspace):
         for name in item["outputs"] + ([stdout] if stdout else []):
             path = (workspace / name).resolve()
             if name != stdout and item["tool"] in protected_outputs:
-                if path.exists() or path in produced:
+                if os.path.lexists(workspace / name) or path in produced:
                     errors.append(f"Output already exists or is produced by an earlier step: {name}")
             produced[path] = number
             for parent in path.parents:

@@ -3,9 +3,9 @@
 [Issue #2](https://github.com/liushuotong/oggi/issues/2) tracks 114 targets.
 The [inventory](https://github.com/liushuotong/oggi/pull/3) pins the 2026-12-23
 snapshot. The [seven bridge and add-on tools](https://github.com/liushuotong/oggi/pull/4)
-are reviewed separately. This preview covers the other 107 non-Pro store rows.
-The two implementations use separate executables, `oggi-tables` here and
-`oggi-tbtools` in the seven-tool change. Neither preview removes the legacy bridge.
+were merged in PR #4. This preview covers the other 107 non-Pro store rows.
+The implementations use separate executables, `oggi-tables` here and
+`oggi-tbtools` in the seven-tool change. The legacy bridge remains available.
 
 | Review batch | Store rows | Distinct commands | What to check |
 |---|---:|---:|---|

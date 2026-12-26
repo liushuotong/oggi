@@ -85,6 +85,6 @@ def _describe(batch, coverage, uid, code, label, category, kind, name, dep, spec
         "licence": "upstream unverified",
         "status": "blocked",
         "reason": reason,
-        "pr": None,
+        "pr": "https://github.com/liushuotong/oggi/pull/5" if name else None,
         "owner": "YaochangLiu" if name else None,
     }

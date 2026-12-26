@@ -18,7 +18,7 @@ MCL_FILES = {
     "mcl.exe": "280f03fa806bb4e9bbdb24611d376c8d6471fbaed400b6cd4f9871a429ee0b0e",
     "cygwin1.dll": "45452af8a1a9f80354a1660130fdace8396453c538e4a22c3f5b7a36ec28b165",
 }
-NATIVE = ("oggi-agents-tui.exe", "agat_sp_keep_longest_isoform.exe",
+NATIVE = ("oggi-agents-tui.exe", "oggi-tbtools.exe", "agat_sp_keep_longest_isoform.exe",
           "agat_sp_extract_sequences.exe", "agat_convert_sp_gff2bed.exe", "oggi_subcoli.dll")
 
 
@@ -45,7 +45,7 @@ def main():
         if native is None:
             if sys.platform != "win32":
                 parser.error("cross-packaging requires --native-dir")
-            for crate in ("oggi/agents", "reduce_rs", "subcoli_rs"):
+            for crate in ("oggi/agents", "tbtools_rs", "reduce_rs", "subcoli_rs"):
                 subprocess.run(["cargo", "build", "--locked", "--release", "--target-dir", work / "target",
                                 "--manifest-path", ROOT / crate / "Cargo.toml"], check=True)
             subprocess.run(["cargo", "build", "--locked", "--release", "--target-dir", work / "target",
