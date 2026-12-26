@@ -29,6 +29,18 @@ class Report:
 
 REPORTS = (
     Report(
+        "plant-go-slim",
+        "Plant GO Slim",
+        "植物 GO Slim 汇总",
+        "Count direct GO identifiers per record, without parent propagation. Retain unmatched IDs as not_in_slim.",
+        "汇总已有注释中直接匹配的条目。",
+        "ID and annotations (TSV)",
+        "TSV",
+        "Add-on",
+        "OGGI ReportCore 29833ec",
+        "BSD-2-Clause / GO slim CC BY 4.0",
+    ),
+    Report(
         "kegg-ko-counts",
         "KEGG KO Counts",
         "KO 计数",

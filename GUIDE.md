@@ -1930,3 +1930,11 @@ Count distinct first-column IDs per KO in subsequent columns. Repeated annotatio
 `oggi kegg-ko-counts --input tests/fixtures/native_reports/kegg-ko-counts/valid.tsv -o kegg-ko-counts.tsv`
 
 ReportCore 29833ec shared fixture matched. Coverage limited to the tested cases. See the [expected output](tests/fixtures/native_reports/kegg-ko-counts/expected.tsv).
+
+### Plant GO Slim
+
+Count direct GO identifiers per record, without parent propagation. Retain unmatched IDs as not_in_slim.
+
+`oggi plant-go-slim --input tests/fixtures/native_reports/plant-go-slim/valid.tsv -o plant-go-slim.tsv`
+
+ReportCore 29833ec shared fixture matched. Coverage limited to the tested cases. See the [expected output](tests/fixtures/native_reports/plant-go-slim/expected.tsv).
