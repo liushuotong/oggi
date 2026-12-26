@@ -96,6 +96,18 @@ def _compact_rows(history, summary=None):
     return rows
 
 
+def _retained_rows(history, start, tail, summary=None, summary_end=None):
+    """Reconstruct a compact prefix and verbatim recent dialogue without tool payloads."""
+    if summary:
+        rows = _compact_rows(history[start:start+1], summary)[:1]
+        if summary_end is not None and summary_end < tail:
+            rows.extend(_compact_rows(history[summary_end:tail]))
+    else:
+        rows = _compact_rows(history[start:tail])
+    rows.extend({"role":m["role"], "content":m["content"]} for m in history[tail:])
+    return rows
+
+
 class ModelContext:
     def __init__(self, progress=None, usage_changed=None, thinking_changed=None, stage_changed=None):
         self.stage_changed = stage_changed
@@ -109,6 +121,7 @@ class ModelContext:
         self.hit = self.miss = self.measured = 0
         self.prompt_bytes = 0
         self.trim_at = 160000
+        self.compact_at_tokens = None
         self.window_tokens = None
         self.compaction = None
         self.visible_start = 0
@@ -131,6 +144,7 @@ class ModelContext:
         previous = self.compaction or {}
         if previous.get("summary"):
             end = previous.get("summary_end", previous["through"])
+            end = min(end,previous.get("tail_start",end))
             return self.turns[0][1][:1] + _compact_rows(history[end:])
         return _compact_rows(history[self._window_start(history):])
 
@@ -155,7 +169,36 @@ class ModelContext:
         self._compactable_cache = (key, result)
         return result
 
-    def compact(self, history, *, automatic=False, summarize=None):
+    def _recent_boundary(self, history, start, before):
+        """Keep whole exchanges within both the wire budget and a size reduction target."""
+        from ..agents.instructions import _PRIVATE
+        if self.compact_at_tokens is None:
+            return len(history)
+        # Keep room for a summary and follow-up turns. Tool-heavy sessions can
+        # usually keep all visible exchanges even after dropping raw tool data.
+        budget = (self.compact_at_tokens * 3 - self.prompt_bytes - self.schema_bytes) * 65 // 100
+        chars = before * 3 // 4
+        tail = len(history)
+        for i in range(len(history)-1, start-1, -1):
+            row = history[i]
+            if row["role"] not in ("user","assistant") or _PRIVATE.search(row["content"]):
+                break
+            text = json.dumps({"role":row["role"],"content":row["content"]},ensure_ascii=False)
+            budget -= len(text.encode()) + 2
+            chars -= len(text)
+            if min(budget,chars) < 0:
+                break
+            if row["role"] == "user":
+                tail = i
+        return tail
+
+    def compaction_due(self, history):
+        if self.compact_at_tokens is None:
+            return self.history_chars(history) >= self.trim_at
+        # The meter and automatic compaction use the same wire-size estimate.
+        return self.details(history)["used_tokens"] >= self.compact_at_tokens
+
+    def compact(self, history, *, automatic=False, summarize=None, require_summary=False):
         if not self.compactable(history):
             return None
         before = self.history_chars(history)
@@ -163,13 +206,28 @@ class ModelContext:
         previous = self.compaction or {}
         prior = previous.get("summary")
         end = previous.get("summary_end", previous.get("through",start)) if prior else start
-        summary = summarize(prior, history[end:], before) if summarize else None
+        if prior:
+            end = min(end,previous.get("tail_start",end))
+        candidate = self._recent_boundary(history, start, before)
+        # Spend the summary budget on material that is about to leave the window.
+        # A short, tool-heavy conversation may not have an older prefix yet.
+        prefix = history[end:candidate]
+        source = prefix if sum(len(m["content"]) for m in prefix) >= 320 else history[end:]
+        summary = summarize(prior, source, before) if summarize else None
         if summary:
             rows = _compact_rows(history[start:], summary)
             if _size(rows) >= before:
                 summary = None
         if not summary:
+            if require_summary:
+                return None
             rows = self._local_rows(history)
+        tail = len(history)
+        if candidate < len(history):
+            kept = _retained_rows(history, start, candidate, summary or prior,
+                                  end if prior and not summary else None)
+            if _size(rows) <= _size(kept) < before:
+                rows, tail = kept, candidate
         after = _size(rows)
         self.turns = [(after, rows)]
         self.pending.clear()
@@ -178,6 +236,8 @@ class ModelContext:
         self.visible_start = start
         self.compaction = dict(start=start, through=len(history), before=before, after=after,
                                automatic=automatic, method="model" if summary else "local")
+        if tail < len(history):
+            self.compaction["tail_start"] = tail
         if summary:
             self.compaction["summary"] = summary
         elif prior:
@@ -199,20 +259,27 @@ class ModelContext:
             summary = None
         rows = _compact_rows(history[start:end],summary)
         summary_end=record.get("summary_end")
-        if summary and type(summary_end) is int and start<summary_end<end:
+        if summary and type(summary_end) is int and start<=summary_end<end:
             rows = rows[:1] + _compact_rows(history[summary_end:end])
         else:
             summary_end=None
+        tail=record.get("tail_start")
+        if type(tail) is int and start<=tail<end and history[tail]["role"]=="user":
+            rows = _retained_rows(history[:end],start,tail,summary,summary_end)
+        else:
+            tail=None
         self.turns = [(_size(rows), rows)]
         self.pending = _after_compaction(history[end:])
         self.visible_start = start
         self.compaction = {k:record[k] for k in fields}
+        if tail is not None:
+            self.compaction["tail_start"] = tail
         self.compaction["automatic"] = bool(record.get("automatic"))
         if summary:
             self.compaction["summary"] = summary
-            if summary_end:
+            if summary_end is not None:
                 self.compaction["summary_end"] = summary_end
-        self.compaction["method"] = "model" if summary and not summary_end else "local"
+        self.compaction["method"] = "model" if summary and summary_end is None else "local"
 
     def begin(self, identity, system, history, user):
         # Keep full call/result pairs together when dropping old turns.
@@ -271,6 +338,7 @@ class ModelContext:
             self.committed_state = {}
             self.pending.clear()
             self.window_tokens = None
+            self.compact_at_tokens = None
             self.visible_start = max(0, len(history)-12)
             if record:
                 self.restore_compaction(history, record)
@@ -365,6 +433,9 @@ class ModelContext:
         groups=dict(messages=0, tools=self.schema_bytes if schema_bytes is None else schema_bytes,
                     system=prompt_bytes-guidance_bytes-index_bytes, files=guidance_bytes,
                     skills=index_bytes,mcp=0,summary=0)
+        # This breakdown is disjoint. Keep estimated for existing CLI clients.
+        breakdown=dict(system=groups["system"],definitions=groups["tools"],user=0,
+                       reminders=guidance_bytes+index_bytes,assistant=0,results=0,summary=0)
         calls={}
         prev="tools"
         for index,(m,byte_len) in enumerate(rows):
@@ -392,7 +463,36 @@ class ModelContext:
             # Replays replace the ordinary fields on the wire. Counting both
             # inflates tool use on clients that provide replay metadata.
             groups[group]+=byte_len
-        return {"estimated":{k:(v+2)//3 for k,v in groups.items()},
+            if group=="summary":
+                bucket="summary"
+            elif m.get("role")=="tool" or str(content).startswith("Tool observation:"):
+                bucket="results"
+            elif m.get("role")=="assistant":
+                bucket="assistant"
+            elif m.get("role")=="user":
+                bucket="user"
+                # The planner wraps the request with state and permissions.
+                if isinstance(content,str) and content.startswith("{") and not m.get("_replay"):
+                    try:
+                        obj=json.loads(content)
+                    except (ValueError,RecursionError):
+                        obj=None
+                    if isinstance(obj,dict) and isinstance(obj.get("request"),str) and any(
+                            k in obj for k in ("turn_mode","review_id","current_steps","available_actions")):
+                        request_size=min(byte_len,len(obj["request"].encode("utf8")))
+                        breakdown["reminders"]+=byte_len-request_size
+                        byte_len=request_size
+            else:
+                bucket="reminders"
+            breakdown[bucket]+=byte_len
+        # Round cumulatively so that the rows sum to the displayed total.
+        cumulative=0
+        for key,size in breakdown.items():
+            breakdown[key]=(cumulative+size+2)//3-(cumulative+2)//3
+            cumulative+=size
+        return {"breakdown":breakdown,"used_tokens":sum(breakdown.values()),
+                "compact_at_tokens":self.compact_at_tokens,
+                "estimated":{k:(v+2)//3 for k,v in groups.items()},
                 "chars":self.history_chars(history),"threshold":self.trim_at,
                 "compaction":({**self.compaction,"summary":bool(self.compaction.get("summary"))}
                               if self.compaction else None),

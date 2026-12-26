@@ -9,10 +9,12 @@ const commands=[
  ['settings','设置','Settings',','],
  ['folder','打开文件夹并新建对话','Open folder in new chat','O'],
  ['sidebar','侧边栏','Sidebar','B'],
+ ['panel','底栏','Bottom panel','J'],
+ ['auxiliary','右侧栏','Right sidebar','Alt+B'],
  ['terminal','终端','Terminal','`'],
  ['close','关闭浮层或弹窗','Close popover or dialog','Escape']
 ]
-const defaults=Object.fromEntries(commands.map(([id,,,key])=>[id,key==='Escape'?key:primary+'+'+key]))
+const defaults=Object.fromEntries(commands.map(([id,,,key])=>[id,key==='Escape'?key:id==='auxiliary'&&mac?'Alt+Meta+B':primary+'+'+key]))
 const modifiers=['Control','Alt','Shift','Meta']
 const names={Control:mac?'⌃':'Ctrl',Meta:mac?'⌘':'Win',Alt:mac?'⌥':'Alt',Shift:mac?'⇧':'Shift',Escape:'Esc',Space:'Space',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→'}
 const display=key=>key.split('+').map(k=>names[k]||k).join(mac?'':'+')

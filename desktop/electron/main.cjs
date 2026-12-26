@@ -25,7 +25,8 @@ function exists(folder){try{return fs.statSync(folder).isDirectory()}catch{retur
 let cwd=exists(prefs.folder)?prefs.folder:p.join(home,'oggi')
 const at=process.argv.indexOf('--workspace')
 if(at>=0&&exists(process.argv[at+1]))cwd=p.resolve(process.argv[at+1])
-let window,bridge,terminal,closing=false
+let window,bridge,closing=false
+const terminals=require('./services/terminals.cjs')({event,python,env})
 function event(event_type,payload){if(window&&!window.isDestroyed())window.webContents.send('event',{event_type,payload})}
 const allowed=new Set('refresh_state desktop_profiles desktop_default_model desktop_save_profile desktop_profile_preview desktop_switch_profile desktop_delete_profile desktop_restore_profiles desktop_remove_model desktop_profile_models desktop_effort desktop_fast desktop_chat_profile desktop_threshold desktop_compact desktop_jobs desktop_genomes desktop_skills desktop_tbtools desktop_info desktop_settings desktop_plan_mode list_instructions desktop_auto_title desktop_suggestions desktop_poll desktop_history desktop_design_turn desktop_workflows desktop_tool_status desktop_tool_prepare desktop_environment desktop_chat_action list_chats switch_chat desktop_agents desktop_research desktop_research_pipeline desktop_runtime submit_user_turn cancel_current_turn'.split(' '))
 function send(command_type,payload={}){
@@ -76,8 +77,8 @@ ipcMain.handle('request',async(e,name,a,b)=>{
   await shell.openExternal(url.href);return
  }
  case 'save':
-  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','shortcuts','collapsedProjects'])if(key in a)prefs[key]=a[key]
-  await io.mkdir(p.dirname(cfg),{recursive:true,mode:0o700});fs.writeFileSync(cfg+'.next',JSON.stringify(prefs),{mode:0o600});fs.renameSync(cfg+'.next',cfg);return
+  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','compactPercent','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','layout','shortcuts','collapsedProjects'])if(key in a)prefs[key]=a[key]
+  fs.mkdirSync(p.dirname(cfg),{recursive:true,mode:0o700});fs.writeFileSync(cfg+'.next',JSON.stringify(prefs),{mode:0o600});fs.renameSync(cfg+'.next',cfg);return
  case 'dir':{
   const path=dirPath(a||cwd)
   const rows=await io.readdir(path,{withFileTypes:true})
@@ -140,36 +141,75 @@ ipcMain.handle('request',async(e,name,a,b)=>{
    await io.writeFile(file,JSON.stringify(a,null,2),{flag:'wx'});return file
  }
  case 'git':{
+  if(b?.cwd!==cwd)throw Error('Workspace changed')
+  b=b.value
+  if(a==='changes'){
+   const project=cwd,opts={cwd:project,env,windowsHide:true,maxBuffer:16*1024*1024}
+   const root=await exec('git',['rev-parse','--show-toplevel'],opts).catch(()=>null)
+   if(!root)return null
+   const raw=(await exec('git',['--no-pager','status','--porcelain=v1','--no-renames','-z','--untracked-files=all','--','.'],opts)).stdout
+   return raw.split('\0').filter(Boolean).map(row=>{
+    const path=p.join(root.stdout.trimEnd(),row.slice(3))
+    return {status:row.slice(0,2),name:p.relative(project,path),path}
+   })
+  }
   const args={status:['status','--short','--branch'],diff:['diff','--no-ext-diff','HEAD'],log:['log','-15','--oneline'],stage:['add','--',b],unstage:['restore','--staged','--',b],commit:['commit','-m',b]}[a]
   if(!args)throw Error('Unknown Git operation')
   return (await exec('git',['--no-pager','--literal-pathspecs',...args],{cwd,env,windowsHide:true})).stdout
  }
- case 'term':{
-  if(a==='input'){terminal?.stdin.write(b);return}
-  if(terminal){terminal.kill();terminal=null}
-  if(a==='stop')return
-  const command=a==='tui'?[python,'-B','-m','oggi','agents','--link','--workspace',cwd]:[win?'powershell.exe':process.env.SHELL||'/bin/sh']
-  const args=win?command:mac?['/usr/bin/script','-q','/dev/null',...command]:['script','-qfec',command.map(v=>"'"+v.replaceAll("'","'\\''")+"'").join(' '),'/dev/null']
-  const child=spawn(args[0],args.slice(1),{cwd,env:{...env,TERM:'xterm-256color'},windowsHide:true})
-  terminal=child
-  child.stdin.on('error',()=>{})
-  for(const out of [child.stdout,child.stderr])out.setEncoding('utf8').on('data',text=>event('terminal',{text}))
-  child.on('error',err=>event('desktop_error',{message:err.message}))
-  child.on('exit',()=>{if(terminal===child){terminal=null;event('terminal',{text:'\r\n[exit]\r\n'})}})
-  return
+ case 'runFiles':{
+  if(a.cwd!==cwd||!/^run-[\w-]+$/.test(a.run))throw Error('Invalid run')
+  const file=p.join(cwd,'.oggi','agent-runs',a.run,'run.json')
+  if(await io.realpath(file)!==file||(await io.stat(file)).size>16*1024*1024)throw Error('Invalid run record')
+  const {steps}=JSON.parse(await io.readFile(file,'utf8'))
+  return {steps:steps.map(({status,outputs,stdout})=>({status,outputs,stdout}))}
  }
+ case 'preview':{
+  if(b!==cwd)throw Error('Workspace changed')
+  const file=dirPath(a)
+  if(!(await io.stat(file)).isFile())throw Error('Not a regular file')
+  const fd=await io.open(file,'r')
+  try{
+   const {size}=await fd.stat(),buf=Buffer.alloc(Math.min(size,256*1024))
+   const {bytesRead}=await fd.read(buf,0,buf.length,0)
+   const bytes=buf.subarray(0,bytesRead)
+   const binary=bytes.includes(0)
+   return {size,binary,text:binary?'':bytes.toString('utf8'),truncated:size>bytesRead}
+  }finally{await fd.close()}
+ }
+ case 'term':return terminals.request(a,b,cwd)
  }
 })
 if(!app.requestSingleInstanceLock())app.quit()
 app.on('second-instance',()=>{window?.show();window?.focus()})
 app.whenReady().then(()=>{
  session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false))
- window=new BrowserWindow({width:1190,height:802,minWidth:1080,minHeight:700,backgroundColor:(typeof prefs.dark==='boolean'?prefs.dark:nativeTheme.shouldUseDarkColors)?'#191919':'#ffffff',
- title:'oggi',titleBarStyle:mac?'hiddenInset':'default',trafficLightPosition:mac?{x:16,y:15}:undefined,autoHideMenuBar:true,
+ const chrome={backgroundColor:(typeof prefs.dark==='boolean'?prefs.dark:nativeTheme.shouldUseDarkColors)?'#191919':'#ffffff',
+ title:'oggi',titleBarStyle:mac?'hiddenInset':'default',trafficLightPosition:mac?{x:13,y:12}:undefined,autoHideMenuBar:true}
+ window=new BrowserWindow({...chrome,width:1190,height:802,minWidth:1080,minHeight:700,
  webPreferences:{preload:p.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}})
  window.webContents.on('will-navigate',e=>e.preventDefault())
- window.webContents.setWindowOpenHandler(()=>({action:'deny'}))
- window.webContents.on('before-input-event',(e,i)=>{if((i.meta||i.control)&&i.key.toLowerCase()==='r')e.preventDefault()})
- window.loadFile('index.html')
- window.on('closed',()=>{closing=true;bridge?.stdin.end('{"command_type":"shutdown"}\n');terminal?.kill();app.quit()})
+ const popout=require('node:url').pathToFileURL(p.join(__dirname,'popout.html')).href
+ window.webContents.setWindowOpenHandler(({url})=>(url.startsWith(popout+'?id=')&&/^[a-f0-9-]{36}$/.test(url.slice(popout.length+4)))?{
+  action:'allow',overrideBrowserWindowOptions:{...chrome,minWidth:360,minHeight:260,show:false,
+    webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}}
+ }:{action:'deny'})
+ window.webContents.on('did-create-window',(child,details)=>{
+  child.once('ready-to-show',()=>{
+   if(child.isDestroyed())return
+   const {screen}=require('electron')
+   const bounds=child.getBounds()
+   const area=screen.getDisplayMatching(bounds).workArea
+   const width=Math.min(area.width,Math.max(360,bounds.width))
+   const height=Math.min(area.height,Math.max(260,bounds.height))
+   child.setBounds({width,height,x:Math.max(area.x,Math.min(bounds.x,area.x+area.width-width)),
+    y:Math.max(area.y,Math.min(bounds.y,area.y+area.height-height))})
+   child.show()
+  })
+  child.webContents.on('will-navigate',(e,url)=>{if(url!==details.url)e.preventDefault()})
+  child.webContents.setWindowOpenHandler(()=>({action:'deny'}))
+ })
+ window.webContents.on('before-input-event',(e,i)=>{if((mac?i.meta:i.control)&&i.key.toLowerCase()==='r')e.preventDefault()})
+ window.loadFile(p.join(__dirname,'index.html'))
+ window.on('closed',()=>{closing=true;bridge?.stdin.end('{"command_type":"shutdown"}\n');terminals.close();app.quit()})
 })

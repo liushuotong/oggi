@@ -396,11 +396,13 @@ class Session:
         self.local_checks.clear()
         self.last_local_check=None
         self.last_reply = ""
+        compact_at_tokens = self.model_context.compact_at_tokens
         trim_at = self.model_context.trim_at
         window_tokens = self.model_context.window_tokens
         self.model_context = ModelContext(self.model_context.progress, None,
                                           self.model_context.thinking_changed, self.model_context.stage_changed)
         self.model_context.trim_at = trim_at
+        self.model_context.compact_at_tokens = compact_at_tokens
         self.model_context.window_tokens = window_tokens
         self.review_id = None
         with self.trace_lock:
@@ -729,14 +731,18 @@ class Session:
             if self.cancel.is_set():
                 raise InterruptedError("Cancelled")
 
-    def compact_context(self, automatic=False):
+    def compact_context(self, automatic=False, *, method=None):
         ctx=self.model_context
         if not ctx.compactable(self.history):
             return None
         self.emit("context_compacting",{"session":self.session_id,"active":True})
         try:
+            use_model=self.model_compaction if method is None else method=="model"
             record=ctx.compact(self.history,automatic=automatic,
-                               summarize=self._summarize if self.model_compaction else None)
+                               summarize=self._summarize if use_model else None,
+                               require_summary=method=="model")
+            if not record and method=="model":
+                self.emit("context_summary_unavailable",{"session":self.session_id})
             if record:
                 self.emit("context_compacted",{"session":self.session_id,
                           "summary":bool(record.get("summary")),"automatic":automatic,
@@ -752,7 +758,7 @@ class Session:
 
     def auto_compact(self):
         ctx = self.model_context
-        if not self.cancel.is_set() and ctx.history_chars(self.history) >= ctx.trim_at:
+        if not self.cancel.is_set() and ctx.compaction_due(self.history):
             return self.compact_context(automatic=True)
 
     def _turn(self, message, *, allow_run=True):

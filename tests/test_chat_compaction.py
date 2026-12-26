@@ -67,6 +67,82 @@ class CompactionTests(unittest.TestCase):
         self.assertNotIn("private-",str(msgs))
         self.assertNotIn("raw-notes",str(msgs))
 
+    def test_desktop_threshold_uses_estimated_tokens_including_tools(self):
+        self.tool_history(80000)
+        ctx=self.session.model_context
+        ctx.schema_bytes=1800
+        stats=ctx.details(self.session.history)
+        parts=stats["breakdown"]
+        self.assertEqual(parts["definitions"],600)
+        self.assertGreater(parts["results"],25000)
+        self.assertGreater(parts["assistant"],0)
+        self.assertGreater(parts["user"],0)
+        self.assertGreater(parts["reminders"],0)
+        self.assertEqual(stats["used_tokens"],sum(parts.values()))
+        ctx.compact_at_tokens=stats["used_tokens"]+1
+        self.assertFalse(ctx.compaction_due(self.session.history))
+        ctx.compact_at_tokens-=1
+        self.assertTrue(ctx.compaction_due(self.session.history))
+
+    def test_desktop_local_preserves_recent_dialogue_without_using_model(self):
+        self.tool_history(1300000)
+        s=self.session
+        s.history[-1]["content"]="观察值及限制 " * 1900
+        s.model_context.compact_at_tokens=400000
+        s.model_compaction=True
+        original=copy.deepcopy(s.history)
+        with patch.object(provider,"completion",side_effect=AssertionError("local only")):
+            rec=s.compact_context(method="local")
+        self.assertEqual(rec["method"],"local")
+        self.assertTrue(s.model_compaction)
+        self.assertEqual(s.model_context.turns[0][1],original)
+        self.assertEqual(s.history,original)
+        restored=ModelContext()
+        restored.restore_compaction(s.history,rec)
+        self.assertEqual(restored.turns,s.model_context.turns)
+
+    def test_desktop_model_is_explicit_and_failure_does_not_trim(self):
+        self.tool_history(80000)
+        s=self.session
+        s.model_compaction=False
+        s.model_context.compact_at_tokens=400000
+        s.history[-1]["content"]="Preserve these measurements. "*160
+        before=copy.deepcopy(s.model_context.turns)
+        with patch.object(provider,"completion",side_effect=RuntimeError("offline")):
+            self.assertIsNone(s.compact_context(method="model"))
+        self.assertEqual(s.model_context.turns,before)
+        with patch.object(provider,"completion",return_value="Preserve measurements and the study design."):
+            record=s.compact_context(method="model")
+        self.assertEqual(record["method"],"model")
+        self.assertFalse(s.model_compaction)
+        self.assertEqual(s.model_context.turns[0][1][-2:],s.history)
+        restored=ModelContext()
+        restored.restore_compaction(s.history,record)
+        self.assertEqual(restored.turns,s.model_context.turns)
+
+    def test_desktop_large_window_trigger_and_recent_turns_after_reload(self):
+        s=self.session
+        ctx=s.model_context
+        ctx.window_tokens=1000000
+        ctx.compact_at_tokens=400000
+        s.history=[{"role":"user" if i%2==0 else "assistant","content":f"measurement {i} "+"a"*10000}
+                   for i in range(140)]
+        ctx.turns=[(1100000,s.history[:110])]
+        self.assertFalse(ctx.compaction_due(s.history))
+        ctx.turns=[(1400000,s.history[:])]
+        self.assertTrue(ctx.compaction_due(s.history))
+        original=copy.deepcopy(s.history)
+        record=s.auto_compact()
+        self.assertGreater(record["tail_start"],0)
+        self.assertEqual(ctx.turns[0][1][-12:],original[-12:])
+        self.assertEqual(s.history,original)
+        self.assertFalse(ctx.compaction_due(s.history))
+        checkpoint.autosave(s)
+        restored=self.fresh()
+        checkpoint.switch(restored,self.root,s.session_id)
+        self.assertEqual(restored.history,original)
+        self.assertEqual(restored.model_context.turns,ctx.turns)
+
     def test_automatic_on_completed_turn(self):
         s=self.session
         ctx=s.model_context

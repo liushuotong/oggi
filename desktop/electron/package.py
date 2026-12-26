@@ -8,6 +8,28 @@ def copy(src,dst):
     dst.parent.mkdir(parents=True,exist_ok=True)
     shutil.copy2(src,dst)
 
+def stage_frontend(platform,res):
+    for f in ["package.json","main.cjs","preload.cjs","popout.html","services/terminals.cjs","services/prepare-pty.cjs","index.html","build/ui.js","build/ui.css","build/catalog.json"]:
+        copy(HERE/f,res/"app"/f)
+    # Only ship the native binding for the target, not all development dependencies.
+    pty=HERE/"node_modules/node-pty"
+    dest=res/"app/node_modules/node-pty"
+    for name in ("package.json","LICENSE"):
+        copy(pty/name,dest/name)
+    shutil.copytree(pty/"lib",dest/"lib",dirs_exist_ok=True,ignore=shutil.ignore_patterns("*.map","test","*.test.js"))
+    arch={"mac":"darwin-arm64","windows":"win32-x64","linux":"linux-x64"}[platform]
+    native=Path("prebuilds")/arch
+    if not (pty/native).exists():
+        native=Path("build/Release")
+    if not (pty/native/("conpty.node" if platform=="windows" else "pty.node")).is_file():
+        raise RuntimeError(f"Missing node-pty binding for {arch}. Build on the target platform.")
+    shutil.copytree(pty/native,dest/native,dirs_exist_ok=True,ignore=shutil.ignore_patterns("obj*","*.pdb"))
+    if platform=="mac":
+        (dest/native/"spawn-helper").chmod(0o755)
+        for binary in ("pty.node","spawn-helper"):
+            subprocess.run(["codesign","--force","--sign","-","--timestamp=none",dest/native/binary],check=True)
+    copy(HERE/"node_modules/flexlayout-react/LICENSE",res/"Licenses/FlexLayout-LICENSE")
+
 def stage(platform,source,bundle):
     if platform=="mac":
         contents=bundle/"Contents"
@@ -38,8 +60,7 @@ def stage(platform,source,bundle):
         res=target/"resources"
         runtime=bundle/"runtime"
         site=runtime/("Lib" if win else "lib/python3.11")/"site-packages"
-    for f in ["package.json","main.cjs","preload.cjs","index.html","build/ui.js","build/ui.css","build/catalog.json"]:
-        copy(HERE/f,res/"app"/f)
+    stage_frontend(platform,res)
     for f in ["cli.py","agents/agents/environment.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/pipeline.py","agents/research/desktop.py","agents/research/publication.py","agents/research/questions.py","agents/research/scoping.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/codex_cli.py","agents/llm/provider.py","agents/llm/policy.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/agents/subagents.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
         copy(ROOT/"oggi"/f,site/"oggi"/f)
     for path in sorted((ROOT/"oggi/agents/runtime").glob("*.py")):

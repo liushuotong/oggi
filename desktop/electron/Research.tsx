@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react'
 import {ArrowUpRight,ChevronDown,Plus,ClipboardCheck,FilePlus2,FileText,FlaskConical,Folder,FolderOpen,Lightbulb,RefreshCw,ScrollText,SlidersHorizontal,Workflow,X} from 'lucide-react'
 import './research.css'
+import {FileTree} from './components/FileTree'
 import {ResearchPipeline,pipelineRequest} from './ResearchPipeline'
 import {LimitFields,LimitEditorModal} from './ResearchLimits'
 import {ResearchImage} from './RichText'
@@ -152,8 +153,10 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
       {state.configured===false&&<small>{t('未找到 research.json。可先用当前对话模型完成研究设计。','No research.json found. Study design is available with the current model.')}</small>}
      </>:<>
       <div className="flex"><b className="grow">{t('项目材料','Project sources')}</b><button disabled={draft.files.length>=8} onClick={add}><FilePlus2/>{t('添加文件','Add file')}</button></div>
-      {draft.files.map(path=><div className="flex" key={path}><FileText/><span className="grow clip" title={path}>{filename(path)}</span>
-       <button className="icon" onClick={()=>change({files:draft.files.filter(x=>x!==path)})}><X/></button></div>)}
+      {!!draft.files.length&&<div className="materialTree"><FileTree root={a.cwd} t={t} hidden
+       entries={draft.files.map(path=>({path,folder:false,name:path.startsWith(a.cwd+'/')?path.slice(a.cwd.length+1):path}))}
+       onPick={r=>{if(!r.folder)window.oggi.call('show',r.path)}}
+       action={r=><button title={t('移除','Remove')} className="icon" onClick={()=>change({files:draft.files.filter(x=>x!==r.path)})}><X/></button>}/></div>}
       {completed.length>0&&<select aria-label={t('引用研究','Include study')} value={hasRun?draft.run:''} onChange={e=>change({run:e.target.value})}><option value="">{t('引用已完成的研究（可选）','Include completed research (optional)')}</option>{completed.map(x=><option key={x.run_id} value={x.run_id}>{x.question}</option>)}</select>}
       {auto&&<small>{t('添加参考 PDF 或图片后，可用的视觉模型会逐页识图。研究材料会发送给所选模型。','A selected visual model can review attached PDFs and images. Sources go to the selected models.')}</small>}
       <small>{t('可添加文本、表格、BibTeX 或 LaTeX，最多 8 份，共 96 KB。','Use Markdown, TXT, TSV, CSV, JSON, BibTeX or LaTeX. Up to 8 files and 96 KB total. Writing and review require sources or a completed study.')}</small>
@@ -291,9 +294,10 @@ export function ResearchProgress({a,t,info,jump,view,reveal,browse,changeView}){
   </div>)}</section>
  const outputsCard=job&&<section className="card col researchList"><b>{t('分析与文稿','Outputs')} · {outputs.length}</b>
   {!job.files.length&&<small>{t('生成后可在这里查看。','Files appear here as they are saved.')}</small>}
-  {outputs.slice().reverse().map(n=><div className="flex" key={n}><FileText/>
-   <button className="grow break" onClick={()=>n.endsWith('.md')?view(n):n.endsWith('.pdf')?openPDF(n):reveal(n)} title={n}>{n.replace(/^research-[a-f0-9]+-supp-/,t('补充分析 · ','Supplement · ')).replace(/-code-review.md$/,t('-代码复核','-Code review')).replace(/^research-[a-f0-9]+-r0?(\d+)-/,t('第 $1 轮 · ','Round $1 · ')).replace('landscape.md',t('文献筛选','Study selection')).replace('mechanisms.md',t('机制与反例','Mechanisms')).replace(/prior-art-(\d+)\.md$/,t('独立查新 $1','Prior art $1')).replace(/questions-(\d+).md$/,t('选题审核 $1','Question review $1')).replace('draft.pdf',t('论文 PDF','Manuscript PDF')).replace('draft.tex',t('LaTeX 源文件','LaTeX source')).replace('draft.md',t('工作稿','Draft')).replace('review.md',t('审阅意见','Review'))}</button>
-   <button className="icon" onClick={()=>reveal(n)} title={t('定位文件','Show in folder')}><FolderOpen/></button></div>)}</section>
+  {!!outputs.length&&<div className="materialTree outputsTree"><FileTree root={a.cwd+'/manuscripts'} t={t} hidden remember={'artifacts:'+a.cwd+job.id}
+   entries={outputs.slice().reverse().map(n=>({name:n,path:n,folder:false,label:n.replace(/^research-[a-f0-9]+-supp-/,t('补充分析 · ','Supplement · ')).replace(/-code-review.md$/,t('-代码复核','-Code review')).replace(/^research-[a-f0-9]+-r0?(\d+)-/,t('第 $1 轮 · ','Round $1 · ')).replace('landscape.md',t('文献筛选','Study selection')).replace('mechanisms.md',t('机制与反例','Mechanisms')).replace(/prior-art-(\d+)\.md$/,t('独立查新 $1','Prior art $1')).replace(/questions-(\d+).md$/,t('选题审核 $1','Question review $1')).replace('draft.pdf',t('论文 PDF','Manuscript PDF')).replace('draft.tex',t('LaTeX 源文件','LaTeX source')).replace('draft.md',t('工作稿','Draft')).replace('review.md',t('审阅意见','Review'))}))}
+   onPick={({path:n,folder})=>{if(!folder)n.endsWith('.md')?view(n):n.endsWith('.pdf')?openPDF(n):reveal(n)}}
+   action={r=><button className="icon" onClick={()=>reveal(r.path)} title={t('定位文件','Show in folder')}><FolderOpen/></button>}/></div>}</section>
  return <>
  <section className="research scroll monitor">
   <header className="flex researchTitle"><h2 className="grow">{t('自主研究','Research')}</h2>

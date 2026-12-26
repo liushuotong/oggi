@@ -1,0 +1,198 @@
+const {app,BrowserWindow}=require('electron')
+const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),assert=require('node:assert/strict')
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'oggi-workbench-'))
+const cfg=path.join(tmp,'config/oggi')
+Object.assign(process.env,{HOME:tmp,USERPROFILE:tmp,XDG_CONFIG_HOME:path.join(tmp,'config'),XDG_STATE_HOME:path.join(tmp,'state'),OGGI_AGENT_PROVIDER:'api'})
+delete process.env.CODEX_HOME
+app.setPath('userData',tmp)
+app.dock?.hide()
+const cwd=path.join(tmp,'demo')
+fs.mkdirSync(cfg,{recursive:true})
+fs.mkdirSync(path.join(cwd,'data/reads'),{recursive:true})
+fs.writeFileSync(path.join(cwd,'data/reads/sample.txt'),'example preview')
+const second=path.join(tmp,'second-project')
+fs.mkdirSync(second)
+const git=(...args)=>require('node:child_process').execFileSync('git',args,{cwd,encoding:'utf8'})
+git('init','-q')
+git('add','data/reads/sample.txt')
+git('-c','user.name=Preview','-c','user.email=preview@example.invalid','-c','commit.gpgSign=false','commit','-qm','Initial sample')
+fs.writeFileSync(path.join(cwd,'data/reads/sample.txt'),'example preview modified')
+fs.writeFileSync(path.join(cfg,'desktop.json'),JSON.stringify({folder:cwd,projects:[second],language:'zh',dark:!process.env.OGGI_LIGHT}))
+const delay=ms=>new Promise(r=>setTimeout(r,ms))
+const failures=[]
+app.on('browser-window-created',(_,w)=>{
+ w.webContents.setBackgroundThrottling(false)
+ w.webContents.on('console-message',e=>{if(e.level==='error'){failures.push(e.message);console.log('error',e.message)}})
+})
+app.once('browser-window-created',(_,win)=>{
+ win.hide()
+ const js=code=>win.webContents.executeJavaScript(code)
+ const wait=async code=>{
+  for(let i=0;i<60;i++){if(await js(code))return;await delay(100)}
+  throw Error('Timed out: '+code)
+ }
+ const click=async selector=>{
+  await wait('!!document.querySelector('+JSON.stringify(selector)+')')
+  await js('document.querySelector('+JSON.stringify(selector)+').click()');await delay(200)
+ }
+ const text=async label=>{
+  const exp='Array.from(document.querySelectorAll("button")).find(b=>b.innerText.trim()==='+JSON.stringify(label)+'&&b.getClientRects().length)'
+  await wait('!!'+exp)
+  await js(exp+'.click()');await delay(200)
+ }
+ const tab=id=>click('[data-view="'+id+'"]')
+ const menu=async(id,action)=>{
+  await js('document.querySelector(\'[data-view="'+id+'"]\').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,clientX:120,clientY:60}))')
+  await text(action)
+ }
+ const checkEdge=async(w,name)=>{
+  const rect=await w.webContents.executeJavaScript(`(()=>{
+   const el=document.querySelector('.xterm-viewport')
+   if(!el||!el.clientWidth||!el.clientHeight)throw Error('Missing terminal viewport')
+   const r=el.getBoundingClientRect()
+   return {x:Math.ceil(r.x)+2,y:Math.floor(r.bottom)-18,width:Math.floor(r.width)-6,height:18,
+    viewport:getComputedStyle(el).backgroundColor,host:getComputedStyle(el.closest('.wbTerminal')).backgroundColor}
+  })()`)
+  assert.equal(rect.viewport,rect.host)
+  const {x,y,width,height}=rect
+  const shot=await w.webContents.capturePage({x,y,width,height})
+  const pixels=shot.toBitmap(),wpx=shot.getSize().width
+  let maxBlack=0,streak=0
+  for(let i=0;i<pixels.length;i+=4){
+   if(pixels[i]<5&&pixels[i+1]<5&&pixels[i+2]<5)streak++;else streak=0
+   maxBlack=Math.max(maxBlack,streak)
+  }
+  assert(maxBlack<wpx/2,'Black bar at '+name)
+  console.log(name,width,height,rect.viewport,'longest near-black run:',maxBlack)
+  if(process.env.OGGI_SCREENSHOTS)fs.writeFileSync(path.join(process.env.OGGI_SCREENSHOTS,name+'.png'),shot.toPNG())
+ }
+ const capture=async name=>{
+  if(process.env.OGGI_SCREENSHOTS)fs.writeFileSync(path.join(process.env.OGGI_SCREENSHOTS,name+'.png'),(await win.webContents.capturePage()).resize({width:1100}).toPNG())
+ }
+ win.webContents.once('did-finish-load',async()=>{
+  try{
+   await wait('!!document.querySelector("aside")')
+   await delay(400)
+   await capture('default')
+   await text('设置')
+   await text('英文')
+   await click('.settings [aria-label=Close]')
+   await wait('document.documentElement.lang==="en"')
+   const audit=async id=>{
+    const unexpected=await js(`[...document.querySelectorAll('button,[role=tab],[aria-label],[placeholder],h2,h3,small,label,[title]')].filter(x=>x.getBoundingClientRect().width&&x.getBoundingClientRect().height).flatMap(e=>[e.innerText,e.title,e.placeholder,e.getAttribute('aria-label')]).filter(x=>typeof x==='string'&&(/[\u4e00-\u9fff]|oggi\\.view\\.|flexlayout\\.ui\\./.test(x))).map(x=>x.slice(0,80))`)
+    assert.deepEqual(unexpected,[],id+' untranslated labels: '+unexpected.slice(0,6))
+   }
+   await capture('english')
+   await audit('default')
+   for(const id of ['trajectory','workflow','research','chat']){await tab(id);await audit(id)}
+   await click('[aria-label="Show right sidebar"]')
+   await click('[aria-label="Show bottom panel"]')
+   for(const id of ['plan','tasks','results','files','git','sessions']){await tab(id);await audit(id)}
+   await tab('git')
+   await text('data');await text('reads');await click('[data-panel=git] [role=treeitem][title$="sample.txt"]')
+   await text('Stage')
+   assert(git('diff','--cached','--name-only').includes('sample.txt'))
+   await click('[data-panel=git] [role=treeitem][title$="sample.txt"]');await text('Unstage')
+   assert.equal(git('diff','--cached','--name-only'),'')
+   await tab('plan')
+   await click('[aria-label="Views and layout"]')
+   await audit('menu')
+   await text('Reset layout')
+   await text('Settings');await text('Simplified Chinese')
+   await click('.settings [aria-label=关闭]')
+   await tab('files');await text('data');await text('reads');await text('sample.txt')
+   await wait('document.body.innerText.includes("example preview")')
+   await click('[aria-label="显示右侧栏"]')
+   await click('[aria-label="显示底栏"]')
+   await wait('!!document.querySelector(".xterm")')
+   await delay(400)
+   await capture('panels');await checkEdge(win,'bottom-edge')
+   const pid=await js('document.querySelector(".wbTerminal button").dataset.terminal')
+   assert(pid)
+   assert.equal(await js('document.querySelector(".wbTerminal button").textContent'),'命令行')
+   assert(!await js('document.querySelector(".wbTerminal").innerText.includes("TUI")'))
+   assert.equal(await js('getComputedStyle(document.querySelector(".xterm-viewport")).backgroundColor'),process.env.OGGI_LIGHT?'rgb(255, 255, 255)':'rgb(24, 24, 24)')
+   await click('[aria-label="新建终端"]')
+   await wait('document.querySelectorAll(".wbTerminal [aria-label=终止终端]").length===2')
+   await js("document.querySelector('.wbTerminal button.active').nextElementSibling.click()")
+   await wait('document.querySelectorAll(".wbTerminal [aria-label=终止终端]").length===1')
+   await click('[aria-label="隐藏底栏"]')
+   await click('[aria-label="显示底栏"]')
+   assert.equal(await js('document.querySelector(".wbTerminal button").dataset.terminal'),pid)
+   await click('[aria-label="视图和布局"]');await text('交换左右栏')
+   assert(await js('document.querySelector("[data-view=files]").getBoundingClientRect().x>innerWidth/2'))
+   await menu('terminal','移到左侧栏')
+   win.setSize(1080,700);await delay(420)
+   await checkEdge(win,'narrow-edge');await capture('narrow')
+   win.setSize(1190,802);await delay(240)
+   await menu('terminal','移到独立窗口')
+   await delay(700)
+   const other=BrowserWindow.getAllWindows().find(w=>w!==win)
+   assert(other,'Missing popout')
+   assert(other.isResizable())
+   await checkEdge(other,'child-edge')
+   assert.deepEqual(other.getSize(),[860,520])
+   const firstRows=await other.webContents.executeJavaScript('document.querySelector(".xterm-rows").children.length')
+
+   if(process.env.OGGI_SCREENSHOTS)fs.writeFileSync(path.join(process.env.OGGI_SCREENSHOTS,'child.png'),(await other.webContents.capturePage()).toPNG())
+   for(const [width,height] of [[510,340],[940,570],[590,404]]){
+    other.setSize(width,height);await delay(180)
+    assert.deepEqual(other.getSize(),[width,height])
+    const rowCount=()=>other.webContents.executeJavaScript('document.querySelector(".xterm-rows").children.length')
+    for(let attempt=0;attempt<15&&height===340&&await rowCount()>=firstRows;attempt++)await delay(50)
+    console.log('terminal resize',height,'rows',await rowCount(),'initial rows',firstRows)
+    if(height===340)assert(await rowCount()<firstRows)
+    await checkEdge(other,'edge-'+width)
+   }
+   other.close();await delay(600);assert(other.isDestroyed())
+   assert.equal(await js('document.querySelector(".wbTerminal button")?.dataset.terminal'),pid)
+   await menu('terminal','移到独立窗口');await delay(600)
+   const again=BrowserWindow.getAllWindows().find(w=>w!==win)
+   assert.deepEqual(again.getSize(),[590,404])
+   await checkEdge(again,'restored-edge')
+   again.close();await delay(400)
+   await tab('workflow');await click('[aria-label="添加步骤"]')
+   await wait('!!document.querySelector(".parameterHost .editor")')
+   await capture('workflow')
+   await js(`(()=>{const e=document.querySelector('.editor input[placeholder=名称]');e.focus();document.execCommand('insertText',false,'retain-me')})()`)
+   await menu('parameters','关闭标签')
+   await text('编辑参数')
+   assert.equal(await js('document.querySelector(".editor input[placeholder=名称]").value'),'retain-me')
+
+   assert(await js('document.querySelector(".discuss").getBoundingClientRect().bottom<=document.querySelector(".preview").getBoundingClientRect().top||document.querySelector(".discuss").getBoundingClientRect().right<=document.querySelector(".preview").getBoundingClientRect().left'))
+   for(const id of ['sessions','files','git','chat','trajectory','workflow','research','tasks','results','plan','logs','output']){
+    await tab(id)
+    const black=await js(`[...document.querySelectorAll('.wbView *')].filter(e=>e.getBoundingClientRect().width>80 && e.clientHeight>3&&getComputedStyle(e).backgroundColor==='rgb(0, 0, 0)').map(e=>e.className)`)
+    assert.deepEqual(black,[],id+' black background: '+black)
+   }
+   await click('[aria-label="视图和布局"]');await text('恢复默认布局')
+   await wait('!!document.querySelector("aside")')
+   await delay(400)
+   assert.equal(JSON.parse(fs.readFileSync(path.join(cfg,'desktop.json'))).layout.version,1)
+   await tab('files')
+   await text('sample.txt')
+   await click('.wbSearch')
+   await wait('!!document.querySelector(".finder .result")')
+   await js(`Array.from(document.querySelectorAll('.finder .result')).find(x=>x.innerText.includes('second-project')).click()`)
+   await wait('document.querySelector(".wbSearch").innerText.includes("second-project")')
+   assert(!await js('!!document.querySelector("[data-view=preview]")'))
+   await click('[aria-label="显示底栏"]')
+   await wait('!!document.querySelector(".wbTerminal [data-terminal]")')
+   assert.notEqual(await js('document.querySelector(".wbTerminal [data-terminal]").dataset.terminal'),pid)
+   await click('.wbSearch')
+   await js(`Array.from(document.querySelectorAll('.finder .result')).find(x=>x.innerText.includes('demo')).click()`)
+   await wait('document.querySelector(".wbSearch").innerText.includes("demo")')
+   await wait('document.querySelector(".wbTerminal [data-terminal]")?.dataset.terminal==='+JSON.stringify(pid))
+   assert.deepEqual(failures,[])
+   console.log('Workbench passed')
+   app.exit(0)
+  }catch(e){
+   console.error(e)
+   console.log(await js('document.body.innerText.slice(0,500)'))
+   await capture('failure')
+   app.exit(1)
+  }
+ })
+})
+if(process.env.OGGI_UI_BUNDLE)app.setAppPath(process.env.OGGI_UI_BUNDLE)
+require(process.env.OGGI_UI_BUNDLE?path.resolve(process.env.OGGI_UI_BUNDLE,'main.cjs'):'./main.cjs')

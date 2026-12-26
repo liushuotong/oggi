@@ -4,6 +4,7 @@
   "private": true,
   "main": "main.cjs",
   "scripts": {
+    "postinstall": "node services/prepare-pty.cjs",
     "build": "esbuild ui.tsx --loader:.tsx=tsx --loader:.svg=dataurl --loader:.woff2=dataurl --loader:.woff=dataurl --loader:.ttf=dataurl --bundle --minify --outfile=build/ui.js --define:process.env.NODE_ENV='\"production\"'",
     "start": "npm run build && electron .",
     "catalog": "python3 -B catalog.py"
@@ -16,8 +17,10 @@
     "@xyflow/react": "13.1.0",
     "electron": "45.8.2",
     "esbuild": "0.28.2",
+    "flexlayout-react": "0.11.2",
     "katex": "0.16.47",
     "lucide-react": "1.95.0",
+    "node-pty": "1.1.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",

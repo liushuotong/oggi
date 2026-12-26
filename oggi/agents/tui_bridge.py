@@ -210,7 +210,7 @@ def main():
                     elif isinstance(tasks,dict) and "compact" in tasks:
                         if tasks["compact"]!=session.session_id:
                             raise ValueError("对话已切换，请重试。")
-                        record=session.compact_context(automatic=tasks.get("automatic",False))
+                        record=session.compact_context(automatic=tasks.get("automatic",False),method=tasks.get("method"))
                         if record:
                             checkpoint.autosave(session)
                     elif isinstance(tasks,dict) and "research" in tasks:
@@ -278,6 +278,16 @@ def main():
                 if "window_tokens" in data:
                     tokens=data["window_tokens"]
                     session.model_context.window_tokens=tokens if type(tokens) is int and 0<tokens<=10**9 else None
+                threshold=data.get("compact_at")
+                capacity=session.model_context.window_tokens or data.get("estimate")
+                if type(threshold) is int and type(capacity) is int and 0 < capacity <= 10**9:
+                    maximum=max(1,capacity*80//100)
+                    minimum=400000 if maximum>=400000 else max(1,capacity*40//100)
+                    session.model_context.compact_at_tokens=min(maximum,max(minimum,threshold))
+                    # The request budget stays independent of the automatic trigger.
+                    session.model_context.trim_at=max(256,min(50000000,maximum*3))
+                else:
+                    session.model_context.compact_at_tokens=None
                 if type(data.get("model")) is bool:
                     session.model_compaction=data["model"]
             elif kind=="desktop_compact" and gui:
@@ -285,10 +295,14 @@ def main():
                     if worker is not None or data.get("session")!=session.session_id:
                         emit("desktop_error",{"message":"请等当前任务结束后，在原对话中压缩上下文。"})
                         continue
+                    method=data.get("method")
+                    if method not in (None,"model","local") or data.get("model_id",session.model)!=session.model:
+                        continue
                     session.cancel.clear()
                     next_turn+=1
                     emit("turn_started",{"turn_id":next_turn})
-                    worker=threading.Thread(target=handle,args=("",next_turn,{"compact":session.session_id,"automatic":data.get("automatic") is True}),daemon=True)
+                    worker=threading.Thread(target=handle,args=("",next_turn,{"compact":session.session_id,
+                        "method":method,"automatic":data.get("automatic") is True}),daemon=True)
                     worker.start()
             elif kind == "desktop_jobs":
                 try:

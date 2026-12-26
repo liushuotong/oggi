@@ -1,0 +1,132 @@
+.shell.workbench{flex-direction:column}
+.workbench>.top{height:44px;flex-shrink:0;padding:0 12px;border-bottom:1px solid var(--edge);background:var(--side);gap:4px}
+.workbench.mac>.top{padding-left:82px}
+.workbench>.top b{font-size:.94em;margin-left:8px}
+.workbench>.top .icon[aria-pressed=true]{color:var(--text)}
+.wbLayout{position:relative;isolation:isolate}
+.wbPop{margin:0}
+.shell .flexlayout__layout{
+ --flexlayout-color-text:var(--text);--flexlayout-color-background:var(--bg);--flexlayout-color-base:var(--side);
+ --flexlayout-color-1:var(--side);--flexlayout-color-2:var(--soft);--flexlayout-color-3:var(--hi);
+ --flexlayout-color-4:var(--edge);--flexlayout-color-5:var(--muted);--flexlayout-color-6:var(--muted);
+ --flexlayout-font-size:1em;--flexlayout-font-family:inherit;--flexlayout-color-icon:var(--muted);
+ --flexlayout-color-overflow:var(--muted);--flexlayout-color-tabset-background:var(--side);
+ --flexlayout-color-tabset-background-selected:var(--side);--flexlayout-color-tabset-background-maximized:var(--side);
+ --flexlayout-splitter-size:3px;--flexlayout-splitter-active-size:8px;
+}
+.shell .flexlayout__tabset_tabbar_outer{height:35px;box-shadow:none;border-bottom:1px solid var(--edge);padding:0 3px}
+.shell .flexlayout__tab_button{font-size:.92em;background:transparent;border:none;margin:3px 0;padding:4px 8px;border-radius:6px;white-space:nowrap;color:var(--muted)}
+.shell .flexlayout__tab_button--selected,.shell .flexlayout__tab_button:hover{background:var(--hi);color:var(--text);box-shadow:none}
+.shell .flexlayout__splitter{background:var(--edge)}
+.shell .flexlayout__splitter:hover{background:var(--muted)}
+.shell .flexlayout__tab{overflow:hidden}
+.shell .flexlayout__tab_button_content{max-width:190px;overflow:hidden;text-overflow:ellipsis}
+.wbActions.icon{padding:3px}
+.wbView{display:flex;width:100%;height:100%;min-height:0;min-width:0;overflow:hidden;container-type:inline-size}
+.wbView>aside{width:100%;border:none;padding-top:9px}
+.wbView .sidehead{display:none}
+.wbView .plan{width:100%;border:none}
+.wbView .auto{padding:10px 14px;min-width:0}
+.wbView>.editor,.parameterHost .editor{position:static;max-height:none;width:100%;box-shadow:none;border:none;background:transparent}
+.parameterHost{display:flex;flex-direction:column;flex:1;min-height:0}
+.parameterHost:has(.editor)>small{display:none}
+.parameterHost>small{padding:16px}
+.wbTree,.wbPanel{width:100%;padding:11px;gap:7px}
+.wbTree label{white-space:nowrap;font-size:.87em}
+.wbTree pre{max-height:36%}
+.wbTree .flex{gap:3px}
+.fileTree{outline:none;position:relative}
+.fileTree [role=treeitem]{display:flex;align-items:center;gap:4px;position:absolute;width:100%;height:27px;padding:2px 4px;border-radius:5px;font-size:.94em}
+.fileTree [role=treeitem] svg{width:14px;height:14px;color:var(--muted)}
+.fileTree [aria-selected=true]{background:var(--hi)}
+.fileTree:focus-within [aria-selected=true]{outline:1px solid var(--muted);outline-offset:-1px}
+.wbTerminal{background:var(--term-bg);color:var(--text);padding:3px 8px;gap:3px}
+.wbTerminal button{color:var(--muted);font-size:.9em;padding:4px;white-space:nowrap}
+.wbTerminal button.active,.wbTerminal button:hover{background:var(--hi);color:var(--text)}
+.termBox,.termHost{width:100%;height:100%;overflow:hidden}
+.termBox .xterm{height:100%;--vscode-scrollbar-shadow:transparent}
+.termBox .xterm,.termBox .xterm-viewport,.termBox .xterm-screen,.termBox .composition-view,.termHost,.termBox{background-color:var(--term-bg)}
+.termBox .xterm-viewport::-webkit-scrollbar{background:transparent}
+.termBox .xterm-viewport::-webkit-scrollbar-thumb{background:#ffffff30;border-radius:6px}
+.termBox .xterm-viewport::-webkit-scrollbar-corner{background:transparent}
+.shell .chatMenu{max-height:calc(100vh - 16px)}
+@container(max-width:640px){
+ .wbView .auto .designer{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(205px,auto) minmax(420px,1fr);overflow:auto}
+ .wbView .designer .discuss{border:0;padding:0;gap:6px}
+ .wbView .designer .discuss>.scroll{max-height:140px}
+ .wbView .designer .discuss p{margin:4px 0}
+ .wbView .toolbar,.wbView .previewFoot,.wbView .previewHead{flex-wrap:wrap}
+ .wbView .trajectory{padding:8px;overflow:auto}
+ .wbView .welcome{font-size:1.3em}
+ .wbView .composer{max-width:calc(100% - 16px)}
+}
+/* Thin framed panes, with a wide invisible resize target. */
+.shell.workbench{background:var(--side);padding:0 5px 5px;--frame:color-mix(in srgb,var(--edge) 74%,var(--side))}
+.shell.wbPop{--frame:var(--edge)}
+.workbench>.top{height:38px;position:relative;display:flex;justify-content:flex-end;align-items:center;padding:0 5px;border:0}
+.workbench .wbControls{display:flex;align-items:center;gap:1px}
+.workbench .wbControls .icon{color:color-mix(in srgb,var(--muted) 67%,var(--side));padding:5px;border-radius:5px}
+.workbench .wbControls .icon:hover{color:var(--text)}
+.workbench .wbControls .icon svg{height:16px;width:16px;stroke-width:1}
+.workbench .wbSearch.icon{position:absolute;left:50%;transform:translateX(-50%);width:min(39vw,540px);height:25px;justify-content:flex-start;gap:7px;border-radius:5px;border:1px solid var(--edge);padding:1px 8px;color:color-mix(in srgb,var(--muted) 78%,var(--side));font-size:.91em}
+.wbSearch svg{height:14px;width:14px}
+.wbSearch span:first-of-type{max-width:50%;color:var(--muted)}
+.wbSearch .wbSlash{opacity:.55}
+.wbCount{font-size:.85em;color:var(--muted)}
+.shell .flexlayout__layout{--flexlayout-color-background:var(--side);--flexlayout-color-tab-content:var(--bg);--flexlayout-splitter-size:5px;--flexlayout-splitter-active-size:9px}
+.shell .flexlayout__tabset_container{border-radius:8px;border:1px solid var(--frame)}
+.shell .flexlayout__splitter{background:var(--side)}
+.shell .flexlayout__splitter:hover{background:var(--side)}
+.shell .flexlayout__splitter:hover:after{content:'';position:absolute;inset:3px 2px;background:var(--muted);opacity:.6}
+.shell .flexlayout__splitter_vert:hover:after{inset:2px 3px}
+.shell .flexlayout__tab{border-radius:0 0 7px 7px}
+.shell .flexlayout__tabset_tabbar_outer{height:34px;padding:0 5px;border-bottom-color:var(--frame)}
+.shell .flexlayout__tabset_tabbar_inner_tab_container_top{border:none}
+.shell .flexlayout__tab_button{height:33px;font-size:.91em;padding:0 7px;margin:0;color:color-mix(in srgb,var(--muted) 73%,var(--side));position:relative}
+.shell .flexlayout__tab_button--selected,.shell .flexlayout__tab_button:hover{background:transparent;color:var(--text)}
+.shell .flexlayout__tab_button--selected{font-weight:520}
+.shell .flexlayout__tab_button--selected:after{content:'';position:absolute;bottom:0;left:7px;right:7px;border-bottom:1.5px solid var(--muted)}
+.shell .flexlayout__tab_toolbar{gap:1px;padding:0;align-items:center}
+.shell .flexlayout__tab_toolbar button,.shell .flexlayout__tab_toolbar .wbActions{border-radius:4px;display:flex;justify-content:center;align-items:center;width:23px;height:23px;padding:0;color:color-mix(in srgb,var(--muted) 75%,var(--side))}
+.shell .flexlayout__tab_toolbar button:hover{background:var(--hi);color:var(--text)}
+.shell .flexlayout__tab_toolbar button svg,.shell .flexlayout__tab_button_trailing svg{width:13px;height:13px;stroke-width:1.7}
+.shell .flexlayout__tab_toolbar .wbActions svg{width:16px;height:16px}
+.shell .flexlayout__tab_toolbar button:has(.lucide-maximize-2){opacity:0}
+.shell .flexlayout__tabset_tabbar_outer:hover .flexlayout__tab_toolbar button,.shell .flexlayout__tab_toolbar button:focus-visible{opacity:1}
+.shell .flexlayout__tab_button_overflow{font-size:0}
+.shell .wbTree{background:var(--side);padding:8px;gap:5px}
+.wbTree>.flex:first-child{padding-left:6px}
+.wbTree>.flex:first-child b{font-size:.94em;font-weight:550}
+.wbTree input:not([type=checkbox]){padding:4px 7px;border-radius:4px;font-size:.9em}
+.wbTree .icon svg{width:15px;height:15px}
+.wbTree .fileTree{margin:0 -4px}
+.fileTree .wbGuides{position:absolute;left:13px;top:0;bottom:0;background:repeating-linear-gradient(to right,var(--edge) 0 1px,transparent 1px 14px);pointer-events:none}
+.shell .fileTree [role=treeitem]{height:23px;gap:5px;border-radius:4px}
+.shell .fileTree [role=treeitem] svg{color:var(--muted)}
+.shell .wbView:has(>.plan,>.parameterHost,>.wbPanel){background:var(--side)}
+.wbView>.plan{padding:14px;gap:10px}
+.shell .wbView .trajectory,.shell .wbView .auto{background:var(--bg)}
+
+.shell.wbPop{background:var(--side)}
+.wbPop .wbChild{display:flex;flex-direction:column;height:100%;padding:0 5px 5px;box-sizing:border-box}
+.wbPop .wbChild>.top{height:38px;padding:0 5px;position:relative;display:flex;align-items:center;justify-content:flex-end}
+.wbPop .wbSearch.icon{width:min(46vw,540px)}
+.wbChildBody{position:relative;min-width:0;min-height:0;flex:1}
+.wbPop .wbControls button>svg.lucide{stroke-width:1.6}
+@media(max-width:510px){.wbPop .wbSearch.icon{max-width:calc(100vw - 192px)}.wbPop .wbSlash,.wbPop .wbSearch span.grow{display:none}}
+.wbTerminal .flex button.active{border-radius:5px}
+.wbTerminal>.flex{border-bottom:1px solid var(--edge);padding:2px 0 4px;margin-bottom:3px}
+.wbTerminal>.flex .flex{gap:3px}
+.wbTerminal .icon svg{width:15px;height:15px}
+.wbTerminal .flex>button[data-terminal]:only-child{padding:4px 7px}
+.wbTerminal .flex>button[data-terminal]{padding:3px 7px}
+.wbTerminal .flex>button[data-terminal]+button svg{width:13px;height:13px}
+.wbTerminal .termBox{min-height:0}
+.wbTerminal .xterm .xterm-screen{max-height:100%}
+.wbView .plan .emptyPlan{line-height:1.7;color:var(--muted);margin:4px 0}
+
+.materialTree{display:flex;min-height:48px;max-height:184px;flex:none}
+.materialTree.outputsTree{min-height:75px;max-height:280px}
+.treeAction{position:absolute;right:2px;height:23px}
+.treeAction button.icon{width:23px;height:23px;padding:4px}
+.treeAction button.icon svg{width:14px;height:14px}
