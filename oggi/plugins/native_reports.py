@@ -29,6 +29,17 @@ class Report:
 
 REPORTS = (
     Report(
+        "table-melt",
+        "TableTools.melt",
+        "宽表转长表",
+        "Melt a wide TSV in row order. Preserve empty values and require unique row and column keys.",
+        "保留首列标识并按行展开。",
+        "Wide TSV",
+        "TSV (ID, variable, value)",
+        "Bridge",
+        "TBtools-II version unverified",
+    ),
+    Report(
         "table-transpose",
         "TableTools.transpose",
         "表格转置",

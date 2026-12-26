@@ -1946,3 +1946,11 @@ Transpose a rectangular TSV, including the first row. Reject ragged input.
 `oggi table-transpose --input tests/fixtures/native_reports/table-transpose/valid.tsv -o table-transpose.tsv`
 
 Native command available. Original TableTools fixture still required. See the [expected output](tests/fixtures/native_reports/table-transpose/expected.tsv).
+
+### TableTools.melt
+
+Melt a wide TSV in row order. Preserve empty values and require unique row and column keys.
+
+`oggi table-melt --input tests/fixtures/native_reports/table-melt/valid.tsv -o table-melt.tsv`
+
+Native command available. Original TableTools fixture still required. See the [expected output](tests/fixtures/native_reports/table-melt/expected.tsv).
