@@ -1962,3 +1962,11 @@ Cast three columns in first-seen order. Reject duplicate cells and leave absent 
 `oggi table-cast --input tests/fixtures/native_reports/table-cast/valid.tsv -o table-cast.tsv`
 
 Native command available. Original TableTools fixture still required. See the [expected output](tests/fixtures/native_reports/table-cast/expected.tsv).
+
+### Optional reference check for maintainers
+
+With JDK 11+ and the release binary available, run
+`python scripts/check_report_reference.py`. This developer-only check compiles
+OGGI's own ReportCore in a temporary directory, with the same GO data, and
+compares three valid cases and one rejection for each bundled report.
+No JDK is needed for normal native use or the fixture tests.
