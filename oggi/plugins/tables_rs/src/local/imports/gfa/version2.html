@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OGGI · GFA2 记录</title>
+<style>
+body{font:15px/1.55 system-ui;color:#16394a;background:#f2f6f6;margin:3% auto;width:94%;max-width:1320px}
+nav,header,section,footer{display:flex;align-items:center;gap:16px;flex-wrap:wrap}nav a:first-child,h1{margin-right:auto}a{color:#096b64}
+main{background:white;border:1px solid #dbe6e5;padding:20px;border-radius:14px}input,select,button{padding:8px 12px;font:inherit;color:inherit;background:white;border:1px solid #bccfce;border-radius:7px}button:disabled{opacity:.45}
+table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:10px;border-bottom:1px solid #dbe5e5;overflow-wrap:anywhere;min-width:65px}
+th{background:#e7f1f0}tr.warn{color:#913911;background:#fff3e8}div{overflow:auto;margin:18px 0}small{display:block;margin-top:16px;color:#456375;font-size:14px}
+</style>
+<nav><a href="index.html">← GFA2 图浏览</a><a href="gfa2.tsv" download>下载全部记录</a></nav>
+<header><h1>GFA2 记录</h1><b id="stats"></b></header>
+<main><section><select id="type" aria-label="记录类别"><option value="">所有类型</option><option value="E">E · 边</option><option value="G">G · 间隙</option><option value="F">F · 外部片段</option><option value="O">O · 有序组</option><option value="U">U · 无序组</option></select><input id="search" placeholder="查找编号或分段"><label><input id="issues" type="checkbox"> 仅缺失引用</label></section>
+<div><table><thead><tr><th>原行</th><th>类别</th><th>编号</th><th>第一端</th><th>第二端</th><th>区间与比对字段 / 间隙距离与方差 / 组成员</th><th>状态</th></tr></thead><tbody></tbody></table></div>
+<footer><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></footer>
+<small>仅 E 边计入图的连接。坐标按原记录显示，$ 表示末端。F 的第二端为外部标识。组引用检查只核对名称是否存在，不推断路径。点击端点可返回图中定位。</small></main>
+<script>
+const rows=__ROWS__, $=id=>document.getElementById(id),body=document.querySelector('tbody');
+let page=0;
+function draw(){
+ const q=$('search').value.toLowerCase(),type=$('type').value;
+ const list=rows.filter(r=>(!type||r[1]===type)&&(!$('issues').checked||r[6]==='missing_reference')&&(!q||r.slice(2,6).some(v=>v.toLowerCase().includes(q))));
+ const pages=Math.max(1,Math.ceil(list.length/80));
+ $('stats').textContent=list.length+' / '+rows.length+' 条记录 · '+list.filter(r=>r[6]==='missing_reference').length+' 条缺失引用';
+ $('prev').disabled=!page;$('next').disabled=page+1>=pages;$('page').textContent=(page+1)+' / '+pages;
+ body.replaceChildren();
+ for(const r of list.slice(page*80,page*80+80)){
+  const tr=body.insertRow();if(r[6]==='missing_reference')tr.className='warn';
+  r.slice(0,7).forEach((v,i)=>{
+   const td=tr.insertCell();
+   if((i===3||i===4)&&r[i+4]!==null){
+    const a=document.createElement('a');a.href='index.html#segment-'+r[i+4];a.textContent=v;td.append(a)
+   }else td.textContent=i===6?({ok:'正常',not_checked:'未检查',missing_reference:'缺失引用'})[v]:(v===''?'—':v)
+  })
+ }
+}
+for(const id of ['search','issues','type'])$(id).oninput=()=>{page=0;draw()};
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};draw()
+</script></html>

@@ -1,0 +1,113 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OGGI · 集合富集结果</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.55 system-ui,sans-serif;color:#173e44;background:#f3f6f5;margin:0}
+main{width:min(1190px,94%);margin:30px auto}header,.bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center}
+header{font-weight:650;color:#056a63;border-bottom:1px solid #ccdbd7;padding-bottom:14px}h1{margin:20px 0 8px}h2{font-size:18px;margin:0}
+section{background:white;border:1px solid #dbe4e1;border-radius:14px;padding:18px;margin:14px 0;min-width:0}
+button,input,select{max-width:100%;border-radius:8px;border:1px solid #bdcfca;padding:8px 12px;color:inherit;font:inherit;background:white}
+button{cursor:pointer}button:hover{background:#e0f5ee}button:disabled{opacity:.5;cursor:default}label{display:grid;gap:4px;min-width:0;font-size:14px}
+#filters{display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;align-items:end;gap:12px}
+.scroll{overflow:auto;max-height:430px}.chart{max-height:none}table{width:100%;font-variant-numeric:tabular-nums;border-spacing:0;white-space:nowrap}
+th,td{padding:9px;text-align:right;border-bottom:1px solid #e0e9e7}th{position:sticky;top:0;background:#edf5f2}th:first-child,td:first-child{text-align:left}
+td button{border:0;background:transparent;color:#006c60;padding:0;white-space:normal;overflow-wrap:anywhere;max-width:300px;text-align:left}
+.active{background:#e4f4ed}small,#meta{color:#4e6c6a}#detail{overflow-wrap:anywhere}#detail span{display:inline-block;padding:4px 10px;margin:4px;background:#e5f2ee;border-radius:6px}
+svg{display:block;width:100%;min-width:680px}#error{color:#962e1f}#save{color:white;background:#00695d}
+@media(max-width:800px){#filters{grid-template-columns:1fr 1fr}#filters label:first-child{grid-column:span 2}section{padding:12px}}
+</style>
+<main><header><span>OGGI　/　集合统计</span><span id="source"></span></header>
+<h1>富集结果</h1><div id="meta"></div>
+<section><div id="filters">
+<label>搜索条目、描述或命中 ID<input type="search" id="query"></label>
+<label>最大 BH 校正值<input id="q" required type="number" min="0" max="1" step="any" value="1"></label>
+<label>最少命中数<input id="min" required type="number" min="0" step="1" value="0"></label>
+<label>排序<select id="sort"><option value="p">P 值升序</option><option value="hits">命中数降序</option><option value="fold">富集倍数降序</option></select></label>
+<button id="reset">重置</button></div><div id="error" role="alert"></div></section>
+<section><div class="bar"><h2 id="summary"></h2><button id="svg">导出 SVG</button></div>
+<div class="scroll chart"><svg xmlns="http://www.w3.org/2000/svg" id="plot"></svg></div>
+<small>图中展示筛选后的前 12 项。条长表示富集倍数，即命中比例与背景比例之比。虚线为 1 倍。筛选不会重新计算 BH 校正。</small></section>
+<section><div class="bar"><h2>结果明细</h2><button id="save">导出筛选 TSV</button></div>
+<div class="scroll"><table><thead><tr><th>条目</th><th>集合大小</th><th>命中数</th><th>富集倍数</th><th>P 值</th><th>BH 校正值</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="bar"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div>
+</section><section id="detail"><h2 id="term"></h2><p id="label"></p><div id="members"></div></section></main>
+<script id="data" type="application/json">@DATA@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const [fmt,N,n,covered,raw]=JSON.parse($('data').textContent);
+const records=raw.map(([name,label,size,members,p,q])=>({name,label,size,members,p,q,hits:members.length,fold:(members.length/n)/(size/N)}));
+$('source').textContent=fmt.toUpperCase()+' · '+records.length+' 个条目';
+$('meta').textContent='背景 '+N+' 项　·　已注释 '+covered+' 项　·　已选 '+n+' 项　·　未注释项保留在背景中';
+let filtered=[],page=0;
+const pretty=x=>Number(x.toPrecision(5));
+function choose(r){
+ $('detail').hidden=!r;
+ if(!r)return;
+ $('term').textContent=r.name+' · '+r.hits+' 个命中';
+ $('label').textContent=fmt==='gaf'?({P:'生物过程',C:'细胞组分',F:'分子功能'})[r.label]:r.label;
+ $('members').replaceChildren();
+ for(const id of r.members){
+  const el=document.createElement('span');el.textContent=id;$('members').append(el);
+ }
+ for(const tr of $('rows').rows)tr.classList.toggle('active',tr.cells[0].textContent===r.name);
+}
+function table(){
+ const pages=Math.max(1,Math.ceil(filtered.length/50));
+ $('rows').replaceChildren();
+ for(const r of filtered.slice(page*50,page*50+50)){
+  const tr=$('rows').insertRow(),b=document.createElement('button');b.textContent=r.name;
+  b.onclick=()=>choose(r);tr.insertCell().append(b);
+  for(const value of [r.size,r.hits,pretty(r.fold),pretty(r.p),pretty(r.q)])tr.insertCell().textContent=value;
+ }
+ $('page').textContent=(page+1)+' / '+pages;
+ $('prev').disabled=page===0;$('next').disabled=page+1>=pages;choose(filtered[page*50]);
+}
+function draw(){
+ const plot=$('plot'),items=filtered.slice(0,12),height=items.length*31+58;
+ plot.replaceChildren();plot.setAttribute('viewBox','0 0 1000 '+height);
+ const add=(tag,attrs,text)=>{
+  const el=document.createElementNS(plot.namespaceURI,tag);
+  for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
+  if(text!==undefined)el.textContent=text;plot.append(el);return el;
+ };
+ const label=(x,y,text)=>add('text',{x,y,'font-size':14,'font-family':'system-ui',fill:'#274e50'},text);
+ add('rect',{width:1000,height,fill:'white'});
+ if(!items.length){label(15,36,'无匹配条目');return}
+ const scale=485/Math.max(1,...items.map(r=>r.fold));
+ label(10,24,'条目');label(310,24,'富集倍数');label(910,24,'命中数');
+ items.forEach((r,i)=>{
+  const y=i*31+48;
+  const name=label(10,y,r.name.length>21?r.name.slice(0,20)+'…':r.name);
+  const title=document.createElementNS(plot.namespaceURI,'title');title.textContent=r.name;name.append(title);
+  add('rect',{x:310,y:y-14,width:r.fold*scale,height:18,rx:3,fill:'#168176'});
+  label(317+r.fold*scale,y,pretty(r.fold)+'×');label(920,y,r.hits);
+ });
+ add('path',{d:'M'+(310+scale)+' 29V'+(height-24),stroke:'#9f522b','stroke-dasharray':'4 3'});
+}
+function render(){
+ const valid=$('q').validity.valid&&$('min').validity.valid;
+ $('error').textContent=valid?'':'校正值须在 0 到 1 之间，命中数须是非负整数。';
+ const search=$('query').value.trim().toLowerCase();
+ filtered=valid?records.filter(r=>r.q<=$('q').valueAsNumber&&r.hits>=$('min').valueAsNumber&&(!search||r.name.toLowerCase().includes(search)||r.label.toLowerCase().includes(search)||r.members.some(x=>x.toLowerCase().includes(search)))):[];
+ const key=$('sort').value;
+ if(key!=='p')filtered.sort((a,b)=>b[key]-a[key]||a.p-b.p);
+ $('summary').textContent=filtered.length+' 个匹配条目';
+ $('svg').disabled=$('save').disabled=!filtered.length;
+ page=0;table();draw();
+}
+$('prev').onclick=()=>{page--;table()};$('next').onclick=()=>{page++;table()};
+for(const k of ['query','q','min','sort'])$(k).oninput=render;
+$('reset').onclick=()=>{$('query').value='';$('min').value=0;$('q').value=1;$('sort').value='p';render()};
+function download(name,body,type){
+ const a=document.createElement('a');a.download=name;a.href=URL.createObjectURL(new Blob([body],{type}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+}
+$('svg').onclick=()=>download('enrichment.svg',new XMLSerializer().serializeToString($('plot')),'image/svg+xml');
+$('save').onclick=()=>{
+ const rows=[['term','label','universe','selected','size','hits','p','p_bh','fold'],...filtered.map(r=>[r.name,r.label,N,n,r.size,r.hits,r.p,r.q,r.fold])];
+ const field=x=>'"'+String(x).replaceAll('"','""')+'"';
+ download('filtered.tsv',rows.map(r=>r.map(field).join('\t')).join('\n')+'\n','text/tab-separated-values');
+};
+render();
+</script></html>

@@ -9,6 +9,11 @@ def native(tool, args, inputs, outputs):
         inputs.extend(args.input)
         outputs.append(args.output)
         return
+    from oggi.plugins import rust_suite
+    if tool in rust_suite.TOOLS:
+        inputs.extend(rust_suite.sources(args))
+        outputs.append(args.output)
+        return
     if tool == "research":
         from ..research.command import validate
         validate(args)

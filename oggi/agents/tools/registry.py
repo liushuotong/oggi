@@ -6,6 +6,7 @@ from pathlib import Path
 
 import oggi
 from . import member_identification, motifs, phylogeny, synteny
+from oggi.plugins.rust_suite import TOOLS as RUST_TOOLS
 from .member_identification import blast
 
 # Each entry pairs native oggi subcommands with standalone programs for that task.
@@ -19,6 +20,7 @@ GROUPS = {
     "Orthology": (("orthofinder",), {}),
     "Synteny": (("subcoli", "wgdi", "mcscanx"), synteny.EXTERNAL),
     "Phylogeny": (("busco", "species-tree"), phylogeny.EXTERNAL),
+    "Rust file utilities": ((*RUST_TOOLS, "excel-to-tab", "batch-sub"), {}),
     "Motif analysis": ((), motifs.EXTERNAL),
 }
 EXTERNAL = {tool: spec for _, external in GROUPS.values() for tool, spec in external.items()}
@@ -52,6 +54,9 @@ def command(tool, args):
 
 
 def describe(tool):
+    if tool.startswith("tbtools:"):
+        from oggi.plugins.tbtools_map import describe as lookup
+        return lookup(tool.partition(":")[2])
     if tool.startswith("plant-family:"):
         from oggi.plugins.genome_library import preview
         return preview(tool.partition(":")[2])

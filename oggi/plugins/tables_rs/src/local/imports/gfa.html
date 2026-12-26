@@ -1,0 +1,108 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OGGI · GFA 组装图</title>
+<style>
+*{box-sizing:border-box}body{margin:3% auto;width:94%;max-width:1440px;background:#f3f6f7;color:#193647;font:15px system-ui}header,nav,main{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:26px}small,#stats{color:#406477}button,input,select{font:inherit;color:inherit;border:1px solid #c5d4da;border-radius:6px;padding:8px;background:white}button,select{cursor:pointer}button:hover{background:#e2f2f0}main{align-items:stretch;margin:16px 0}svg,aside{background:white;border-radius:12px}svg{flex:3;min-width:65%;height:65vh;touch-action:none}aside{flex:1;min-width:245px;overflow:auto;padding:18px;max-height:65vh}aside button{display:block;width:100%;margin:6px 0;text-align:left;overflow-wrap:anywhere}h3{overflow-wrap:anywhere}g{cursor:grab}text{font:13px system-ui;pointer-events:none}path{fill:none;stroke-width:2}#download{background:#146a67;color:white;margin-left:auto}footer{line-height:1.9;color:#496578}
+</style>
+<header><h1>OGGI　<span style="font-weight:400">组装图浏览</span></h1><b id="stats"></b></header>
+<nav><select aria-label="连通分量" id="group"></select><input id="query" placeholder="分段 ID" list="ids"><datalist id="ids"></datalist><button id="find">定位</button><button id="reset">重置布局</button><button id="download">导出 SVG</button></nav>
+<section id="topology" hidden style="margin-top:16px;padding:14px;background:white;border-radius:10px">
+<b id="rank"></b>　<select id="cuts" aria-label="定位割点"></select> <select id="bridges" aria-label="定位桥边"></select>
+<div style="margin-top:8px;color:#406477">紫框为割点，虚线为桥边。只统计无向 L 连接，平行边与自环分别计数。独立环数不代表实际环状序列数。</div></section>
+<main><svg xmlns="http://www.w3.org/2000/svg" id="map" aria-label="当前连通分量"></svg><aside id="info"></aside></main>
+<footer>左端为起点，右端为终点。青色连接同向分段，橙色连接反向分段。单击查看方向和重叠，拖动分段调整位置，滚轮缩放。<br>每次显示一个连通分量。节点宽度与距离不表示长度。<span id="note"></span></footer>
+<script>
+const audit=null;
+const [nodes,edges,total,ignored]=__GRAPH__, $=id=>document.getElementById(id), map=$('map'), group=$('group');
+$('stats').textContent=nodes.length+' 个分段　'+edges.length+' 条连接　'+total+' 个连通分量';
+$('note').textContent='已略过 '+ignored+' 条路径、跳跃或包含记录。';
+const sets=Array.from({length:total},()=>[]);
+nodes.forEach(([name,,,c],i)=>{sets[c-1].push(i);$('ids').append(new Option(name,name))});
+sets.forEach((a,i)=>group.add(new Option('分量 '+(i+1)+' · '+a.length+' 段',i)));
+let pos,paths,boxes,drag,selected,width,height;
+function el(tag,parent,attrs){
+ const item=document.createElementNS(map.namespaceURI,tag);
+ for(const [key,v] of Object.entries(attrs))item.setAttribute(key,v);
+ parent.append(item);return item
+}
+function place(i){
+ const [x,y]=pos[i];boxes[i].setAttribute('transform','translate('+x+' '+y+')');
+}
+function route([p,a,x,b,y,k]){
+ const [u,v]=pos[a],[w,h]=pos[b],left=u+(x==='+'?52:-52),right=w+(y==='+'?-52:52);
+ const bend=42+k*20;
+ const d=a===b?'M'+left+' '+v+' C'+(left+80)+' '+(v-bend*3)+' '+(right-80)+' '+(h-bend*3)+' '+right+' '+h:
+ 'M'+left+' '+v+' C'+(left+(x==='+'?bend:-bend))+' '+(v-bend)+' '+(right+(y==='+'?-bend:bend))+' '+(h-bend)+' '+right+' '+h;
+ p.setAttribute('d',d)
+}
+function select(i){
+ if(selected!==undefined&&boxes[selected])boxes[selected].firstChild.setAttribute('fill','#e1f2f2');
+ selected=i;boxes[i].firstChild.setAttribute('fill','#ffdf93');
+ const [name,len,degree,c]=nodes[i],info=$('info');info.replaceChildren();
+ const title=document.createElement('h3');title.textContent=name;info.append(title,'长度 '+(len===null?'未知':len+' bp')+' · 度数 '+degree+' · 分量 '+c);
+ if(audit){const p=document.createElement('p');p.textContent=(audit.parts[i]>1?'割点':'非割点')+' · 移除后本分量剩 '+audit.parts[i]+' 部分';info.append(p)}
+ for(const [a,x,b,y,o] of edges)if(a===i||b===i){
+ const btn=document.createElement('button');btn.textContent=nodes[a][0]+x+' → '+nodes[b][0]+y+'　'+o;
+ btn.onclick=()=>focusNode(a===i?b:a);info.append(btn)
+ }
+}
+function showTopology(c,ids){
+ const [size,n,points,links,rank]=audit.groups[c];
+ $('topology').hidden=false;
+ $('rank').textContent='分量 '+(c+1)+'　独立环数 '+rank;
+ const cuts=$('cuts'),bridges=$('bridges');
+ cuts.replaceChildren(new Option('割点 '+points,''));
+ bridges.replaceChildren(new Option('桥边 '+links,''));
+ for(const i of ids)if(audit.parts[i]>1)cuts.add(new Option(nodes[i][0]+' · '+audit.parts[i]+' 部分',i));
+ edges.forEach(([a,x,b,y],i)=>{
+   const k=audit.bridges[i];
+   if(k&&nodes[a][3]===c+1)bridges.add(new Option('#'+(i+1)+' '+nodes[a][0]+x+' → '+nodes[b][0]+y+' · '+Math.min(k,size-k)+' / '+Math.max(k,size-k),i))
+ });
+ cuts.disabled=!points;bridges.disabled=!links;
+ cuts.onchange=()=>{if(cuts.value!==''){bridges.value='';focusNode(+cuts.value)}};
+ bridges.onchange=()=>{if(bridges.value!==''){
+   const e=+bridges.value,[a,,b]=edges[e];cuts.value='';select(a);
+   const [x,y]=pos[a],[u,v]=pos[b];
+   map.setAttribute('viewBox',[Math.min(x,u)-150,Math.min(y,v)-130,Math.abs(x-u)+300,Math.abs(y-v)+250].join(' '));
+   $('info').prepend('桥边 #'+(e+1)+' · '+nodes[a][0]+' → '+nodes[b][0]);
+ }};
+}
+function draw(){
+ map.replaceChildren();pos={};paths=[];boxes={};drag=null;
+ const ids=sets[+group.value],cols=Math.ceil(Math.sqrt(ids.length*1.4)),rows=Math.ceil(ids.length/cols);
+ if(audit)showTopology(+group.value,ids);
+ width=Math.max(650,cols*185+80);height=Math.max(420,rows*155+130);
+ map.setAttribute('viewBox','0 0 '+width+' '+height);
+ const multi=new Map();
+ for(const [idx,[a,x,b,y,o]] of edges.entries())if(nodes[a][3]===+group.value+1){
+ const key=[a,x,b,y].join(','),k=multi.get(key)||0;multi.set(key,k+1);
+ const p=el('path',map,{stroke:x===y?'#16877e':'#ca612d',fill:'none','stroke-width':2});
+ if(audit&&audit.bridges[idx]){p.setAttribute('stroke-dasharray','7 4');p.setAttribute('data-bridge',idx+1)}
+ el('title',p,{}).textContent=nodes[a][0]+x+' → '+nodes[b][0]+y+' '+o;paths.push([p,a,x,b,y,k])
+ }
+ ids.forEach((i,j)=>{
+ pos[i]=[width*(j%cols+0.5)/cols,65+(height-65)*(Math.floor(j/cols)+0.5)/rows];
+ const g=boxes[i]=el('g',map,{});place(i);
+ el('rect',g,{x:-52,y:-17,rx:10,width:104,height:34,fill:'#e1f2f2',stroke:'#216375'});
+ if(audit&&audit.parts[i]>1){g.firstChild.setAttribute('stroke','#7738ac');g.firstChild.setAttribute('stroke-width','4');g.setAttribute('data-cut',i)}
+ el('text',g,{'text-anchor':'middle',y:5,'font-size':13}).textContent=nodes[i][0].length>12?nodes[i][0].slice(0,10)+'…':nodes[i][0];
+ el('title',g,{}).textContent=nodes[i][0];
+ g.onpointerdown=e=>{select(i);drag=i;map.setPointerCapture(e.pointerId)}
+ });
+ paths.forEach(route);select(ids[0])
+}
+function focusNode(i){
+ if(+group.value!==nodes[i][3]-1){group.value=nodes[i][3]-1;draw()}
+ select(i);const [x,y]=pos[i];map.setAttribute('viewBox',[x-325,y-210,650,420].join(' '))
+}
+function point(e){return new DOMPoint(e.clientX,e.clientY).matrixTransform(map.getScreenCTM().inverse())}
+map.onpointermove=e=>{if(drag==null)return;const p=point(e);pos[drag]=[p.x,p.y];place(drag);for(const r of paths)if(r[1]===drag||r[3]===drag)route(r)};
+map.onlostpointercapture=map.onpointerup=map.onpointercancel=()=>drag=null;
+map.onwheel=e=>{e.preventDefault();const p=point(e),v=map.viewBox.baseVal,s=e.deltaY>0?1.2:1/1.2;
+ if(v.width*s>width*3||v.width*s<120)return;
+ map.setAttribute('viewBox',[p.x+(v.x-p.x)*s,p.y+(v.y-p.y)*s,v.width*s,v.height*s].join(' '))};
+group.onchange=$('reset').onclick=draw;
+$('find').onclick=()=>{const i=nodes.findIndex(n=>n[0]===$('query').value);if(i<0){$('info').textContent='未找到分段';return}focusNode(i)};
+$('query').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
+$('download').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(map)],{type:'image/svg+xml'}));a.download='component-'+(+group.value+1)+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)};
+draw()
+</script></html>

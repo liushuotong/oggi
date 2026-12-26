@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>仪器质检对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:4vw;max-width:1400px;font:15px/1.65 system-ui;color:#19333f;background:#f4f7f8}h1{font-size:28px;margin:5px 0}header,section{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}small,a{color:#00675f;font-weight:650}p{color:#506573;max-width:76ch}div,select{background:white;border:1px solid #ccdadd;border-radius:10px;overflow:auto}select{padding:8px;color:inherit}section{margin:26px 0 12px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}th,td{padding:13px;border-bottom:1px solid #e0e8eb}th{background:#e3eeef}td span{margin-left:9px;font-size:12px;color:#536a72}td.warn,span.warn{color:#a33513;font-weight:650}tbody tr:hover{background:#f3f9f9}
+</style>
+<header><div style="border:0;background:none"><small>SANGER　/　ABIF</small><h1>仪器质检对照</h1></div><a href="triage.tsv" download>下载复核清单 ↓</a><a href="instrument.tsv" download>下载完整 TSV ↓</a></header>
+<p>前三项显示文件记录的指标和原有判定。Q20 复算统计质量分至少为 20 的位置。OGGI 复核独立使用本次设置，仪器判定不会改变复核结果。</p>
+<h2>自动复核清单</h2>
+<p>按不可读取、仪器 Fail、待复核、证据不足、未见异常排序。仪器 Check、Q20 数量不同或 OGGI 规则未通过都会提示复核。仅当三项仪器判定均为 Pass、记录完整、Q20 一致且 OGGI 规则通过时，才列为未见异常。判定分歧仅比较仪器标记与 OGGI 规则，不包含 Q20 数量对照。</p>
+<section><b id="overview"></b><label>复核类别　<select id="priority"><option value="open">需处理或补充记录</option><option value="all">全部</option><option value="unreadable">不可读取</option><option value="urgent">仪器 Fail</option><option value="review">待复核</option><option value="incomplete">证据不足</option><option value="clear">未见异常</option><option value="disagree">判定分歧</option></select></label></section>
+<div><table><thead><tr><th>样本</th><th>复核类别</th><th>原因</th><th>仪器</th><th>OGGI 复核</th><th>判定对照</th></tr></thead><tbody id="queue"></tbody></table></div>
+<h2>原始指标</h2>
+<section><b id="totals"></b><label>筛选　<select id="filter"><option value="all">全部样本</option><option value="different">Q20 数量不同</option><option value="flag">仪器标记 Fail 或 Check</option><option value="incomplete">记录不完整或不可用</option></select></label></section>
+<div><table><thead><tr><th>样本</th><th>连续读长</th><th>仪器 Q20</th><th>信号评分</th><th>Q20 复算</th><th>数量对照</th><th>记录状态</th><th>OGGI 复核</th></tr></thead><tbody></tbody></table></div>
+<p>— 表示未记录或不适用。字段无效表示类型、内容或存储位置异常。Q20 差异仅提示核对文件中的质量分版本和统计口径。</p>
+<script>
+const records=@ROWS@,filter=document.querySelector('#filter'),body=document.querySelector('tbody:not(#queue)')
+const names={invalid:'字段无效',abif:'完整',partial:'部分记录',not_recorded:'无仪器记录',qual:'QUAL',unreadable:'不可读取',invalid_fields:'含无效字段',match:'一致',different:'不同',unavailable:'—',readable:'可读取',review:'待复核',meets_rules:'符合规则',not_requested:'未启用'}
+const flag=r=>[r.crl_status,r.qv20_status,r.trace_status].some(s=>['Fail','Check'].includes(s))
+function draw(){
+ const rows=records.filter(r=>({all:true,different:r.comparison==='different',flag:flag(r),incomplete:r.source!=='abif'})[filter.value])
+ document.querySelector('#totals').textContent='显示 '+rows.length+' / '+records.length+' 份　·　Q20 数量不同 '+records.filter(r=>r.comparison==='different').length+' 份'
+ body.replaceChildren()
+ for(const r of rows){
+  const tr=body.insertRow()
+  function cell(value,status){const c=tr.insertCell();c.textContent=names[value]??(value==null||value===''?'—':value)
+   if(['different','invalid','invalid_fields','review'].includes(value))c.className='warn'
+   if(status){const s=document.createElement('span');s.textContent=names[status]||status;if(status!=='Pass')s.className='warn';c.append(s)}}
+  cell(r.sample);cell(r.crl,r.crl_status);cell(r.qv20,r.qv20_status);cell(r.trace_score,r.trace_status);cell(r.counted_q20);cell(r.comparison);cell(r.source);cell(r.oggi)
+ }
+}
+filter.onchange=draw;draw()
+const queue=@QUEUE@,priority=document.querySelector('#priority')
+const labels={...names,urgent:'仪器 Fail',incomplete:'证据不足',clear:'未见异常',unknown:'无法判断',pass:'Pass',check:'Check',fail:'Fail',agree:'一致',disagree:'分歧',not_comparable:'无法比较',no_rules:'未启用质量规则',oggi_review:'OGGI 提示复核',q20_mismatch:'Q20 数量不同',crl_fail:'连续读长 Fail',qv20_fail:'Q20 Fail',trace_fail:'信号评分 Fail',crl_check:'连续读长 Check',qv20_check:'Q20 Check',trace_check:'信号评分 Check'}
+function showQueue(){
+ const key=priority.value, rows=queue.filter(r=>key==='all'||(key==='open'&&r.priority!=='clear')||r.priority===key||r.agreement===key)
+ document.querySelector('#overview').textContent='显示 '+rows.length+' / '+queue.length+' 份　·　判定分歧 '+queue.filter(r=>r.agreement==='disagree').length+' 份'
+ const table=document.querySelector('#queue');table.replaceChildren()
+ for(const r of rows){
+  const tr=table.insertRow()
+  for(const value of [r.sample,r.priority,r.reasons,r.instrument,r.oggi,r.agreement]){
+   const c=tr.insertCell()
+   c.textContent=value?value.split(',').map(v=>labels[v]??v).join('、'):'—'
+   if(['urgent','review','disagree','unreadable'].includes(value))c.className='warn'
+  }
+ }
+}
+priority.onchange=showQueue;showQueue()
+</script></html>

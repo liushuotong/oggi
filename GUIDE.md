@@ -1,5 +1,9 @@
 # oggi user guide
 
+For the Rust preview, see [store tools and their file contracts](docs/tbtools-store-ports.md).
+Run `oggi tbtools-map --manifest '#35'` to look up an entry and its parameter preset.
+The existing Java bridge is a separate legacy path.
+
 Starting with 3.0.0, `oggi species-tree` defaults to per-marker protein or
 CDS gene trees summarized with ASTRAL-IV. Read the
 [v3 migration notes](#upgrading-from-v200) for output paths and the

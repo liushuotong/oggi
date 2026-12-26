@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file: data:">
+<title>Sanger · 批量质量检查</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,sans-serif;color:#183741;background:#f2f6f5}main{max-width:1250px;margin:auto;padding:4vw 3vw}
+header,.toolbar,nav{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}small,p,label{color:#536d74}h1{font-size:clamp(24px,3vw,35px);margin:3px 0 14px}small{letter-spacing:2px;font-weight:700;color:#087567}
+a{color:#006e64;text-underline-offset:4px}section,#metrics{background:white;border-radius:14px;border:1px solid #d8e3e1;overflow:auto}
+#metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));margin:18px 0 24px;padding:8px}
+#metrics div{padding:12px 18px;color:#557078}strong{display:block;color:#153e47;font-size:25px;font-weight:600}
+.toolbar{padding:18px}button{cursor:pointer}#reviewInfo{color:#794619}button,input,select{background:white;color:inherit;font:inherit;padding:8px;border-radius:6px;border:1px solid #b5c9c7;max-width:100%}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:14px;border-top:1px solid #e2ebe9}th{background:#f5f9f8;font-size:13px;color:#4b646b}
+td:first-child,th:first-child{text-align:left}td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:160px;max-width:255px}td b{display:block;color:#557078;font-size:12px}tbody tr:hover{background:#f3fbfa}
+meter{display:block;width:100%;min-width:88px;accent-color:#00796b}#empty{padding:24px;text-align:center}p{font-size:14px}#count{margin-left:auto}
+</style>
+<main>
+<header><div><small>SANGER　/　ABIF + QUAL</small><h1>批量质量检查</h1></div><nav><a href="samples.tsv" download>逐份统计 ↓</a><a href="summary.tsv" download>整批汇总 ↓</a></nav></header>
+<div id="metrics"></div>
+<p id="reviewInfo" hidden></p><section>
+<div class="toolbar"><input id="query" aria-label="搜索编号或文件名" placeholder="搜索编号或文件名"><label>排序 <select id="order"><option value="id">样本编号</option><option value="mean">平均 Q 从低到高</option><option value="pass">达标率从低到高</option><option value="run">连续达标从长到短</option></select></label><label id="choices" hidden>复核状态 <select id="scope"><option value="">全部</option><option value="review">待复核</option><option value="unreadable">无法读取</option><option value="meets_rules">符合规则</option><option value="readable">可读取</option></select></label><button id="export" hidden>导出当前列表 TSV</button><span id="count" role="status"></span></div>
+<table><thead><tr><th>样本</th><th>位置数</th><th>平均 Q</th><th>Q20 占比</th><th>Q30 占比</th><th id="threshold"></th><th>最长连续达标区间</th><th>报告</th></tr></thead><tbody></tbody></table>
+<div id="empty" hidden>没有匹配的文件</div>
+</section>
+<p>顶部统计只包含可读取的文件，平均 Q 按位置数加权。区间从 1 开始，两端均包含。并列时取最早的区间。横线表示没有位置达到阈值。</p>
+</main>
+<script type="application/json" id="data">@DATA@</script>
+<script>
+const $=s=>document.querySelector(s),[q,traces,rows,ledger,minPct,minRun,compare,compared]=JSON.parse($('#data').textContent);
+function add(parent,tag,text){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+const pct=x=>(100*x).toFixed(1)+'%',sum=f=>rows.reduce((s,r)=>s+f(r),0),n=sum(r=>r[2]);
+for(const [k,v] of [['文件',rows.length],['位置总数',n.toLocaleString()],['平均 Q',(sum(r=>r[2]*r[3])/n).toFixed(2)],['Q20 占比',pct(sum(r=>r[4])/n)],['Q30 占比',pct(sum(r=>r[5])/n)],['Q ≥ '+q,pct(sum(r=>r[6])/n)]])add(add($('#metrics'),'div',k),'strong',v)
+$('#threshold').textContent='Q ≥ '+q;
+const paired=new Set(compared);
+if(compare){const link=add($('nav'),'a','两组质量对照 ↓');link.href='revision-summary.tsv';link.download='revision-summary.tsv'}
+const states={review:'待复核',unreadable:'无法读取',meets_rules:'符合规则',readable:'可读取'};
+const reasons={below_percent:'达标率不足',short_run:'连续长度不足',missing_trace:'信号不可用',invalid_quality:'无法解析质量分'};
+const records=new Map(rows.map(r=>[r[0],r]));
+const info=new Map(ledger.map(r=>[r[0],r]));
+const all=ledger.length?ledger.map(([id,name])=>records.get(id)||[id,name]):rows;
+if(ledger.length){
+ $('#choices').hidden=$('#reviewInfo').hidden=$('#export').hidden=false;
+ $('#reviewInfo').textContent='共 '+all.length+' 份，无法读取 '+(all.length-rows.length)+' 份，待复核 '+ledger.filter(r=>r[2]==='review').length+' 份。最低达标率 '+(minPct?minPct+'%':'未设置')+'，最短连续长度 '+(minRun||'未设置')+'。仅按本次设置标记。';
+ for(const opt of $('#scope').options)if(opt.value)opt.disabled=!ledger.some(r=>r[2]===opt.value);
+}
+function download(list){
+ const lines=[['sample','file','status','reasons','cutoff','min_percent','min_run','positions','passing','longest_run','trace']];
+ for(const r of list){const [id,name,state,reason,trace]=info.get(r[0]);lines.push([id,name,state,reason,q,minPct,minRun,r[2],r[6],r[7],trace])}
+ const quote=x=>'"'+String(x??'').replaceAll('"','""')+'"';
+ const text=lines.map(r=>r.map(quote).join('\t')).join('\n')+'\n';
+ const a=document.createElement('a');a.download='review-filtered.tsv';a.href=URL.createObjectURL(new Blob([text],{type:'text/tab-separated-values;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+const keys={id:r=>Number(r[0].slice(1)),mean:r=>r[3],pass:r=>r[6]/r[2],run:r=>-r[7]};
+function show(){
+ const needle=$('#query').value.trim().toLowerCase(),key=keys[$('#order').value];
+ const scope=$('#scope').value;
+ const list=all.filter(r=>(!scope||info.get(r[0])?.[2]===scope)&&(r[0]+' '+r[1]).toLowerCase().includes(needle)).sort((a,b)=>$('#order').value==='id'?key(a)-key(b):a.length===2?Number(b.length!==2):b.length===2?-1:key(a)-key(b));
+ $('#export').disabled=!list.length;$('#export').onclick=()=>download(list);
+ $('#count').textContent=list.length+' / '+all.length+' 份';$('#empty').hidden=list.length>0;
+ const body=$('tbody');body.replaceChildren();
+ for(const [id,name,len,avg,q20,q30,passed,best,start,end] of list){
+  const tr=body.insertRow(),cell=tr.insertCell();add(cell,'b',id);cell.append(name);
+  const entry=info.get(id);
+  if(entry)add(cell,'b',[states[entry[2]],...entry[3].split(',').filter(Boolean).map(x=>reasons[x])].join(' · '));
+  if(len===undefined){const missing=tr.insertCell();missing.colSpan=7;missing.textContent='未计入汇总';continue}
+  for(const value of [len,avg.toFixed(2),pct(q20/len),pct(q30/len)])tr.insertCell().textContent=value;
+  const fraction=tr.insertCell();fraction.textContent=pct(passed/len);const bar=add(fraction,'meter','');bar.value=passed/len;bar.title=passed+' / '+len;
+  tr.insertCell().textContent=best?start+'–'+end+' ('+best+')':'—';
+  const tools=tr.insertCell();
+  for(const [label,file] of [['质量图','quality.svg'],['明细','quality.tsv'],...(paired.has(id)?[['峰位对照','revisions.tsv']]:[]),...(traces&&entry?.[4]!=='unavailable'?[['信号图','index.html']]:[])]){
+   tools.append('  ');const a=add(tools,'a',label);a.href=id+'/'+file;if(file.endsWith('tsv'))a.download=file==='quality.tsv'?id+'.tsv':id+'-'+file;
+  }
+ }
+}
+$('#scope').onchange=$('#order').onchange=$('#query').oninput=show;show()
+</script>
+</html>

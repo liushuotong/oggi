@@ -39,6 +39,8 @@ def _check_family(item, workspace, produced, upstream, errors):
 
 
 def inspect_plan(steps, workspace):
+    rust_files = set(tools.RUST_TOOLS) | {"excel-to-tab", "batch-sub", "table-join"}
+    protected_outputs = rust_files | {"figure", "family-counts", "compare-loci", "genome-library"}
     produced = {}
     output_directories = {}
     issues = []
@@ -48,7 +50,17 @@ def inspect_plan(steps, workspace):
         errors = []
         try:
             tools.command(item["tool"], item["args"])
-            if item["tool"] == "tbtools-plugin":
+            if item["tool"] in rust_files:
+                from oggi.plugins.rust_tables import backend
+                from oggi.plugins.rust_suite import check_programs
+                rust_args = parse(oggi.command_parser(item["tool"]), item["args"])
+                backend(rust_args)
+                if hasattr(rust_args,"utility"):
+                    check_programs(rust_args)
+                for name in item["inputs"] + item["outputs"]:
+                    if not (workspace / name).resolve().is_relative_to(workspace.resolve()):
+                        errors.append(f"Input and output files must be inside the workspace: {name}")
+            elif item["tool"] == "tbtools-plugin":
                 from oggi.plugins.tbtools_plugins import prepare
                 prepare(parse(oggi.command_parser("tbtools-plugin"), item["args"]), workspace)
             elif item["tool"] in ("identify", "subcoli"):
@@ -104,7 +116,7 @@ def inspect_plan(steps, workspace):
                 errors.append(f"Output already exists or is produced by an earlier step: {stdout}")
         for name in item["outputs"] + ([stdout] if stdout else []):
             path = (workspace / name).resolve()
-            if name != stdout and item["tool"] in ("figure", "family-counts", "compare-loci", "genome-library"):
+            if name != stdout and item["tool"] in protected_outputs:
                 if path.exists() or path in produced:
                     errors.append(f"Output already exists or is produced by an earlier step: {name}")
             produced[path] = number

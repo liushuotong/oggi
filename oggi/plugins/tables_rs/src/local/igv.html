@@ -1,0 +1,96 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src blob: data:; img-src blob: data:; font-src data:; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>OGGI · IGV 区间浏览</title>
+<style>
+body{background:#f4f7f6;color:#173941;margin:0;font:15px/1.55 system-ui,sans-serif}
+main{max-width:1480px;margin:auto;padding:28px 4%}header{color:#047769;letter-spacing:.12em;font-weight:bold;border-bottom:1px solid #bdd7d2;padding-bottom:12px}
+h1{margin:24px 0 4px;font-size:28px}p{margin:6px 0 18px}#viewer{background:white;border:1px solid #d3dfdc;border-radius:10px;padding:14px 10px;min-height:180px;overflow:auto}
+section{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0}
+section input,section button,section select,#list button{font:inherit;border-radius:6px;padding:7px 12px;background:white;border:1px solid #abcac3;color:inherit}
+section button,#list button{cursor:pointer;color:white;background:#04695c;border:none}
+section button:disabled{opacity:.4}#list{max-height:320px;overflow:auto}
+table{background:white;border-collapse:collapse;width:100%;text-align:left}th,td{padding:8px 14px;border-bottom:1px solid #e1ecea;overflow-wrap:anywhere}th{position:sticky;top:0;background:#e6efec}
+#status{font-weight:600;color:#00695d}
+</style>
+<main><header>OGGI　 /　 IGV.JS 3.8.10　 ·　 离线</header>
+<h1>区间浏览</h1><p>每条染色体的显示范围截至输入区间的最大终点，未加载参考序列。坐标栏从 1 开始，表格保留 BED 的零起点、右端不含格式。</p>
+<section><span id="status" role="status">正在加载…</span><button id="reset" disabled>回到首条染色体</button><button id="save" disabled>导出当前 SVG</button></section>
+<div id="viewer"></div>
+<section><label>叠加本地 BED <input id="overlay" type="file" accept=".bed,.tsv,.txt" disabled></label><span id="message" role="status">附加轨道须在主轨道范围内，刷新后清除。</span></section>
+<section><label>区间名称 <input type="search" id="query" placeholder="输入名称筛选"></label><select id="chrom" aria-label="筛选染色体"><option value="">全部染色体</option></select><span id="count"></span><button id="previous">上一页</button><button id="next">下一页</button></section>
+<div id="list"><table><thead><tr><th>名称</th><th>染色体</th><th>起点</th><th>终点</th><th>方向</th><th>查看</th></tr></thead><tbody></tbody></table></div>
+</main>
+<script type="application/json" id="data">@DATA@</script>
+<script>@LIBRARY@</script>
+<script>
+(async()=>{
+ const $=s=>document.querySelector(s),{sizes,rows}=JSON.parse($('#data').textContent)
+ const first=rows[0][0],names=Object.keys(sizes)
+ const url=URL.createObjectURL(new Blob([names.map(n=>n+'\t'+sizes[n]).join('\n')+'\n'],{type:'text/plain'}))
+ const feature=([chr,start,end,id,strand])=>({chr,start,end,name:id.replaceAll('<','＜').replaceAll('>','＞').replaceAll('&','＆'),strand:strand==='+'||strand==='-'?strand:undefined})
+ const features=rows.map(feature)
+ const browser=await igv.createBrowser($('#viewer'),{
+   search:false,loadDefaultGenomes:false,showSequence:false,showIdeogram:false,showSVGButton:false,
+   reference:{id:'OGGI_local',name:'BED',format:'chromsizes',url,wholeGenomeView:false,showIdeogram:false},
+   locus:first,minimumBases:1,
+   tracks:[{type:'annotation',format:'bed',name:'BED',features,displayMode:'EXPANDED',color:'#047668',height:135,autoHeight:false}]
+ })
+ $('#status').textContent=names.length+' 条染色体 · '+rows.length+' 个区间'
+ $('#save').disabled=$('#reset').disabled=false
+ const overlay=$('#overlay')
+ overlay.disabled=false
+ let track=1
+ overlay.onchange=async()=>{
+   const file=overlay.files[0]
+   if(!file)return
+   overlay.disabled=true
+   try{
+     const extra=[]
+     for(const [index,line] of (await file.text()).split(/\r?\n/).entries()){
+       if(!line.trim()||line.startsWith('#'))continue
+       const [chr,a,b,id,,strand]=line.split('\t')
+       if(!Object.hasOwn(sizes,chr)||!/^\d+$/.test(a)||!/^\d+$/.test(b)||Number(a)>=Number(b)||Number(b)>sizes[chr]){
+         throw Error('第 '+(index+1)+' 行的区间无效或超出主轨道范围')
+       }
+       extra.push(feature([chr,Number(a),Number(b),id||chr+':'+a+'-'+b,strand]))
+     }
+     if(!extra.length)throw Error('没有可显示的区间')
+     const name='BED '+(track+1)
+     await browser.loadTrack({type:'annotation',format:'bed',features:extra,name,color:'#914820',displayMode:'EXPANDED',height:100})
+     track++
+     $('#message').textContent=name+' · '+file.name+' · '+extra.length+' 个区间（下表仅筛选主轨道）'
+   }catch(e){$('#message').textContent=e.message}
+   finally{overlay.value='';overlay.disabled=false}
+ }
+ $('#reset').onclick=()=>browser.search(first)
+ $('#save').onclick=()=>{
+   const a=document.createElement('a')
+   a.href=URL.createObjectURL(new Blob([browser.toSVG()],{type:'image/svg+xml'}))
+   a.download='intervals.svg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+ }
+ for(const n of names)$('#chrom').add(new Option(n,n))
+ let offset=0
+ function render(){
+   const q=$('#query').value.trim().toLowerCase(),group=$('#chrom').value
+   const chosen=rows.filter(([chr,,,id])=>(!group||chr===group)&&id.toLowerCase().includes(q))
+   $('#count').textContent=chosen.length?(offset+1)+'–'+Math.min(chosen.length,offset+100)+' / '+chosen.length:'无匹配区间'
+   $('#previous').disabled=offset===0;$('#next').disabled=offset+100>=chosen.length
+   $('tbody').replaceChildren()
+   for(const [chr,start,end,id,strand] of chosen.slice(offset,offset+100)){
+     const row=$('tbody').insertRow()
+     for(const x of [id,chr,start,end,strand])row.insertCell().textContent=x
+     const button=document.createElement('button');button.textContent='定位'
+     button.onclick=()=>{
+       const pad=Math.ceil((end-start)/2)
+       browser.search(chr+':'+Math.max(1,start+1-pad)+'-'+Math.min(sizes[chr],end+pad))
+     }
+     row.insertCell().append(button)
+   }
+   $('#list').scrollTop=0
+ }
+ $('#previous').onclick=()=>{offset-=100;render()};$('#next').onclick=()=>{offset+=100;render()}
+ $('#query').oninput=$('#chrom').onchange=()=>{offset=0;render()}
+ render()
+})().catch(e=>{document.querySelector('#status').textContent='无法载入 IGV · '+e.message;console.error(e)})
+</script></html>

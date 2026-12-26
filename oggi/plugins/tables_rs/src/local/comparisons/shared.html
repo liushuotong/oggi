@@ -1,0 +1,159 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OGGI · 多组共同覆盖</title>
+<style>
+body{font:15px/1.55 system-ui;background:#f3f6f5;color:#183847;margin:3% auto;width:94%;max-width:1200px}
+nav,header,section,#groups{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+nav a:first-child,header h1{margin-right:auto}a{color:#12655e}
+main,aside{background:white;border:1px solid #d2e1de;border-radius:14px;padding:20px;margin-bottom:16px;overflow-wrap:anywhere}
+button,input,select{font:inherit;accent-color:#10746e;border-radius:6px;max-width:100%;background:white;padding:6px;color:inherit;border:1px solid #becfce}
+button{cursor:pointer}#save{color:white;background:#12655e;padding:8px 15px}
+#groups label{background:#eff5f5;padding:5px 10px;border-radius:6px}
+strong{font-size:22px;color:#12655e}#missing{color:#965009}#hint{min-height:24px}
+canvas{width:100%;display:block;margin-top:18px}small{color:#526a73}
+#pairs h2{margin:0 auto 0 0;font-size:19px}#pairWrap{max-height:440px;overflow:auto;margin:14px 0}
+#pairs table{border-spacing:4px;font-variant-numeric:tabular-nums;min-width:56%}
+#pairs th{padding:5px 9px;background:#f3f6f5;max-width:160px;position:sticky;left:0;z-index:1}
+#pairs thead th{top:0;z-index:2}#pairs td{text-align:center;color:#789090}
+#pairs td button{border:0;width:100%;min-width:82px;padding:10px}
+#pairs td button[aria-pressed=true]{outline:2px solid #122f44;outline-offset:1px}
+#pairInfo{border-left:4px solid #08736b;background:#f1f8f7;padding:14px;margin:12px 0}
+#pairInfo b{color:#075b55}#applyPair{background:#12655e;color:white;margin-left:auto;padding:8px 16px}
+</style>
+<nav><a href="index.html">← 两两比较</a><a href="shared-groups.tsv">组别</a><a href="shared-depth.tsv">覆盖分布</a><a href="shared-intervals.tsv">完整区间表</a></nav>
+<header><h1>多组共同覆盖</h1><button id="save">导出达标区间 TSV</button></header>
+<aside><section><b id="ref"></b><span id="scope"></span></section><p id="missing"></p><div id="groups"></div>
+<p><label>至少 <input id="min" type="number" value="1" min="1"> 组覆盖</label>　<button id="all">要求全部选中组</button></p>
+<strong id="total"></strong><br><small>按全部参考分段汇总，导出时合并相邻达标区间。只统计坐标覆盖，不能据此判定同源关系或共线顺序。</small></aside>
+<main><section><label>查看分段　<select id="segment"></select></label><b id="local"></b></section>
+<canvas id="chart" aria-label="选中组的区间覆盖轨道"></canvas><p id="hint">在轨道上移动指针，查看该位置的覆盖组。</p>
+<small>横轴从左至右为参考坐标。深绿表示达到阈值，蓝色表示单组覆盖。表格使用零起点、右端不含的坐标。极短区间请以表格为准。</small></main>
+<aside id="pairs">
+<section><h2>参考坐标上的两两覆盖</h2><label>显示　<select id="measure"><option value="6">Jaccard 相似度</option><option value="4">共同覆盖 bp</option><option value="2">仅行组覆盖 bp</option></select></label><a href="shared-pairs.tsv" download>下载组对 TSV ↓</a></section>
+<small>矩阵包含与参考组有比较记录的全部组。相似度为共同覆盖除以并集，两个组均无覆盖时显示 —。点选单元格可查看两组明细。</small>
+<div id="pairWrap"><table aria-label="组对覆盖矩阵"><thead></thead><tbody></tbody></table></div>
+<section id="pairInfo"><div aria-live="polite"><b id="pairTitle"></b><div id="pairStats"></div><small id="pairDirection"></small></div><button id="applyPair">在上方查看两组交集 ↑</button></section>
+</aside>
+<script>
+const [reference,names,missing,segments,complete]=__SHARED__
+const el=id=>document.getElementById(id),pick=el('segment'),limit=el('min'),chart=el('chart')
+const fmt=n=>n.toLocaleString('en-US'),has=(mask,i)=>Math.floor(mask/2**i)%2===1
+el('ref').textContent='参考组 · '+reference
+el('scope').textContent=complete?'分母包含全部参考分段':'分母只含报告中出现的参考分段'
+el('missing').textContent=missing.length?'未提供与以下组的比较，已排除　'+missing.join('、'):''
+const boxes=names.map((name,i)=>{
+ const label=document.createElement('label'),box=document.createElement('input')
+ box.type='checkbox';box.checked=true;box.onchange=()=>{
+ if(!boxes.some(x=>x.checked))box.checked=true
+ refresh()}
+ label.append(box,document.createTextNode(' '+name));el('groups').append(label);return box
+})
+const options=document.createDocumentFragment()
+segments.forEach(([id],i)=>options.append(new Option(id,i)))
+pick.append(options)
+let active,threshold,output
+function refresh(){
+ active=names.map((_,i)=>i).filter(i=>boxes[i].checked)
+ limit.max=active.length;threshold=Math.min(active.length,Math.max(1,Math.floor(Number(limit.value)||1)));limit.value=threshold
+ let sum=0,total=0
+ output=segments.map(([id,len,runs])=>{
+  total+=len;const spans=[]
+  for(const [a,b,m] of runs){
+   let n=0;for(const i of active)if(has(m,i))n++
+   if(n<threshold)continue
+   sum+=b-a
+   if(spans.length&&spans.at(-1)[1]===a)spans.at(-1)[1]=b
+   else spans.push([a,b])
+  }
+  return spans
+ })
+ el('total').textContent=fmt(sum)+' / '+fmt(total)+' bp　'+(100*sum/total).toFixed(2)+'%'
+ draw()
+}
+const left=170,width=940
+function draw(){
+ const [,len,runs]=segments[pick.selectedIndex],spans=output[pick.selectedIndex]
+ const height=86+active.length*32
+ chart.width=1140*2;chart.height=height*2
+ const ctx=chart.getContext('2d');ctx.scale(2,2);ctx.font='15px system-ui'
+ const x=p=>left+p/len*width
+ function bar(y,a,b,color){ctx.fillStyle=color;ctx.fillRect(x(a),y,Math.max(.6,x(b)-x(a)),17)}
+ function row(y,label){ctx.fillStyle='#183847';ctx.fillText(label,0,y+14,156);bar(y,0,len,'#ebf0f2')}
+ row(10,'达标区间');let covered=0
+ for(const [a,b] of spans){bar(10,a,b,'#08736b');covered+=b-a}
+ active.forEach((i,j)=>{
+  const y=45+32*j;row(y,names[i])
+  for(const [a,b,m] of runs)if(has(m,i))bar(y,a,b,'#397cb4')
+ })
+ ctx.fillStyle='#435863';ctx.fillText('0',left,height-10);ctx.textAlign='right';ctx.fillText(fmt(len)+' bp',x(len),height-10)
+ el('local').textContent=fmt(covered)+' / '+fmt(len)+' bp'
+ el('hint').textContent='在轨道上移动指针，查看该位置的覆盖组。'
+}
+chart.onmousemove=e=>{
+ const [,len,runs]=segments[pick.selectedIndex]
+ const p=Math.floor(((e.clientX-chart.getBoundingClientRect().left)/chart.getBoundingClientRect().width*1140-left)/width*len)
+ if(p<0||p>=len)return
+ let lo=0,hi=runs.length
+ while(lo<hi){const mid=(lo+hi)>>1;if(runs[mid][1]<=p)lo=mid+1;else hi=mid}
+ const [a,b,m]=runs[lo]
+ el('hint').textContent='['+a+', '+b+')　'+(active.filter(i=>has(m,i)).map(i=>names[i]).join('、')||'无覆盖')
+}
+el('save').onclick=()=>{
+ const quote=s=>'"'+s.replaceAll('"','""')+'"'
+ const header='segment\tstart_0\tend_exclusive\tlength\n',rows=[header]
+ output.forEach((spans,i)=>{for(const [a,b] of spans)rows.push([quote(segments[i][0]),a,b,b-a].join('\t')+'\n')})
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(rows,{type:'text/tab-separated-values'}));a.download='shared-min-'+threshold+'.tsv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+el('all').onclick=()=>{limit.value=active.length;refresh()};limit.onchange=refresh;pick.onchange=draw;refresh()
+const pairRows=__PAIRS__
+if(!pairRows.length){el('pairs').hidden=true}
+else {
+ const cells=names.map(()=>[]),measure=el('measure'),buttons=[]
+ for(const row of pairRows){
+  const [i,j,l,r,...tail]=row
+  cells[i][j]=row;cells[j][i]=[j,i,r,l,...tail]
+ }
+ if(pairRows[0][7]!==null){
+  for(const [k,label] of [[7,'同向 bp'],[8,'反向 bp'],[9,'并列待定 bp']])measure.add(new Option(label,k))
+ }
+ const head=document.querySelector('#pairs thead').insertRow(),body=document.querySelector('#pairs tbody')
+ function header(row,s){const th=document.createElement('th');th.textContent=s;row.append(th)}
+ header(head,'行 / 列');names.forEach(n=>header(head,n))
+ let chosen=pairRows[0]
+ function selectPair(row){
+  chosen=row
+  const [i,j,l,r,b,u,score,same,opp,tie]=row
+  el('pairTitle').textContent=names[i]+' × '+names[j]+'　·　Jaccard '+(score===null?'—':(100*score).toFixed(2)+'%')
+  el('pairStats').textContent='共同 '+fmt(b)+' bp　并集 '+fmt(u)+' bp　仅 '+names[i]+' '+fmt(l)+' bp　仅 '+names[j]+' '+fmt(r)+' bp'
+  el('pairDirection').textContent=same===null?'按全部区块的覆盖并集计算，重复区间只计一次。':'共同覆盖中，同向 '+fmt(same)+' bp，反向 '+fmt(opp)+' bp，并列待定 '+fmt(tie)+' bp。任一组有并列最佳候选时，不计入同向或反向。'
+  for(const [btn,c] of buttons)btn.setAttribute('aria-pressed',String(c===row))
+ }
+ names.forEach((name,i)=>{
+  const tr=body.insertRow();header(tr,name)
+  names.forEach((other,j)=>{
+   const td=tr.insertCell()
+   if(i===j){td.textContent='·';return}
+   const btn=document.createElement('button'),row=cells[i][j]
+   btn.title=name+' × '+other;btn.onclick=()=>selectPair(row)
+   buttons.push([btn,row]);td.append(btn)
+  })
+ })
+ function paint(){
+  const k=+measure.value,maximum=k===6?1:Math.max(1,...buttons.map(([,r])=>r[k]))
+  for(const [btn,r] of buttons){
+   const v=r[k],ratio=v/maximum
+   btn.textContent=v===null?'—':k===6?(100*v).toFixed(1)+'%':fmt(v)
+   btn.style.background=v===null?'#edf0f2':'hsl(174 56% '+(94-67*ratio)+'%)'
+   btn.style.color=ratio>.68?'white':'#153940'
+   btn.setAttribute('aria-label',btn.title+' '+btn.textContent)
+  }
+ }
+ el('applyPair').onclick=()=>{
+  boxes.forEach((box,k)=>box.checked=k===chosen[0]||k===chosen[1])
+  limit.value=2;refresh()
+  const first=output.findIndex(spans=>spans.length)
+  if(first>=0){pick.selectedIndex=first;draw()}
+  el('total').scrollIntoView({block:'center'})
+ }
+ measure.onchange=paint;paint();selectPair(chosen)
+}
+</script></html>

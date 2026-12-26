@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>批量报告索引 · OGGI</title>
+<style>
+*{box-sizing:border-box}body{background:#f2f6f7;color:#183743;font:15px/1.6 system-ui;margin:0}main{max-width:1140px;margin:auto;padding:24px}
+nav,header{display:flex;align-items:center;flex-wrap:wrap;gap:14px}header{justify-content:space-between}
+small{letter-spacing:.12em;color:#22695f;font-weight:bold}h1{font-size:27px;margin:4px 0}p{color:#46636d}
+a{color:#00685f;text-underline-offset:4px}section,#totals div{background:white;padding:16px;border:1px solid #d9e6e9;border-radius:12px}
+#totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:18px 0}
+strong{display:block;font-size:25px;color:#086961}select,input{background:white;border:1px solid #b9ced0;color:inherit;border-radius:6px;padding:7px;font:inherit;max-width:100%}
+.scroll{overflow:auto;max-height:56vh;margin-top:15px}table{border-collapse:collapse;width:100%;text-align:right;font-variant-numeric:tabular-nums}
+th,td{white-space:nowrap;border-bottom:1px solid #dfebec;padding:10px}th{background:#e7f2f1;position:sticky;top:0}
+td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}tr:hover{background:#f6faf9}td:nth-child(2){max-width:320px;white-space:normal;overflow-wrap:anywhere}
+progress{width:85px;margin-left:10px;accent-color:#138178}
+</style>
+<main><header><div><small>OGGI　/　REPORTS</small><h1 id="title"></h1></div>
+<nav id="links"><a href="reports.tsv" download>文件汇总</a><a href="all-summary.tsv" download>来源统计</a><a href="all-coverage.tsv" download>覆盖明细</a></nav></header>
+<div id="totals"></div>
+<section><nav><input id="q" type="search" placeholder="搜索报告编号或文件名" aria-label="搜索报告">
+<select id="order" aria-label="排序"><option value="id">按报告编号</option><option value="matched">匹配数降序</option><option value="entries">条目数降序</option></select>
+<label><input type="checkbox" id="empty"> 仅看零匹配</label><span id="count"></span></nav>
+<div class="scroll"><table><thead><tr><th>报告<th>原文件<th>标识数<th>匹配标识<th>条目<th>位置<th>片段</tr></thead><tbody id="rows"></tbody></table></div></section>
+<p>点击编号打开单份报告。按文件分别统计，同名标识跨文件不合并。条目数按标识和来源累计。零匹配只说明当前视图中没有保留的匹配，不能证明原报告执行了所有来源的检查。</p></main>
+<script>
+const [view,data]=@DATA@,$=id=>document.getElementById(id)
+function add(p,tag,s){const x=document.createElement(tag);x.textContent=s;p.append(x);return x}
+$('title').textContent=({all:'全部来源',smart:'SMART 来源',ipr:'InterPro 关联'})[view]+' · 批量报告'
+function link(p,label,url){const a=add(p,'a',label);a.href=url;return a}
+if(view!=='all')link($('links'),'筛选记录','all-selection.tsv').download=''
+if(view==='ipr')link($('links'),'IPR 覆盖','all-ipr-coverage.tsv').download=''
+for(const [name,n] of [['报告数',data.length],['标识数合计',data.reduce((s,r)=>s+r[2],0)],['匹配标识合计',data.reduce((s,r)=>s+r[3],0)],['零匹配报告',data.filter(r=>!r[3]).length]])add(add($('totals'),'div',name),'strong',n)
+function draw(){
+ const q=$('q').value.toLowerCase(),mode=$('order').value
+ const rows=data.filter(([id,name,n,m])=>(!$('empty').checked||!m)&&(id+' '+name).toLowerCase().includes(q))
+ if(mode==='matched')rows.sort((a,b)=>b[3]-a[3])
+ if(mode==='entries')rows.sort((a,b)=>b[4][0]-a[4][0])
+ $('count').textContent=rows.length+' / '+data.length
+ $('rows').replaceChildren()
+ for(const [id,name,n,m,sums] of rows){
+  const tr=$('rows').insertRow()
+  link(tr.insertCell(),id,id+'/architecture.html')
+  tr.insertCell().textContent=name;tr.insertCell().textContent=n
+  const td=tr.insertCell();td.textContent=m
+  const bar=add(td,'progress','');bar.max=n||1;bar.value=m;bar.title=m+' / '+n
+  for(const x of sums)tr.insertCell().textContent=x
+ }
+}
+$('q').oninput=$('empty').onchange=$('order').onchange=draw;draw()
+</script></html>

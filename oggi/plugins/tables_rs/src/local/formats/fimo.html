@@ -1,0 +1,38 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OGGI · FIMO 报表核对</title>
+<style>
+body{font:15px system-ui;color:#18364a;background:#f3f6f8;margin:4% auto;width:94%;max-width:1240px}
+header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer{justify-content:space-between}
+h1{font-size:26px}p,small{color:#496271}section{background:white;border-radius:14px;padding:20px;margin:20px 0;overflow:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:12px 9px;border-bottom:1px solid #e5edf2;white-space:nowrap}
+td:first-child,th:first-child{text-align:left}input,button,select{padding:9px;border:1px solid #cbd8de;border-radius:7px;font:inherit;background:white;color:inherit}button{cursor:pointer}button:disabled{opacity:.45}
+.bar{display:inline-block;height:10px;background:#168379;margin-right:9px;border-radius:2px}.b{background:#536bb9}strong{color:#12766a}
+</style>
+<header><h1>OGGI　FIMO 报表核对</h1><strong id="total"></strong></header>
+<nav><input id="query" placeholder="搜索标识符" aria-label="标识符"><select id="scope" aria-label="来源"><option value="">全部来源</option><option value="both">两表都有</option><option value="A_only">仅 A</option><option value="B_only">仅 B</option></select>
+<select id="order" aria-label="排序"><option value="id">按标识符</option><option value="a">A 行数降序</option><option value="b">B 行数降序</option><option value="delta">行数差绝对值降序</option></select></nav>
+<section><table><thead id="head"></thead><tbody id="rows"></tbody></table><p id="empty">没有符合条件的记录</p></section>
+<footer><small>行数包含重复行。名称按原文去重。P 和 Q 显示原表最小值，缺失显示为 —。</small><nav><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></nav></footer>
+<p id="note">共用名称按同一标识符下的名称交集计算。差值为 B 行数减 A 行数。原始行数未按输入规模归一化。</p>
+<script>
+const [paired,data]=__DATA__,$=id=>document.getElementById(id);
+const columns=paired?['标识符','A 行数','B 行数','差值','A 名称','B 名称','共用名称','A P','B P','A Q','B Q']:['标识符','A 行数','A 名称','A P','A Q'];
+const h=$('head').insertRow();for(const title of columns){const th=document.createElement('th');th.textContent=title;h.append(th)}
+if(!paired){$('scope').hidden=$('note').hidden=true;$('order').length=2}
+let page=0;
+function draw(){
+ const term=$('query').value.trim().toLowerCase(),scope=$('scope').value,order=$('order').value;
+ const rows=data.filter(r=>r[0].toLowerCase().includes(term)&&(!scope||r[1]===scope));
+ const metric=r=>order==='a'?r[2]:order==='b'?r[3]:Math.abs(r[3]-r[2]);
+ if(order!=='id')rows.sort((x,y)=>metric(y)-metric(x));
+ const max=rows.reduce((n,r)=>Math.max(n,r[2],r[3]),1),pages=Math.max(1,Math.ceil(rows.length/30));
+ $('rows').replaceChildren();$('empty').hidden=rows.length>0;
+ for(const [id,,a,b,na,nb,shared,pa,pb,qa,qb] of rows.slice(page*30,page*30+30)){
+  const tr=$('rows').insertRow(),values=paired?[id,a,b,b-a,na,nb,shared,pa,pb,qa,qb]:[id,a,na,pa,qa];
+  values.forEach((v,i)=>{const cell=tr.insertCell();if(i===1||(paired&&i===2)){const bar=document.createElement('span');bar.className=i===1?'bar':'bar b';bar.style.width=(75*v/max)+'px';cell.append(bar)}cell.append(String(v??'—'))})
+ }
+ $('total').textContent=rows.length+' / '+data.length+' 个标识符';$('page').textContent=(page+1)+' / '+pages;$('prev').disabled=!page;$('next').disabled=page+1>=pages
+}
+for(const k of ['query','scope','order'])$(k).oninput=()=>{page=0;draw()};
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};draw()
+</script></html>

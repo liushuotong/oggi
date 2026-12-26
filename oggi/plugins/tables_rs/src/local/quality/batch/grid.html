@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>OGGI · 逐文件质量热图</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f6;color:#163943;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1280px,95%);margin:3% auto}header,nav,footer,.legend{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header,footer{justify-content:space-between}h1{font-size:27px;margin:6px 0}small,p,label{color:#45616b}a{color:#066663}
+section{padding:18px;background:#fff;border:1px solid #d7e5e3;border-radius:14px}
+button,input,select{font:inherit;border:1px solid #b4cacb;border-radius:7px;padding:7px;background:white;color:inherit}
+button{cursor:pointer}button:disabled{cursor:default;opacity:.48}input{width:130px}nav{margin-bottom:14px}
+.legend{font-size:13px;margin:12px 0}.scale{width:140px;height:12px;border-radius:4px;background:linear-gradient(90deg,#ad3d26,#f7d695,#e7f3ed,#0c786e)}
+.wrap{overflow:auto;max-height:62vh}table{border-spacing:3px;white-space:nowrap;width:100%;font-size:13px}
+th{background:white;position:sticky;top:0;z-index:1;padding:4px}th:first-child{left:0;text-align:left;z-index:2}tbody th{top:auto}
+td{min-width:50px;text-align:center;border-radius:4px;background:#eef1f2;color:#536b73}
+td button{display:block;border:0;background:transparent;width:100%;height:100%;padding:7px 3px;border-radius:4px}
+td button:focus,td button[aria-pressed=true]{outline:2px solid #153b4d;outline-offset:1px}
+#detail{margin:14px 0;padding:12px;background:#edf6f4;border-radius:8px;min-height:46px}footer{margin-top:12px}
+</style>
+<main><header><div><small>OGGI　/　ABIF + QUAL</small><h1>逐文件质量热图</h1></div><nav><a href="index.html">返回总览</a><a href="grid.tsv" download>下载全部分段统计</a></nav></header>
+<p id="summary"></p>
+<section>
+<nav>
+<label>样本 <input id="query" placeholder="例如 S0002"></label>
+<label>指标 <select id="metric"><option value="rate">达标率</option><option value="mean">平均 Q</option><option value="min">最低 Q</option></select></label>
+<label>排序 <select id="order"><option value="id">样本编号</option><option value="low">全文件达标率升序</option><option value="span">文件长度降序</option></select></label>
+<label>起始位置 <input type="number" id="start" min="1" value="1"></label>
+<button id="jump">定位</button></nav>
+<div class="legend"><span>0</span><span class="scale"></span><span id="high"></span><span>— 无此段　× 无法读取</span></div>
+<div class="wrap"><table><thead><tr id="labels"></tr></thead><tbody id="grid"></tbody></table></div>
+<div id="detail" aria-live="polite"></div>
+<footer><nav><button id="prev">上一组</button><span id="page"></span><button id="next">下一组</button></nav>
+<nav><button id="left">前 16 段</button><span id="range"></span><button id="right">后 16 段</button></nav></footer>
+</section><p>表头为各段起点，从 1 开始。短尾段按实测位置数计算。相同列仅表示相同文件内位置，不表示不同记录已对齐。点击色块查看详情，点击样本编号打开原质量图。</p></main>
+<script>
+const [width,cutoff,raw]=@GRID@,$=id=>document.getElementById(id)
+const rows=raw.map(([id,cells])=>{
+ let n=0,passed=0
+ for(const c of cells){n+=c[0];passed+=c[2]}
+ return {id,cells,n,rate:n?passed/n:2}
+})
+const length=Math.max(...rows.map(r=>r.n)),cols=Math.ceil(length/width)
+let page=0,first=0
+$('start').max=length
+$('summary').textContent=rows.length+' 份文件　·　'+rows.filter(r=>!r.n).length+' 份无法读取　·　每段 '+width+' 个位置　·　达标条件 Q ≥ '+cutoff
+function node(parent,tag,text){const el=document.createElement(tag);el.textContent=text;parent.append(el);return el}
+function draw(){
+ const q=$('query').value.trim().toUpperCase(),metric=$('metric').value
+ const list=rows.filter(r=>r.id.includes(q)),end=Math.min(cols,first+16)
+ if($('order').value==='low')list.sort((a,b)=>a.rate-b.rate)
+ if($('order').value==='span')list.sort((a,b)=>b.n-a.n)
+ const head=$('labels'),body=$('grid')
+ head.replaceChildren();body.replaceChildren()
+ node(head,'th','编号 / 长度')
+ for(let i=first;i<end;i++)node(head,'th',i*width+1)
+ $('detail').textContent=list.length?'选择任一色块查看分段统计。':'没有匹配的文件。'
+ $('high').textContent=metric==='rate'?'100%':'Q40 及以上'
+ for(const r of list.slice(page*24,page*24+24)){
+  const tr=body.insertRow(),th=node(tr,'th','')
+  if(r.n)node(th,'a',r.id).href=r.id+'/quality.svg'
+  else th.textContent=r.id
+  th.append(' / '+(r.n||'×'))
+  for(let i=first;i<end;i++){
+   const td=tr.insertCell(),c=r.cells[i]
+   if(!c){td.textContent=r.n?'—':'×';continue}
+   const [n,total,passed,min,max]=c,mean=total/n,rate=100*passed/n
+   const value=metric==='rate'?rate:metric==='mean'?mean:min
+   const f=Math.min(1,value/(metric==='rate'?100:40))
+   const palette=[[173,61,38],[247,214,149],[231,243,237],[12,120,110]]
+   const k=Math.min(2,Math.floor(f*3)),u=3*f-k
+   const color=palette[k].map((v,j)=>Math.round(v*(1-u)+palette[k+1][j]*u))
+   td.style.background='rgb('+color.join(',')+')'
+   td.style.color=color[0]*.299+color[1]*.587+color[2]*.114<136?'#fff':'#153746'
+   const button=node(td,'button',metric==='rate'?rate.toFixed(0)+'%':value.toFixed(metric==='mean'?1:0))
+   const text=r.id+'　位置 '+(i*width+1)+'–'+(i*width+n)+'　平均 Q '+mean.toFixed(2)+'　范围 '+min+'–'+max+'　达标 '+passed+' / '+n+'（'+rate.toFixed(2)+'%）'
+   button.title=text;button.setAttribute('aria-label',text);button.setAttribute('aria-pressed','false')
+   button.onclick=()=>{body.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed','false');button.setAttribute('aria-pressed','true');$('detail').textContent=text}
+  }
+ }
+ $('prev').disabled=!page;$('next').disabled=(page+1)*24>=list.length
+ $('page').textContent=(list.length?page+1:0)+' / '+Math.ceil(list.length/24)+' 组'
+ $('left').disabled=!first;$('right').disabled=end===cols
+ $('range').textContent=(first+1)+'–'+end+' / '+cols+' 段'
+ $('start').value=first*width+1
+}
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()}
+$('left').onclick=()=>{first=Math.max(first-16,0);draw()};$('right').onclick=()=>{first+=16;draw()}
+$('jump').onclick=()=>{if($('start').reportValidity()){first=Math.floor((Number($('start').value||1)-1)/width);draw()}}
+$('start').onkeydown=e=>{if(e.key==='Enter')$('jump').click()}
+$('metric').onchange=draw;$('order').onchange=$('query').oninput=()=>{page=0;draw()};draw()
+</script></html>

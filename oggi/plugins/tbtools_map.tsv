@@ -1,0 +1,108 @@
+原行	编号	插件	状态	Rust 命令	说明
+2	P00010	Plugin Creator	核心	form-builder	TSV (flag, label, default[, type, required, options]) + step for workflows / TXT (all or one #row per line) → HTML / ZIP / JSON · 可按行号清单或 all 批量导出表单包。按命令名或商店行号为已注册工具生成可导入 OGGI 的 JSON 表单，支持以逗号分隔多个工具生成连续工作流，也可按文件路径连接多个上游结果，或生成 HTML 预览和独立 Python/Tk 桌面包。导入后仍需预览及确认。
+4	P00030	Rserver	已接入	r-packages	TXT (one package per line) → TSV / ZIP · 查询 R 包版本，诊断工具运行环境与加载状态，可导出快照、离线核对依赖，或对比基线查看包变动和检查结果变化。可用 Rust 直接扫描 OGGI 管理的包目录，无需启动 R。可按工具和模式核对两套环境的依赖。
+6	P00080	Single Cell Sequencing Seurat Shiny	核心	cell-counts	TSV (id + numeric columns) → TSV / ZIP · 汇总计数，或用本机 Seurat 对已有矩阵进行质控、降维、聚类和交互浏览。
+7	P00090	WGCNA Shiny	核心	weighted-adjacency	TSV (id + numeric columns) → TSV / ZIP · 按行计算加权邻接矩阵，可导出拓扑重叠、候选幂、固定或动态剪枝和交互报告。
+8	P00170	Batch DEGs Analysis Tools	核心	count-contrast	TSV (id + samples) + TSV (sample, group) → ZIP (two-group or batch reports) · 默认导出两组均值，可选两组 DESeq2 或批量 DESeq2、edgeR 与交互报告。
+9	P00200	GO KEGG Enrichment Shiny	核心	set-enrichment	TSV / GAF 2.2 / KEGG LINK / GMT + TXT + TXT → TSV / ZIP · 读取本地 GO GAF、KEGG LINK、GMT 或两列表，计算超几何上尾及 BH 校正，可导出交互报告。
+10	P00300	Principal Component Analysis	核心	matrix-pca	TSV (id + numeric columns) → ZIP (scores, loadings, variance) · 行是样本，列是变量。居中后做 SVD。
+11	P00314	qPCRsum Shiny	核心	qpcr-summary	TSV / CSV / XLSX (long or wide) → TSV / HTML · 只汇总已计算的数值，按组和指标统计有效数、缺失数、均值、样本标准差和中位数。
+12	P00315	quickQrtPCR	核心	relative-expression	TSV (sample, group, metric, delta_ct) / TSV (metric, quantity or log10_quantity, ct) → ZIP (samples.tsv, groups.tsv) / ZIP (curves.tsv, observations.tsv, curves.svg) · relative 对比已归一化的 ΔCt 与参照组。curve 使用已有 quantity，log-curve 使用 log10_quantity，按指标拟合 Ct，导出效率、残差和图。
+13	P00350	Differential Gene Expression Analysis-DESeq2 Wrapper	核心	count-contrast	TSV (id + samples) + TSV (sample, group) → ZIP (two-group or batch reports) · 默认导出两组均值，可选两组 DESeq2 或批量 DESeq2、edgeR 与交互报告。
+14	P00513	RNAdiff	核心	volcano-plot	TSV (id, log2FoldChange, padj) → SVG / HTML / ZIP · 绘制已有差异结果，或按 ID 比较多组方向、交集与缺失情况。
+15	P00610	QTLseqR GUI Wrapper	核心	delta-view	TSV (chrom, position, delta) / QTLseqr TSV → SVG / ZIP · delta 绘制三列差值图。smooth 支持逐点平滑或网格插值。simulate 模拟置信界，qtlseq 按已有置信界汇总，estimate 估计 G′ 显著性，gprime 读取已有统计表。
+16	P00342	Simple GO GSEA Wrapper	核心	ranked-sets	TSV (item, score) + TSV (term, item) → TSV · 本地计算加权得分，不执行 GSEA 置换检验。
+17	P00620	MACS2 GUI Wrapper CallPeaks	核心	peak-summary	narrowPeak / broadPeak / BED6 / MACS2 BEDPE → TSV / ZIP · 默认汇总已有窄峰或宽峰。选择 BED6 或三列片段模式后调用本地 MACS2，需填写有效基因组大小。
+18	P00630	Simple Haplotype Caller(RanbowWinOnly)	部分	ranbow-eval	ranbow.single.eval / result.sing / ZIP → ZIP · 合并已有评估分片，核对候选得分及选中行，按分片统计匹配与不匹配次数。可对照两份评估，汇总差异并按标识核对选中记录。分片变化时可按重复标识分组比较出现次数。可重开合并包，核验分片归属并对照各分片的汇总变化。 可在 ZIP 内附加分片得分（单份评估）（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可另存报告核对表（分片总数与并列率（单份评估）），含 TSV 和 HTML。
+19	P00631	trimPolyA	核心	trim-polya	FASTA / FASTQ (.gz) → FASTA / FASTQ (.gz) / ZIP · 逐条修剪 FASTA 或 FASTQ 的末端 A，或起始 T。同步裁剪质量值。输出同格式文件或带逐条记录的 ZIP。
+20	P00639	Crispr Stitch	暂缓		仅保留目录元数据，需专项评估
+21	P00640	Sanger Sequencing Result Check Advanced	部分	abif-quality	AB1 / ABI / QUAL (.gz) / ZIP / OGGI quality ZIP → ZIP (TSV + SVG, optional HTML) · 仪器质检对照可自动汇总待复核原因、证据不足和判定分歧，保留原始结论。可对照仪器记录的连续读长、Q20 数量、信号评分和原有判定，单独核对 Q20 数量。单文件复核可直接对 AB1、ABI、QUAL 及其 gzip 文件应用批量规则、绘制热图并生成可重开的报告。支持按记录拆分多样本 QUAL 或 QUAL.GZ，按顺序编号，不导出标题。混合 ZIP 也可逐条拆分 QUAL 和 QUAL.GZ，AB1、ABI 及其 gzip 文件仍按文件计。检查 AB1、ABI、单记录 Phred QUAL 或混合 ZIP（QUAL 仅含质量分，混合批次查看信号或版本需允许部分结果），输出逐位质量、Q20/Q30 统计和质量图，可选四通道图和逐通道统计，查看全零、恒定信号与最长连续相同区间。批量报告可按达标率和连续达标区间标记待复核项、隐藏文件名，并可保留部分结果。支持按位置分段统计质量分位数、达标率和样本覆盖。可按相同峰位对照两组质量分，也可在热图中逐文件比较分段质量。可用已有 OGGI 批量质量报告重算并核对复核变化。可合并两份存档并按统一标准比较批次。 可在 ZIP 内附加仪器判定交叉表（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可用自定义阈值复核仪器三项指标，保留原判定。
+22	P00641	SuperDecode	暂缓		仅保留目录元数据，需专项评估
+23	P00100	GO Bubble Plot	已接入	go-bubble	TSV (label, value, count, p) → SVG · 用横坐标、面积和颜色表示数值、数量和显著性。
+24	P00110	Batch Bubble Plot	已接入	batch-bubble	TSV (group, label, value, count, p) → ZIP (SVG + index.tsv) · 按分组列分别绘图，导出带索引的压缩包。
+25	P00120	Bubble Shiny	核心	bubble-filter	TSV (label, value, count, p) / ZIP (bubbles.tsv) → SVG / HTML · 按 P 值、数量筛选并排序。交互 HTML 包含筛选前的全部绘图数据。
+26	P00130	Barplot Shiny	已接入	barplot	TSV (label, value) → SVG · 绘制有正负基线的横向柱状图。
+27	P00140	Sample Distance	核心	sample-distance	TSV (id + numeric columns) → ZIP (distance.tsv, heatmap.svg) · 每行一个样本，计算欧氏距离矩阵并绘制热图。
+28	P00150	CorrPlot	核心	corrplot	TSV (id + numeric columns) → ZIP (TSV + SVG) · 每行一个变量。输出 Pearson 相关系数、双侧 P 值和热图。
+29	P00160	SuperCorrPlot	核心	super-corrplot	TSV (id + numeric columns) → ZIP (TSV + SVG + pairs.tsv) · Pearson 或 Spearman 相关图与配对表。Spearman 使用近似 P 值。
+30	P00180	Sankey Plot	核心	sankey-plot	TSV (source, target, value) → SVG · 按起点和终点汇总正权重，默认双列，可选多级。
+31	P00181	ggVennDiagram ShinyApp	核心	set-overlap	TSV (set, item) / TSV (item or Orthogroup, groups..., optional Total) / OGGI membership ZIP → ZIP (TSV + SVG, optional HTML) · 去重后统计互斥交集。两到四组时另附韦恩图。可直接读取含成员的聚类或交集 ZIP。勾选计数矩阵后，可读取多报告家族计数 ZIP，按最低计数划分成员并保留完整计数表，供重新比较。
+32	P00311	Rectangular Manhattan Plot Shiny	核心	manhattan-plot	TSV (chrom, position, p) → SVG / HTML · 按首次出现的分组顺序绘制位置和负对数 P 值。
+33	P00341	Simple IGV WebApp	核心	interval-view	BED3/4 → SVG / HTML · 绘制分轨 SVG，或生成可缩放和检索的本地 IGV 页面。HTML 包含所有输入区间。
+34	P00514	PanCoreDistribution	核心	pan-core-table	TSV (id + numeric columns) → TSV / ZIP (repeats > 0) · 行是条目，列是样本。按均匀无放回子集计算期望。
+35	P00060	Batch SMART	部分	interpro-table	InterProScan TSV, JSON or XML (.gz) / OGGI annotation ZIP / UniProt IDs (TXT) → TSV / ZIP · 可整理 InterProScan TSV、JSON 或 XML，支持多文件 ZIP 分别处理及汇总，可按来源条目和已有 IPR 关联导出跨报告计数矩阵，保留不连续片段，也可合并 SMART 和 InterPro 报告 ZIP，绘制结构域图并比较覆盖率。本地报告可选 SMART 来源或按明确的 IPR 关联汇总覆盖。可用本地 entry.list 核对已有 IPR 编号及类型。可复用同来源旧报告、保留已完成项并列出待重试编号，也可离线合并重试报告并检查冲突。续查时核对查询日志、响应和重试清单。合并报告时按来源保留待重试编号。联网模式只向 EMBL-EBI 查询公开 UniProt 登录号的已有注释，不上传序列。 可在 ZIP 内附加报告两两重合（2–128 份）（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可另存报告核对表（SMART / IPR 证据缺失），含 TSV 和 HTML。
+36	P00061	quickGenome	核心	genome-summary	FASTA / FASTA.GZ → TSV / ZIP · 汇总长度及组成，可按块读取 FASTA，报告长度过滤、连续 N、Nx 和 NGx。
+37	P00062	CutSignalP	暂缓		缺少完整规格，暂缓
+38	P00063	Fasta_Statistic	核心	fasta-summary	FASTA → ZIP (records.tsv, summary.tsv) · 移除星号，输出逐条及全文件统计。
+39	P00064	splitSuperBigGenome	核心	split-records	FASTA + GTF → ZIP (parts.fa, parts.gtf, map.tsv) · 按指定长度切分 FASTA，并重映射 GTF。跨界特征或同一基因分散到多段时停止。
+40	P00065	Sequence Processor Tool v1.0	核心	sequence-clean	TXT / FASTA → TXT · 调整大小写、空白、数字、标题与换行。
+41	P00066	Coding Potential Predict - CPC2	核心	coding-summary	CPC2 TXT / transcript FASTA (.gz) → TSV / ZIP · 默认汇总已有八列或九列 CPC2 表。勾选预测时读取转录本 FASTA，调用 CPC2，导出逐条分类和分类汇总。
+42	P00190	fastANI	核心	ani-matrix	FastANI TSV / FASTA / ZIP → TSV / ZIP · 默认汇总五列表。pair 比较两份 FASTA，batch 比较 ZIP 中的所有 FASTA。输出有向矩阵、覆盖比例和明细。
+43	P00210	Multiprocess RevComSeq	已接入	fasta-revcomp	FASTA → FASTA · 保留标题、大小写和记录顺序，支持 IUPAC 简并字符。
+44	P00211	Sort_Sequence_bySxl	已接入	sequence-sort	FASTA → FASTA · 按长度、GC 比例或标识符稳定排序。
+45	P00212	Bed_Extract_Sequence_bySxl	核心	bed-extract	FASTA + BED → FASTA · 按零起点、右端不含的范围读取记录，默认原方向。
+46	P00213	GeneWindowCounter	核心	gene-windows	GFF3 + TSV (chrom, length) → TSV · 按相交统计 gene，末尾窗口截短。
+47	P00271	Quick Interval Gene Anno	核心	interval-annotate	GFF3 + BED → TSV · 保留所有重叠和无匹配区间。
+48	P00290	Batch Protein Anno in InterPro	部分	interpro-table	InterProScan TSV, JSON or XML (.gz) / OGGI annotation ZIP / UniProt IDs (TXT) → TSV / ZIP · 可整理 InterProScan TSV、JSON 或 XML，支持多文件 ZIP 分别处理及汇总，可按来源条目和已有 IPR 关联导出跨报告计数矩阵，保留不连续片段，也可合并 SMART 和 InterPro 报告 ZIP，绘制结构域图并比较覆盖率。本地报告可选 SMART 来源或按明确的 IPR 关联汇总覆盖。可用本地 entry.list 核对已有 IPR 编号及类型。可复用同来源旧报告、保留已完成项并列出待重试编号，也可离线合并重试报告并检查冲突。续查时核对查询日志、响应和重试清单。合并报告时按来源保留待重试编号。联网模式只向 EMBL-EBI 查询公开 UniProt 登录号的已有注释，不上传序列。 可在 ZIP 内附加报告两两重合（2–128 份）（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可另存报告核对表（SMART / IPR 证据缺失），含 TSV 和 HTML。
+49	P00313	Rapid Gene Family Members Initial Identification	部分	family-members	InterProScan JSON or XML (.gz) / InterPro or architecture ZIP / TSV (id, entry, type, name) → ZIP (families, members, proteins, optional genes and matrices) · 多报告模式按家族和报告统计入选记录数，证据不全的列标为 NA。可将完整报告 ZIP 交给多组成员相似度或集合交集图。从 InterPro 或混合注释包按家族归组，合并重复片段，支持多家族筛选和蛋白、基因矩阵。可用本地 entry.list 读取 SMART 报告或 InterProScan TSV 已标注的 IPR 编号。支持 JSON、XML 和带类型信息的报告 ZIP。可直接读取 OGGI 多报告 ZIP，按报告编号区分同名标识。可按报告区分同名基因，并列出缺失证据的记录数。自动核对包内条目及来源，筛选时缺失的记录在矩阵中标为 NA。保留部分查询的待重试编号和失败原因，按 NA 计入矩阵，并核对原始响应。可读取混合报告中的分来源重试清单。不预测新成员。 可在 ZIP 内附加各报告入选率（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可另存报告核对表（家族成员与重复证据），含 TSV 和 HTML。
+50	P00320	My BLAT GUI Wrapper	核心	psl-summary	PSL / FASTA (.gz) + reference FASTA (.gz) → TSV / PSL / ZIP · 默认汇总带标准表头或无表头的 PSL。填写参考 FASTA 后用本地 BLAT 比对查询 FASTA，报告模式保留未命中的查询。
+51	P00321	Diamond GUI Wrapper	核心	tabular-hits	12-column TSV / protein FASTA → TSV / ZIP · 默认汇总十二列表。勾选 DIAMOND 后将蛋白 FASTA 与自身或另一份本地蛋白集比较，输出明细、汇总和日志。
+52	P00330	Miniprot GUI Wrapper	核心	paf-summary	PAF / protein FASTA (.gz) + reference FASTA (.gz) → TSV / PAF / GFF3 · 默认汇总已有 PAF。填写参考 FASTA 后，用 Miniprot 将蛋白 FASTA 比对到参考，输出 PAF 或含 PAF 的 GFF3。
+53	P00331	mafft GUI Wrapper	核心	alignment-summary	FASTA → TSV / FASTA / ZIP · summary 统计已有比对。选择其他策略后用本地 MAFFT 比对 FASTA，输出对齐文件或含统计和日志的 ZIP。
+54	P00339	FastTree GUI Wrapper	核心	tree-support	Newick / aligned FASTA → TSV / NWK / ZIP · summary 汇总已有树。选择模型后由本地 FastTree 从已对齐的 FASTA 建树，输出 NWK 或含支持度和日志的 ZIP。
+55	P00341	Root a PhyloTree	核心	tree-root	Newick → Newick · 指定外群，或留空并勾选最小祖先偏差定根。要求枝长完整、内部无标签、无注释。
+56	P00340	Figtree Pack Plugin	核心	tree-diagram	Newick → SVG · 本地绘制拓扑图，不调用 FigTree。
+57	P00370	OneStepMCScanX-SuperFast	核心	collinearity-table	COLLINEARITY / (hits or protein FASTA) + positions → TSV / ZIP · 汇总已有共线报告。提供位置表后可从十二列表或 DIAMOND 蛋白比对计算共线区块，输出报告、汇总和交互图。
+58	P00380	Quick Genome Dot Plot	核心	genome-dotplot	TSV (x, y) / ZIP (points.tsv) / (COLLINEARITY / hits / protein FASTA) + positions → SVG / HTML · 读取坐标表、lens-compare ZIP 或已有共线报告。提供位置表后，勾选 MCScanX 读取十二列表，或勾选 DIAMOND 从蛋白 FASTA 自动计算区块并绘图。
+59	P00381	RepeatMaskandStatistics	核心	repeat-mask	FASTA + BED → ZIP (masked.fa, summary.tsv) · 重叠区间合并计数并保留原序列长度。
+60	P00382	Mummer	核心	coords-summary	TSV (show-coords) / FASTA pair → TSV / ZIP · 默认汇总 show-coords 表。提供第二份 FASTA 时调用 MUMmer，输出坐标、分段覆盖及交互图。
+61	P00383	GenomeSyn_tool	核心	block-ribbons	TSV (start1, end1, start2, end2) / COORDS (optional layout TSV) → SVG / HTML · 绘制区块对应关系。可从 13 列坐标报告自动布局或指定布局表，绘制两轨或三轨、标注并筛选。
+62	P00384	GeneCorrectionStatistics	核心	annotation-diff	GFF3 + GFF3 → ZIP (changes.tsv, summary.tsv) · 比较两版 GFF3 的基因与转录本结构，汇总边界、父级和外显子归属变化，可另列重叠候选。
+63	P00390	Fastq to Fasta	已接入	fastq-to-fasta	FASTQ → FASTA · 检查质量字符长度，保留完整标题。
+64	P00391	Fasta Sort By Length	已接入	fasta-sort-length	FASTA → FASTA · 等长记录保留原始次序。
+65	P00400	CGSuite	部分	set-similarity	TSV (set, item) / TSV (item or Orthogroup, groups..., optional Total) / OGGI membership ZIP / ZIP (manifest.tsv + coords or FASTA files) → TSV / ZIP · 比较成员集合、汇总已有坐标报告，或从多组 FASTA 调用 MUMmer 逐对比较并生成交互总览。可保存、合并、按组导出坐标项目，统计共同覆盖并列出缺失比较。可按参考组检查区块顺序和方向，查看两两覆盖矩阵、独有区间长度和方向并列统计。双轴连带图可对照入选链和备选链，追溯原行并导出 SVG。成员表支持 Jaccard 聚类树、交互矩阵和差异明细，可按出现组数、必含组和排除组查找多组精确交集。可重开聚类或交集 ZIP，按组名单重新聚类。可查看不同选组数下的平均并集与交集曲线。计数矩阵模式按加权 Jaccard 比较各组，可重开计数聚类或交集 ZIP，使用原始计数，也可读取多报告家族计数 ZIP。 可在 ZIP 内附加组间计数离散度（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 已有比较 ZIP 可导出双向覆盖热图、矩阵和分组统计。
+66	P00401	WGDI_Prepare	核心	wgdi-export	GFF3 + TSV (chrom, length) → ZIP (genes.gff, genome.lens) · 从 GFF3 的 gene 和长度表导出 WGDI 的 gff 和 lens，默认保留原 ID。
+67	P00402	WGDI_Genome_Compare	部分	lens-compare	ancestor TSV or lens / wgdi-export ZIP × 2 or reference + alignment CSV or blockinfo CSV or ksfit CSV / fit summary TSV / ZIP → TSV / ZIP · 可筛选双侧跨区段区块并导出两份长度表，或统计已有断点两侧记录和不重叠区块数。可按左侧和顶部祖先区段给已有区块分类，按同色或同类筛选。可独立读取五列祖先区段表绘制核型图。可从对应矩阵绘制环形图，按区段叠加连线。支持独立连线矩阵、纯连线图和自定义内圈半径与环宽。比较两份 lens，或添加 blockinfo 绘制 Ks 图。提供已有十二列命中表后，使用两份 wgdi-export ZIP 或 lens 和对应 GFF 绘制排名点图，可按全基因组或染色体对分组计算正反向共线区块，支持左侧与顶部祖先区段色带，可导出区块统计表、筛选区块对应关系并关联已有 Ks 数值绘图。可计算三组 Ks 密度曲线，也可单独导入 blockinfo 表绘制直方图并拟合单高斯曲线或 2–6 个高斯分量，导出各分量和 ksfit CSV。支持用 WGDI ksfit CSV、拟合报告或叠加图 ZIP 比较多组 Ks 曲线，可交互切换分量并导出区间面积。可从区块生成对应矩阵，或导入已有矩阵计算滑窗保留率和多倍性指数。 可在 ZIP 内附加区间分位数（直方图或高斯拟合）（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可导入 WGDI peaksfit 的数据列、分箱、范围和图幅设置，忽略配置中的输入输出路径。
+68	P00480	Quick Protein Anno	核心	annotation-lookup	TXT + TSV (id, annotation) / UniProt IDs / protein FASTA → TSV / ZIP · 按 ID 查表或联网查询 InterPro。也可提供参考 FASTA，运行 DIAMOND 或导入命中表，输出候选注释和冲突清单。
+69	P00481	Batch Protein Paramters Calc	核心	protein-summary	FASTA → TSV · 批量统计长度、平均分子质量和 GRAVY，可增列单同位素质量、理论等电点、电荷及消光系数等。
+70	P00511	Centro Locate	核心	plant-landmarks	Plant FASTA / FASTA.GZ → ZIP (overview, candidates, optional ends and sliding window evidence) · 定位植物染色体重复候选区，支持滑窗密度图、N 缺口与两端信号复核。不能确认着丝粒功能或组装完整性。
+71	P00512	T2Tvalidator	核心	plant-landmarks	Plant FASTA / FASTA.GZ → ZIP (overview, candidates, optional ends and sliding window evidence) · 定位植物染色体重复候选区，支持滑窗密度图、N 缺口与两端信号复核。不能确认着丝粒功能或组装完整性。
+72	P00530	Batch qPCR Primer Design	暂缓		仅保留目录元数据，需专项评估
+73	P00540	Batch Target Region Primer Design	暂缓		仅保留目录元数据，需专项评估
+74	P00550	Primer Check	暂缓		仅保留目录元数据，需专项评估
+75	P00551	Plant TF Binding Motif Shift	部分	motif-crosswalk	TSV (source, target) + MEME (.gz) → ZIP · 按已有 source、target 对应表关联 MEME 库，保留原始记录，列出多重对应和未命中项。可选旧表，按来源与目标核对增删。可导入旧版注释库，区分对应表与库版本变化。不推断同源关系或结合活性。 可在 ZIP 内附加映射完整性（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可另存报告核对表（来源名称歧义），含 TSV 和 HTML。
+76	P00552	Fimo Binding Site Scan	文件处理	fimo-summary	FIMO TSV / TSV.GZ / ZIP → TSV / ZIP · 汇总已有 FIMO 表。报告可比较两表的记录数、名称交集、最小 P 和 Q 值，并导出气泡图数据。批量模式按 ZIP 内表格顺序核对记录数、缺失值和跨表重复项。 可在 ZIP 内附加报告两两重合（2–128 份）（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可另存报告核对表（缺失 q 值与同名记录），含 TSV 和 HTML。
+77	P00560	Genome VarScan	部分	paf-differences	PAF / PAF.GZ (cs:Z) → TSV / ZIP · 复用双图报告时核对 PAF 数据行摘要和筛选阈值，可显式兼容旧报告或补标签副本。读已有 minimap2 PAF 的 cs 标签，列出差异区间。报告模式可复用 gfa-view 双图比较 ZIP，按原行号核对筛选并标明缺失标签。可按目标或查询汇总去重覆盖区间长度和各类事件数，跳转到原记录。 可在 ZIP 内附加两轴区间重叠（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可另存报告核对表（未知 MAPQ 和缺失标签），含 TSV 和 HTML。
+78	P00570	BWA-MEM2 GUI Wrapper	核心	bwa-map	FASTA / FASTQ (.gz) + reference FASTA (.gz) → SAM / ZIP · 用 BWA-MEM2 为本地参考建临时索引，支持单端和双端读段。输出 SAM，报告模式附分端统计。
+79	P00580	SAMtools GUI Wrapper	核心	sam-flags	SAM / BAM → TSV / SAM / BAM / ZIP · 默认汇总 SAM 文本。可用 SAMtools 统计、转换和排序。markdup 重新标记重复记录，保留全部记录并输出索引和统计。indexed 输出排序文件、CSI 索引、统计和可选区间记录。
+80	P00590	BCFtools GUI Wrapper	核心	vcf-summary	VCF / VCF.GZ / BCF / SAM / BAM → TSV / TXT / VCF / VCF.GZ / BCF / ZIP · 默认按染色体汇总 VCF 文本。可用 BCFtools 统计、转换和排序。filter 按 FILTER 和可选 QUAL 筛选并输出 VCF。call 从 SAM/BAM 生成 VCF，默认二倍体。normalize 结合参考校验、左对齐并拆分多等位记录。indexed 输出排序文件、CSI 索引、统计和可选区间记录。
+81	P00600	Freebayes GUI Wrapper	核心	freebayes-call	SAM / BAM + FASTA (.gz) → VCF / ZIP · 从本地 SAM 或 BAM 与参考 FASTA 生成 VCF。自动排序、建临时索引和核验参考。报告模式另附按序列统计。
+82	P00631	Target Genome Region Mapping	核心	restore-sam	SAM / FASTQ / FASTA (.gz) + regions TSV (region, chrom, start, end, length) → SAM · 默认恢复已有 SAM 的区域坐标。填写完整参考 FASTA 时，输入单端或双端读段，按分段表提取区域并运行 HISAT2，输出原参考坐标的 SAM。
+83	P00632	Target Genome Region Miniprot	核心	restore-gff	GFF3 / protein FASTA + reference FASTA (.gz) + TSV (region, chrom, start, end, length) → GFF3 · 从分段表恢复已有 GFF3 和内嵌 PAF。填写完整参考 FASTA 时，输入改为蛋白 FASTA，自动提取分段、运行 Miniprot 并恢复坐标。
+84	P00640	HiMT_Toolkit	部分	gfa-view	GFA1 / GFA2 / FASTA / FAI (optional gzip) [+ reference and PAF] → ZIP · 双图比较记录 PAF 数据行摘要和筛选阈值，供差异报告核验。浏览 GFA1 和 GFA2 分段与连接，查看 GFA2 边坐标、间隙、分组与片段记录，或查看 FASTA、FAI 长度分布。提供参考文件和已有 PAF 可进行双图比较，支持混合格式。可选路径检查，按方向核对已有路径、游走与跳跃，列出缺失或不一致的连接，检查包含记录的引用和起点。可按无向连接标记割点、桥边并统计各分量独立环数。 可在 ZIP 内附加分量度数与长度（TSV 和 HTML）。可对比筛选前后的缺失值、零值和范围。 可另存报告核对表（分量长度完整性），含 TSV 和 HTML。
+85	P00220	Batch Sub	已接入	batch-sub	UTF-8 文本和规则表 → 文本或计数表 · 使用字面匹配。
+86	P00230	BEDtools Intersect GUI Simple Wrapper Only Win	核心	bed-intersect	BED + BED → TSV · 对两份 BED 文件计算交集和重叠长度，使用零起点半开区间。
+87	P00240	Obtain Correlation and P-value Matrix Base On Expression Matrix Win	核心	correlation-matrix	TSV (id + numeric columns) → ZIP (correlation.tsv, pvalues.tsv) · 每行一个变量，至少三列观测值。
+88	P00250	Prepare Input Files for Cytoscape Based on Correlation and P-value Matrix	已接入	cytoscape-export	TSV (r) + TSV (p) → ZIP (nodes.tsv + edges.tsv) · 从相关矩阵和 P 值矩阵导出节点及无向边。
+89	P00260	Obain Taxon ID as Order Shown in Newick Tree	已接入	newick-tips	Newick → TSV (order, label) · 按文件中的叶节点次序输出，保留重复项。
+90	P00270	Obtain genes in candidate interval	核心	interval-genes	GFF3 + BED → TSV · 首次遇到时保留相交 gene 的标识符。
+91	P00280	Conserved Domain Sequences Extraction for Phylogenetic Tree	核心	domain-extract	Protein FASTA + interpro-table TSV / matches.tsv / ZIP → FASTA / ZIP · 按指定条目从蛋白 FASTA 提取已有注释区间。坐标从 1 开始，含两端。ZIP 附坐标、重复命中选择和缺失清单。
+92	P00450	Excel to Tab	已接入	excel-to-tab	XLSX → TSV · 只导出选中工作表的值，不重算公式。
+93	P00451	File Join ShinyApp	已接入	table-join	两张 TSV → TSV · 按共用列左连接，右表键必须唯一。
+94	P00512	Get Intron GXF	核心	intron-gxf	GFF3 / GTF → GFF3 / GTF · 按转录本合并外显子，输出相邻区段之间的内含子。
+95	P00040	Web Awesome	核心	web-directory	TSV (title, url) → HTML · 收藏、检索、编辑和导出网址，可附学术网站目录。
+96	P00070	Pubmed Summary	核心	pubmed-summary	CSV (PMID, Title, Journal, Publication Year) → ZIP (articles.tsv, years.tsv, journals.tsv) · 读取 PubMed 导出 CSV，按 PMID 去重并统计年份和期刊。
+97	P00312	Aspera for HTS Data TurboDL	稳定性待验证	ena-transfer	TXT (accessions or paths) / ENA TSV (fastq, sra, submitted, public) → ZIP (manifest.tsv and optional files) · 可从桌面端选用本机 IBM SDK 公开下载文件，或指定与清除认证路径，工作流不保存该路径。可另附 MD5 清单，按完整路径或唯一文件名逐项核对。可用 public 清单同时处理 ENA 的 vol1 和 databases/ena 两个公开目录。按运行编号查询或离线筛选 ENA 清单，可展开研究、样本和实验编号，核对路径、大小和 MD5。支持导入 Aspera Connect 等客户端的下载文件 ZIP，按原清单核验。可只做离线逐文件核验，列出缺失与损坏项，不复制下载内容。可复用已校验的 ZIP、合并重试结果、保留成功项并导出重试清单。查询与文件下载分别开启。完整缓存无需传输认证，可显式启用 HTTPS 回退并校验大小和 MD5。FASP 管理连接中止或超时需单独开启会话回退。回退表的 ssh_auth 列单独记录本次 SSH 认证结果。可选逐文件测速；续传须从第一次下载开启，同一用户重跑原清单，断点存于本机缓存。
+98	P00360	Aspera Wrapper	稳定性待验证	ena-transfer	TXT (accessions or paths) / ENA TSV (fastq, sra, submitted, public) → ZIP (manifest.tsv and optional files) · 可从桌面端选用本机 IBM SDK 公开下载文件，或指定与清除认证路径，工作流不保存该路径。可另附 MD5 清单，按完整路径或唯一文件名逐项核对。可用 public 清单同时处理 ENA 的 vol1 和 databases/ena 两个公开目录。按运行编号查询或离线筛选 ENA 清单，可展开研究、样本和实验编号，核对路径、大小和 MD5。支持导入 Aspera Connect 等客户端的下载文件 ZIP，按原清单核验。可只做离线逐文件核验，列出缺失与损坏项，不复制下载内容。可复用已校验的 ZIP、合并重试结果、保留成功项并导出重试清单。查询与文件下载分别开启。完整缓存无需传输认证，可显式启用 HTTPS 回退并校验大小和 MD5。FASP 管理连接中止或超时需单独开启会话回退。回退表的 ssh_auth 列单独记录本次 SSH 认证结果。可选逐文件测速；续传须从第一次下载开启，同一用户重跑原清单，断点存于本机缓存。
+99	P00410	The BEST Gift	独立游戏	valley-post	TXT (title + note) → HTML · 用首行标题和其余行的信件生成原创离线跑酷小游戏，跳过木栏后读信。信件保存在 HTML 中，不能用于保密。
+100	P00420	Random Item Select Advanced	已接入	random-select	UTF-8 TXT → UTF-8 TXT · 每行一项，默认不放回，可指定种子和去重。
+101	P00430	Random Random Item Rolling Select	核心	rolling-draw	TXT (one item per line) → HTML · 从自备名单生成离线滚动抽选页，逐次不放回。
+102	P00440	Youtube Download	核心	video-fetch	TXT (one URL) → ZIP (manifest.tsv, optional video) · 输入一条有权保存的 YouTube 或 Bilibili 视频链接。默认仅核验地址。下载需 yt-dlp，分轨合并需 FFmpeg。
+103	P00460	Simple Dict	已接入	local-dictionary	TSV (term, definition) → HTML · 从词表生成离线词典。桌面版可直接搜索本地释义，或单独查询有道。
+104	P00470	Simple Random Music	已接入	random-player	TXT → HTML · 第一行作为标题，仅播放用户在浏览器中选择的本地音频。
+105	P00490	Simple Screen Draw	核心	draw-overlay	PNG / JPEG → HTML · 图片标绘可导出 PNG。直接标绘桌面请用应用菜单「标绘」或 Ctrl / Cmd + Shift + 9。
+106	P00491	PPTX to Image PDF	核心	slides-export	PPTX → ZIP (slides.pdf, page-*.png) · 默认用 LibreOffice 和 pdftoppm 导出 PDF 与 PNG。image-pdf 将渲染页合成图片 PDF，native 仅用 Rust 处理每页一张全幅不透明 PNG 或 JPEG 的 PPTX。layers 支持纯 Rust 多图层 PNG 和 JPEG、透明叠加、裁剪、翻转和旋转，可按嵌套图片组合的位置、缩放与方向导出。支持纯色无边框矩形、椭圆、菱形、圆角矩形、三角形、箭头和流程图符号等 27 种预设，支持透明度及指定形状的数值调整。可用本机字体绘制矩形与圆角矩形内显式设置字号和颜色的中英文横排文字，支持分段、粗体与对齐。
+107	P00500	Quick Make a QRcode	已接入	qr-code	UTF-8 TXT → PNG / SVG · 将文本文件编码为二维码，忽略末尾一个换行。
+108	P00510	Mine Sweep Game	独立游戏	tile-survey	TXT (title or ID/URL + optional label) → HTML · 读取标题生成离线推理小游戏。打开相邻数字格，标记隐藏星点。
+109	P00520	Batch Paper Fetch	核心	paper-fetch	TXT (arXiv / PLOS ONE) → ZIP (manifest.tsv, optional PDF) · 每行一个 arXiv 新式编号、摘要或 PDF 链接，或 PLOS ONE 论文 DOI。默认只生成清单，最多 20 篇。
+110	P00521	Paper PDF Word Frequency	核心	pdf-words	PDF / ZIP → TSV (word, count) · 按 Unicode 词界汇总 PDF 或 ZIP 内所有 PDF 的文本词频，不含 OCR。

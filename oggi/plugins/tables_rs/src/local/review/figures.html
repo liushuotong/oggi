@@ -1,0 +1,11 @@
+<style>
+main{max-width:1280px;padding:18px 4%}#tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:20px 0}select{font:inherit;padding:9px;background:white;color:inherit;max-width:100%}#chart{width:100%;height:auto;background:white}#notice{color:#884014}
+@media print{body,main{background:white;margin:0;padding:0;max-width:none}main>:not(#chart){display:none!important}#chart{width:100%;height:96vh;object-fit:contain;display:block}}
+</style>
+<div id="tools">
+<select id="figure" aria-label="选择图表">@OPTIONS@</select>
+<select id="scale" aria-label="PNG 倍率"><option value="1">原始尺寸</option><option value="2" selected>2 倍</option><option value="3">3 倍</option></select>
+<button id="png" disabled>导出 PNG</button><a id="vector">下载 SVG</a>
+<button id="printChart" disabled>打印或另存为 PDF</button></div>
+<p id="notice" role="status"></p>
+<img id="chart" alt="图表预览">

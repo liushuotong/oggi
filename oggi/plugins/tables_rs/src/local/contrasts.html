@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OGGI · 差异结果浏览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#19383e;background:#f2f5f4;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1180px,95%);margin:auto;padding:30px 0}header,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #bdccca;padding-bottom:16px;color:#146c65}h1{font-size:28px;margin:18px 0}h2{font-size:17px;margin:0}
+section{background:white;border:1px solid #d7e0dd;padding:18px;border-radius:14px;margin:14px 0;min-width:0}
+button,select,input{font:inherit;color:inherit;border:1px solid #bdccca;border-radius:7px;background:white;padding:7px 11px;max-width:100%}
+button{cursor:pointer}button:hover,button.active{background:#e0f2ec}button:disabled{opacity:.45;cursor:default}
+label{display:grid;gap:4px;font-size:14px;min-width:0}#filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:12px;align-items:end}
+.grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px}.grid section{margin:0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}
+td,th{padding:8px;border-bottom:1px solid #e0e8e5;text-align:right}td:first-child,th:first-child{text-align:left}th{font-weight:600;color:#486264;background:#f5f8f7;position:sticky;top:0}
+.scroll{overflow:auto;max-height:400px;margin:10px 0}svg{width:100%;display:block}small,#info{color:#496669;overflow-wrap:anywhere}
+#err{color:#a14221}#info{min-height:26px}#groups button{max-width:200px;white-space:normal;overflow-wrap:anywhere}#plot circle{cursor:pointer}
+@media(max-width:850px){.grid{grid-template-columns:1fr}section{padding:12px}}
+</style>
+<main><header><b>OGGI　/　差异结果浏览</b><span id="total"></span></header>
+<h1>火山图与分组统计</h1>
+<section><div id="filters">
+<label>对比组<select id="group"></select></label>
+<label>最大校正 P 值<input id="p" type="number" step="any" min="0" max="1" required></label>
+<label>最小 |log₂FC|<input id="fc" type="number" step="any" min="0" max="1e100" required></label>
+<label>分类<select id="cat"><option value="-1">全部记录</option><option value="0">上调</option><option value="1">下调</option><option value="2">未达阈值</option><option value="3">缺失</option></select></label>
+<label>搜索 ID<input type="search" id="q" placeholder="输入关键词"></label>
+<button id="reset">恢复默认</button></div><div role="alert" id="err"></div></section>
+<div class="grid">
+<section><div class="bar"><h2>当前组分布</h2><button id="svg">导出 SVG</button></div>
+<svg xmlns="http://www.w3.org/2000/svg" id="plot" viewBox="0 0 660 408"></svg>
+<div id="info" aria-live="polite"></div><small id="note"></small></section>
+<section><div class="bar"><h2>全部对比组</h2><button id="summary">导出汇总</button></div>
+<div class="scroll"><table><thead><tr><th>组名</th><th style="color:#ba4b29">上调</th><th style="color:#2167ac">下调</th><th>未达</th><th>缺失</th></tr></thead><tbody id="groups"></tbody></table></div>
+<small>点击组名切换。计数随阈值更新，不受搜索和分类筛选影响。两项阈值均包含边界，变化量为零归入未达。</small></section>
+</div>
+<section><div class="bar"><h2 id="n"></h2><select id="sort" aria-label="排序"><option value="p">校正 P 值升序</option><option value="fc">绝对变化降序</option><option value="id">ID 顺序</option></select><button id="tsv">导出筛选 TSV</button></div>
+<div class="scroll"><table><thead><tr><th>ID</th><th>log₂FC</th><th>校正 P 值</th><th>分类</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="bar"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div>
+</section></main><script type="application/json" id="data">@DATA@</script><script>@CODE@</script></html>

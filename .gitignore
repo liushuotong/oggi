@@ -22,6 +22,7 @@ conda-bld/
 
 # Rust workspaces: keep sources, tests, Cargo manifests and
 # Cargo.lock; build artifacts stay local
+/oggi/plugins/tables_rs/target/
 /reduce_rs/target/
 /subcoli_rs/target/
 /oggi/agents/target/

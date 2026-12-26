@@ -48,11 +48,13 @@ def main():
             for crate in ("oggi/agents", "reduce_rs", "subcoli_rs"):
                 subprocess.run(["cargo", "build", "--locked", "--release", "--target-dir", work / "target",
                                 "--manifest-path", ROOT / crate / "Cargo.toml"], check=True)
+            subprocess.run(["cargo", "build", "--locked", "--release", "--target-dir", work / "target",
+                            "--manifest-path", ROOT / "oggi/plugins/tables_rs/Cargo.toml"], check=True)
             native = work / "target/release"
             subprocess.run(["rustc", "--edition=2021", "-O", ROOT / "packaging/windows/launcher.rs",
                             "-o", native / "oggi.exe"], check=True)
         shutil.copy2(native / "oggi.exe", bundle)
-        for name in NATIVE:
+        for name in (*NATIVE, "oggi-tables.exe"):
             shutil.copy2(native / name, tools)
         fetch(f"https://www.python.org/ftp/python/{PYTHON}/python-{PYTHON}-embed-amd64.zip",
               work / "python.zip", "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38")

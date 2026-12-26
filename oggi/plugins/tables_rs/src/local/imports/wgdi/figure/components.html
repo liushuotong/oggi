@@ -1,0 +1,82 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>OGGI · Ks 分量比较</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f7f7;color:#173a42;font:15px/1.55 system-ui;margin:26px auto;width:min(1250px,95%)}
+header,nav{display:flex;flex-wrap:wrap;gap:14px;align-items:center}header{border-bottom:1px solid #c5d8d6;padding:12px 0}header b{margin-right:auto}a{color:#00685f}
+h1{margin:20px 0 5px;font-size:28px}main{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:16px;margin:18px 0}
+section,aside{border-radius:14px;border:1px solid #d9e3e3;background:white;padding:16px;overflow:auto}aside{max-height:530px}aside label{display:flex;align-items:center;gap:7px;padding:8px 0;overflow-wrap:anywhere;border-bottom:1px solid #edf1f1}i{width:14px;height:5px;flex:none}
+button,input{font:inherit;accent-color:#007166}button{color:inherit;border:1px solid #a8c4c1;border-radius:8px;background:white;padding:6px 12px;cursor:pointer}button:disabled{opacity:.5}
+svg{display:block;width:100%;min-width:580px}table{border-collapse:collapse;white-space:nowrap;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:9px 12px;border-bottom:1px solid #e9eeef}th{background:#e8f3f1}th:first-child,td:first-child{text-align:left}small{color:#456569}
+@media(max-width:820px){main{grid-template-columns:1fr}aside{max-height:220px}}
+</style>
+<header><b>OGGI　/　WGDI</b><a href="ks-figure.svg">原始叠加图</a><a download href="ksfit.csv">拟合参数 CSV</a><a download href="components.tsv">全部分量 TSV</a></header>
+<h1 id="title"></h1><div id="summary" aria-live="polite"></div>
+<main><section><nav><label><input id="parts" type="checkbox"> 显示各分量虚线</label><label><input id="shade" type="checkbox"> 填充曲线</label><button id="export">保存当前 SVG</button></nav>
+<svg xmlns="http://www.w3.org/2000/svg" id="chart" viewBox="0 0 900 445"></svg></section>
+<aside><nav><b>显示曲线</b><button id="all">全选</button><button id="none">清空</button></nav><div id="series"></div></aside></main>
+<section><table><thead><tr><th>曲线</th><th>分量</th><th>振幅</th><th>中心</th><th>宽度</th><th>区间面积</th><th>占该曲线面积</th></tr></thead><tbody></tbody></table>
+<p><small>面积按输入的高斯参数在指定 Ks 区间积分。隐藏曲线不会改变面积占比。总面积为零时不计算占比，无法表示的结果显示为 —。图形按分量中心补充采样，原始叠加图与 curves.tsv 保留固定步长。</small></p></section>
+<script id="data" type="application/json">@DATA@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),[lo,hi,title,shade,lines]=JSON.parse($('data').textContent);
+$('title').textContent=title||'Ks 分量比较';$('shade').checked=shade;
+const checks=lines.map(([name,color])=>{
+ const label=document.createElement('label'),box=document.createElement('input'),swatch=document.createElement('i');
+ box.type='checkbox';box.checked=true;box.onchange=render;swatch.style.background=color;
+ label.append(box,swatch,document.createTextNode(name));$('series').append(label);return box
+});
+function node(tag,attrs,text){
+ const n=document.createElementNS('http://www.w3.org/2000/svg',tag);
+ for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);
+ if(text!==undefined)n.textContent=text;$('chart').append(n);return n
+}
+const fmt=n=>n==null?'—':Number(n.toPrecision(6)).toString();
+const density=(x,[a,c,w])=>a*Math.exp(-(((x-c)/w)**2));
+function render(){
+ const chosen=lines.filter((_,i)=>checks[i].checked);
+ const tbody=document.querySelector('tbody');tbody.replaceChildren();$('chart').replaceChildren();
+ $('export').disabled=!chosen.length;
+ $('summary').textContent='Ks '+lo+' – '+hi+'　·　已选 '+chosen.length+' / '+lines.length+' 条曲线　·　'+chosen.reduce((a,l)=>a+l[4].length,0)+' 个分量';
+ if(!chosen.length){node('text',{x:450,y:220,'text-anchor':'middle'},'请选择曲线');return}
+ let peak=0;
+ const plot=chosen.map(([name,color,dash,width,terms])=>{
+  const samples=Array.from({length:1201},(_,i)=>lo+(hi-lo)*i/1200);
+  terms.forEach(([a,c,w,m,s],i)=>{
+   for(let j=-48;j<=48;j++){const x=c+w*j/8;if(x>=lo&&x<=hi)samples.push(x)}
+   const row=tbody.insertRow();
+   for(const v of [name,i+1,fmt(a),fmt(c),fmt(w),fmt(m),s==null?'—':(s*100).toFixed(2)+'%'])row.insertCell().textContent=v
+  });
+  const xs=[...new Set(samples)].sort((a,b)=>a-b);
+  const ys=xs.map(x=>terms.reduce((sum,t)=>sum+density(x,t),0));
+  for(const y of ys)peak=Math.max(peak,y);
+  return {name,color,dash,width,terms,xs,ys}
+ });
+ if(!Number.isFinite(peak)){node('text',{x:100,y:200},'曲线高度超出显示范围');$('export').disabled=true;return}
+ const px=x=>100+760*((x-lo)/(hi-lo)),py=y=>353-295*(peak?y/peak:0);
+ const text=(x,y,s,anchor='start')=>node('text',{x,y,'text-anchor':anchor,'font-family':'system-ui','font-size':13,fill:'#21464e'},s);
+ text(100,24,$('title').textContent);text(480,399,'Ks','middle');
+ for(let i=0;i<=5;i++){
+  const y=353-59*i;node('path',{d:'M100 '+y+'h760',stroke:'#dce6e7'});text(91,y+4,fmt(peak*(i/5)),'end');text(100+152*i,376,fmt(lo+(hi-lo)*i/5),'middle')
+ }
+ let offset=421;
+ for(const {name,color,dash,width,terms,xs,ys} of plot){
+  const path=vals=>'M'+xs.map((x,i)=>px(x).toFixed(3)+','+py(vals[i]).toFixed(3)).join(' ');
+  const d=path(ys);
+  if($('shade').checked)node('path',{d:d+'V353H100Z',fill:color,opacity:.11});
+  if($('parts').checked)for(const t of terms)node('path',{d:path(xs.map(x=>density(x,t))),stroke:color,'stroke-dasharray':'3 4',fill:'none','stroke-width':1.3,opacity:.8,class:'part'});
+  node('path',{d,stroke:color,'stroke-width':width,'stroke-dasharray':dash,fill:'none',class:'sum'});
+  node('path',{d:'M100 '+offset+'h28',stroke:color,'stroke-width':3,'stroke-dasharray':dash});text(136,offset+4,name);offset+=21
+ }
+ $('chart').setAttribute('viewBox','0 0 900 '+(offset+5))
+}
+for(const id of ['parts','shade'])$(id).onchange=render;
+for(const id of ['all','none'])$(id).onclick=()=>{for(const b of checks)b.checked=id==='all';render()};
+$('export').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString($('chart'))],{type:'image/svg+xml'}));
+ const a=document.createElement('a');a.href=url;a.download='ks-selection.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+};
+render();
+</script></html>

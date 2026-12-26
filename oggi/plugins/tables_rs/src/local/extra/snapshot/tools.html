@@ -1,0 +1,57 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OGGI · 工具依赖核对</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f5;color:#17353d;font:15px/1.55 system-ui}main{max-width:1100px;margin:auto;padding:24px}
+header,nav,.filters,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}small{color:#136d64;letter-spacing:.14em;font-weight:650}
+h1{margin:6px 0;font-size:28px}a{color:#06685e;text-underline-offset:4px}p{margin:6px 0;color:#4d6268}
+.filters{margin:20px 0 12px;padding:14px;background:#e3edeb;border-radius:12px}
+select{padding:6px 10px;font:inherit;color:inherit;background:white;border:1px solid #afc5c5;border-radius:8px;max-width:100%}
+article{padding:16px 18px;margin:12px 0;background:white;border:1px solid #d7e2e1;border-radius:14px;overflow-wrap:anywhere}
+h2{font-size:17px;margin:0}code{font-size:14px}section{border-top:1px solid #dfebe7;padding-top:12px;margin-top:12px}
+strong{font-size:14px;background:#edf0f2;color:#4c5965;border-radius:7px;padding:3px 10px}
+.satisfied{background:#daf2e8;color:#095a48}.blocked{background:#ffecdd;color:#8c3f18}
+details{font-size:14px;margin-top:6px}summary{cursor:pointer;color:#406367}.note{color:#884821}
+@media(max-width:600px){main{padding:12px}h1{font-size:23px}article{padding:12px}label{max-width:100%}}
+</style>
+<main><header><div><small>OGGI　/　R</small><h1>工具依赖核对</h1></div>
+<nav><a href="index.html">包与依赖路径</a><a href="tools.tsv" download>全部结果 TSV</a></nav></header>
+<p>按同一环境中的版本和依赖声明核对。未加载 R 包，实际可用性需另做运行诊断。</p>
+<div class="filters"><label>工具 <select id="tool"><option value="">全部工具</option></select></label>
+<label>环境 <select id="profile"><option value="">两个环境</option><option>default</option><option>seurat</option></select></label>
+<label>显示 <select id="state"><option value="">全部结果</option><option value="satisfied">声明满足</option><option value="blocked">依赖异常</option><option value="unavailable">环境不可用</option><option value="changed">状态有变化</option></select></label></div>
+<div class="row"><b id="count" aria-live="polite"></b><a href="issues.tsv" download>依赖问题路径 TSV</a></div>
+<div id="list"></div></main>
+<script>
+const rows=@ROWS@,el=id=>document.getElementById(id)
+const labels={satisfied:'声明满足',blocked:'依赖异常',unavailable:'环境不可用',unchanged:'状态不变',profile_gained:'新增环境',profile_lost:'失去环境',regressed:'新增异常',recovered:'恢复满足'}
+const problem=s=>s.replaceAll('(missing)','（缺包）').replaceAll('(blocked)','（下游依赖异常）').replaceAll('(<5.0)','（版本低于 5.0）')
+function add(parent,tag,text){const x=document.createElement(tag);x.textContent=text;parent.append(x);return x}
+for(const name of new Set(rows.map(r=>r[0])))add(el('tool'),'option',name).value=name
+if(!rows[0][7])el('state').lastElementChild.disabled=true
+function render(){
+ const state=el('state').value
+ const matches=rows.filter(r=>(!el('tool').value||r[0]===el('tool').value)&&(!el('profile').value||r[2]===el('profile').value)&&(!state||(state==='changed'?r[7]&&r[5]!==r[7]:state===r[5])))
+ el('list').replaceChildren()
+ const groups=new Map()
+ for(const [cmd,opt,profile,required,versions,status,issues,prev,prior,delta] of matches){
+  const key=cmd+' '+opt
+  if(!groups.has(key)){
+   const box=add(el('list'),'article','');groups.set(key,box)
+   add(add(box,'h2',''),'code',key)
+   add(box,'p','所需包　'+required)
+  }
+  const part=add(groups.get(key),'section',''),line=add(part,'div','');line.className='row'
+  add(line,'b',profile);add(line,'strong',labels[status]).className=status
+  if(issues)add(part,'p',problem(issues)).className='note'
+  if(versions)add(part,'p','已记录　'+versions)
+  if(prev){
+   const exp=add(part,'details','')
+   add(exp,'summary','基线对照 · '+labels[delta])
+   add(exp,'p',labels[prev]+(prior?' · '+problem(prior):''))
+  }
+ }
+ el('count').textContent=matches.length?groups.size+' 种模式 · '+matches.length+' 项检查 · '+matches.filter(r=>r[5]==='satisfied').length+' 项声明满足':'没有匹配的记录'
+}
+for(const id of ['tool','profile','state'])el(id).onchange=render
+render()
+</script></html>

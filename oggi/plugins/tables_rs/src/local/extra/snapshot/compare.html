@@ -1,0 +1,54 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>R 环境变更 · OGGI</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f6f8;font:15px/1.55 system-ui;color:#183743;margin:0}main{max-width:1080px;padding:24px;margin:auto}
+header,nav,.filters{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+small{color:#24706a;letter-spacing:.14em;font-weight:bold}h1,h2{margin:4px 0}h1{font-size:27px}h2{font-size:18px}a{color:#006c67;text-underline-offset:4px}p{color:#486674}
+#summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:20px 0}
+section,#summary div{background:white;border:1px solid #dae5ea;border-radius:12px;padding:16px;margin-bottom:15px}
+#summary div{margin:0}strong{font-size:28px;display:block;color:#096c64}#summary div:first-child strong{color:#a53d24}
+select,input{font:inherit;background:white;border:1px solid #cbdbdf;padding:7px;border-radius:7px;color:inherit;max-width:100%}
+.filters{margin-bottom:15px}.scroll{max-height:340px;overflow:auto;margin-top:12px}table{width:100%;border-collapse:collapse;font-size:14px;text-align:left;font-variant-numeric:tabular-nums}
+td,th{padding:8px;border-bottom:1px solid #e4ebed;white-space:nowrap}th{position:sticky;top:0;background:#eaf3f4}tr:hover{background:#f1f8fa}td:last-child{font-weight:600;color:#31606b}
+tr.bad td:last-child{color:#ad401d}tr.good td:last-child{color:#007660}
+@media(max-width:600px){main{padding:12px}section{padding:10px}#summary{grid-template-columns:1fr 1fr}}
+</style>
+<main><header><div><small>OGGI　/　R PACKAGES</small><h1>R 环境变更</h1></div>
+<nav><a href="baseline/index.html">基线报告</a><a href="index.html">当前报告</a><a href="baseline/issues.tsv" download>基线路径</a><a href="issues.tsv" download>当前路径</a></nav></header>
+<p>按相同的包名清单重新核对两份快照。只检查声明的版本与依赖，不保证包能加载。环境不可用时不推断包被移除。</p>
+<div id="summary"></div>
+<div class="filters"><nav><select id="profile" aria-label="环境"><option value="">全部环境</option><option>default</option><option>seurat</option></select>
+<input id="search" type="search" placeholder="搜索包名" aria-label="搜索包名"></nav><label><input type="checkbox" id="only"> 仅看由通过转为异常的检查</label></div>
+<section><header><h2>指定包的检查结果 <small id="nc"></small></h2><a href="impact.tsv" download>下载检查对比</a></header>
+<div class="scroll"><table><thead><tr><th>环境<th>包名<th>基线<th>当前<th>问题数变化<th>结果</tr></thead><tbody id="checks"></tbody></table></div></section>
+<section><header><h2>整个环境的变化 <small id="nd"></small></h2><a href="changes.tsv" download>下载包及依赖变动</a></header>
+<div class="scroll"><table><thead><tr><th>环境<th>包名<th>基线版本<th>当前版本<th>变更</tr></thead><tbody id="changes"></tbody></table></div></section>
+<p>顶部统计涵盖两套环境，按环境和包的组合计数。版本相同但依赖声明变化时会单列。变更表保留新增和移除的依赖条件。</p></main>
+<script>
+const [checks,changes]=@DATA@,$=id=>document.getElementById(id)
+const labels={ok:'通过',blocked:'依赖异常',missing:'缺包',unavailable:'环境不可用',regressed:'新增异常',recovered:'恢复通过',passing:'持续通过',unresolved:'仍有异常',profile_gained:'环境可用',profile_lost:'环境不可用',added:'新增',removed:'移除',upgraded:'升级',downgraded:'降级',dependencies:'依赖变化'}
+function add(node,tag,text){const e=document.createElement(tag);e.textContent=text;node.append(e);return e}
+for(const [title,list,kind] of [['新增异常',checks,'regressed'],['恢复通过',checks,'recovered'],['仍有异常',checks,'unresolved'],['包变动',changes,'']]){
+ const cell=add($('summary'),'div',title)
+ add(cell,'strong',list.filter(r=>kind?r.at(-1)===kind:r[1]).length)
+}
+function render(id,count,data){
+ const body=$(id);body.replaceChildren()
+ const q=$('search').value.toLowerCase(),profile=$('profile').value
+ let total=0
+ for(const r of data){
+  const [p,n,a,b,x,y]=r,k=r.at(-1)
+  if((profile&&profile!==p)||!n.toLowerCase().includes(q)||(id==='checks'&&$('only').checked&&k!=='regressed'))continue
+  total++
+  const tr=add(body,'tr','')
+  if(['removed','regressed','profile_lost','downgraded'].includes(k))tr.className='bad'
+  if(['added','recovered','upgraded','profile_gained'].includes(k))tr.className='good'
+  const row=id==='checks'?[p,n,labels[a],labels[b],x+' → '+y,labels[k]]:[p,n||'—',a||'—',b||'—',labels[k]]
+  for(const v of row)add(tr,'td',v)
+ }
+ $(count).textContent=total+' / '+data.length
+ if(!total)add(add(body,'tr',''),'td','没有符合条件的记录').colSpan=6
+}
+function draw(){render('checks','nc',checks);render('changes','nd',changes)}
+$('profile').onchange=$('only').onchange=$('search').oninput=draw;draw()
+</script></html>

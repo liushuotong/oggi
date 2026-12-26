@@ -1,0 +1,57 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>OGGI · 结构域图</title><style>
+*{box-sizing:border-box}body{background:#f3f6f7;color:#1b3344;font:14px system-ui;margin:0}main{max-width:1200px;margin:auto;padding:32px 4%}header,nav,.line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:25px;margin:6px 0 22px}b,small{color:#116e70;letter-spacing:.06em}button,input,select{padding:9px 13px;border-radius:7px;border:1px solid #cad5db;background:white;color:inherit;font:inherit}button{cursor:pointer}button:disabled{opacity:.4;cursor:default}button:hover:not(:disabled),button.active{background:#16495c;color:white}input{width:min(310px,100%)}article{background:white;border:1px solid #d8e2e6;border-radius:14px;margin-top:20px;padding:24px}h2{margin:0;font-size:23px}span,p{color:#576e7c}#details{overflow:auto;max-height:400px}table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}th,td{padding:10px;border-bottom:1px solid #e7ecee;overflow-wrap:anywhere}th{position:sticky;top:0;background:#edf3f4;white-space:nowrap}svg{width:100%;min-width:630px;display:block}#plot{overflow:auto;margin-top:12px}tr.focus{background:#e3f3ef}.bar{cursor:pointer}.bar:hover,.bar:focus{stroke:#162b3a;stroke-width:2}td:first-child{font-weight:600}#hint{min-height:22px;overflow-wrap:anywhere}#length{margin-left:auto}#counter{font-variant-numeric:tabular-nums}select{max-width:260px}</style>
+<main><header><b>OGGI　/　ANNOTATIONS</b><span id="total"></span></header><h1>蛋白结构域与注释覆盖</h1>
+<nav><input id="search" type="search" aria-label="搜索" placeholder="搜索蛋白 ID、条目或名称"><select id="source" aria-label="数据库"><option value="">全部数据库</option></select><button id="prev">上一条</button><span id="counter"></span><button id="next">下一条</button></nav>
+<article id="panel"><div class="line"><h2 id="protein"></h2><span id="length"></span></div><div id="plot"></div><p id="hint" aria-live="polite"></p>
+<div id="details"><table><thead><tr><th>来源</th><th>条目</th><th>名称</th><th>InterPro</th><th>位置 / 片段</th><th>起止</th></tr></thead><tbody></tbody></table></div></article>
+<p>按 1 起始的闭区间显示。每个来源按片段并集统计覆盖，断开的片段之间不计入覆盖。点击色块定位明细。</p></main>
+<script>
+const data=/*DATA*/, $=s=>document.querySelector(s),source=$('#source'),search=$('#search'),body=$('tbody');
+let at=0,rows=[];
+$('#total').textContent=data.length+' 个蛋白 ID';
+for(const db of [...new Set(data.flatMap(p=>p[2].map(t=>t[0])))].sort())source.add(new Option(db.toUpperCase(),db));
+function filter(){
+ const q=search.value.trim().toLowerCase();
+ rows=data.filter(([id,,ts])=>ts.some(([db,,bars])=>(!source.value||source.value===db)&&(!q||id.toLowerCase().includes(q)||bars.some(b=>b.slice(0,3).join(' ').toLowerCase().includes(q)))));
+ at=0;draw()
+}
+function draw(){
+ $('#prev').disabled=!at;$('#next').disabled=at+1>=rows.length;$('#counter').textContent=(rows.length?at+1:0)+' / '+rows.length;
+ $('#panel').hidden=!rows.length;if(!rows.length)return;
+ const [id,len,tracks]=rows[at];$('#protein').textContent=id;$('#length').textContent=len?len+' aa':'长度未知';
+ body.replaceChildren();$('#details').scrollTop=0;
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ $('#plot').replaceChildren(svg);
+ function add(tag,attrs,label,parent=svg){let el=document.createElementNS(ns,tag);for(let k in attrs)el.setAttribute(k,attrs[k]);if(label!=null)el.textContent=label;parent.append(el);return el}
+ let y=32;
+ const text=(x,y,s,color='#466377')=>add('text',{x,y,fill:color,'font-size':13},s);
+ if(len)for(let i=0;i<=4;i++){const x=156+192*i;text(x,14,i?Math.round(len*i/4):1).setAttribute('text-anchor',i===4?'end':i?'middle':'start')}
+ for(const [db,n,bars] of tracks){
+ if(source.value&&source.value!==db)continue;
+ const color=db==='smart'?'#b8562a':db==='interpro'?'#117e79':'#4569a3';
+ text(0,y+14,db.toUpperCase(),color);text(156,y+14,bars.length?n+' aa · '+(100*n/len).toFixed(1)+'%':'无命中');
+ y+=23;const lanes=new Map();
+ add('rect',{x:156,y:y+4,width:768,height:15,fill:'#edf2f5',rx:4});
+ for(const [e,name,ipr,l,f,a,b] of bars){
+ const key=JSON.stringify([e,l]);if(!lanes.has(key)){
+ const pos=y+lanes.size*21;lanes.set(key,lanes.size);
+ text(0,pos+16,e.length>17?e.slice(0,16)+'…':e,color);
+ add('line',{x1:156,x2:924,y1:pos+11,y2:pos+11,stroke:'#e3eaee'})
+ }
+ const cy=y+lanes.get(key)*21;
+ const row=body.insertRow();for(const val of [db,e,name,ipr||'—',l+' / '+f,a+'–'+b])row.insertCell().textContent=val;
+ row.cells[0].style.color=color;
+ const label=e+' · '+name+' · '+a+'–'+b;
+ const rect=add('rect',{class:'bar',tabindex:0,role:'button','aria-label':label,x:156+768*(a-1)/len,y:cy+4,width:Math.max(0.7,768*(b-a+1)/len),height:15,rx:3,fill:color});
+ add('title',{},label,rect);
+ const focus=()=>{$('#hint').textContent=label;body.querySelector('.focus')?.classList.remove('focus');row.classList.add('focus');row.scrollIntoView({block:'nearest'})};
+ rect.onclick=focus;rect.onkeydown=ev=>{if(['Enter',' '].includes(ev.key)){ev.preventDefault();focus()}}
+ }
+ y+=Math.max(20,lanes.size*21)+16
+ }
+ svg.setAttribute('viewBox','0 0 940 '+y);$('#hint').textContent=body.rows.length+' 个注释片段';
+}
+$('#next').onclick=()=>{at++;draw()};$('#prev').onclick=()=>{at--;draw()};source.onchange=filter;search.oninput=filter;filter()
+</script></html>

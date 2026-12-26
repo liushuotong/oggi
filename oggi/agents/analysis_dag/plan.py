@@ -30,7 +30,7 @@ def validate(steps):
         raise ValueError("A plan needs at least one step.")
     result = []
     for raw in steps:
-        if not isinstance(raw, dict) or set(raw) - {"tool", "args", "inputs", "outputs", "stdout"}:
+        if not isinstance(raw, dict) or set(raw) - {"tool", "args", "inputs", "outputs", "stdout", "tbtools"}:
             raise ValueError("Invalid step fields.")
         tool = raw.get("tool")
         if tool not in tools.names():
@@ -59,12 +59,14 @@ def validate(steps):
                     outputs.extend(str(Path(args.output) / name) for name in plant_reference.OUTPUTS)
                     if args.reference:
                         outputs.append(str(Path(args.output) / "reference.faa"))
-            elif tool in ("fasta-stats", "fasta-select", "table-join"):
+            elif tool in ("fasta-stats", "fasta-select", "table-join", "excel-to-tab", "batch-sub"):
                 inputs.append(args.input)
                 if tool == "fasta-select":
                     inputs.append(args.ids)
                 elif tool == "table-join":
                     inputs.append(args.right)
+                elif tool == "batch-sub":
+                    inputs.append(args.rules)
                 outputs.append(args.output)
             elif tool == "reduce":
                 inputs.extend([args.gff_dir, args.genome_dir])
@@ -87,6 +89,9 @@ def validate(steps):
             blast.bind_files(tool, raw["args"], inputs, outputs)
         result.append(step(tool, raw["args"], list(dict.fromkeys(p.replace(os.sep, "/") for p in inputs)),
                            list(dict.fromkeys(p.replace(os.sep, "/") for p in outputs)), dest))
+        if "tbtools" in raw:
+            from oggi.plugins.tbtools_map import step_origin
+            result[-1]["tbtools"] = step_origin(tool, raw["tbtools"])
     return result
 
 
