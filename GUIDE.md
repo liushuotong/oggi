@@ -1954,3 +1954,11 @@ Melt a wide TSV in row order. Preserve empty values and require unique row and c
 `oggi table-melt --input tests/fixtures/native_reports/table-melt/valid.tsv -o table-melt.tsv`
 
 Native command available. Original TableTools fixture still required. See the [expected output](tests/fixtures/native_reports/table-melt/expected.tsv).
+
+### TableTools.castLongToWide
+
+Cast three columns in first-seen order. Reject duplicate cells and leave absent values empty.
+
+`oggi table-cast --input tests/fixtures/native_reports/table-cast/valid.tsv -o table-cast.tsv`
+
+Native command available. Original TableTools fixture still required. See the [expected output](tests/fixtures/native_reports/table-cast/expected.tsv).

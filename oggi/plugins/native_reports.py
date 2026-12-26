@@ -29,6 +29,17 @@ class Report:
 
 REPORTS = (
     Report(
+        "table-cast",
+        "TableTools.castLongToWide",
+        "长表转宽表",
+        "Cast three columns in first-seen order. Reject duplicate cells and leave absent values empty.",
+        "按照首次出现的顺序还原宽表。",
+        "Three-column TSV",
+        "TSV",
+        "Bridge",
+        "TBtools-II version unverified",
+    ),
+    Report(
         "table-melt",
         "TableTools.melt",
         "宽表转长表",
