@@ -4,6 +4,7 @@ import re
 from urllib import error
 
 from . import chatgpt_auth as auth, usage_log
+from .http_worker import SummaryStream, response_events
 
 
 class _SummaryUnsupported(ValueError):
@@ -72,73 +73,6 @@ def models():
     return list(model_catalog())
 
 
-def _events(source, cancel):
-    pending = []
-    size = 0
-    for raw in source:
-        if cancel.is_set():
-            raise InterruptedError("Cancelled")
-        line = raw.decode("utf-8").rstrip("\r\n")
-        if line.startswith("data:"):
-            pending.append(line[5:].lstrip(" "))
-            size += len(line)
-            if size > 4_000_000:
-                raise ValueError("ChatGPT sent an oversized event.")
-        elif not line and pending:
-            data = "\n".join(pending)
-            pending.clear()
-            size = 0
-            if data != "[DONE]":
-                yield json.loads(data)
-
-
-class SummaryStream:
-    """Merge public summary events, never the raw or encrypted reasoning item."""
-    def __init__(self, emit):
-        self.emit = emit
-        self.parts = {}
-        self.indices = {}
-
-    def _push(self, index, part, text, *, delta=False):
-        if not self.emit or not isinstance(text,str) or not text:
-            return
-        key = (index,part)
-        previous = self.parts.get(key,"")
-        if not delta:
-            if not text.startswith(previous):
-                return
-            text = text[len(previous):]
-        if text:
-            separator = "\n\n" if self.parts and key not in self.parts else ""
-            self.parts[key] = previous + text
-            self.emit(separator + text)
-
-    def item(self, item, index):
-        if not isinstance(item,dict) or item.get("type")!="reasoning":
-            return
-        index=self.indices.get(item.get("id"),index)
-        for i, part in enumerate(item.get("summary") or []):
-            if isinstance(part,dict) and part.get("type")=="summary_text":
-                self._push(index,i,part.get("text"))
-
-    def feed(self, event):
-        kind=event.get("type","")
-        index=event.get("output_index",0)
-        if event.get("item_id"):
-            index=self.indices.setdefault(event["item_id"],index)
-        part=event.get("summary_index",0)
-        if kind=="response.reasoning_summary_text.delta":
-            self._push(index,part,event.get("delta"),delta=True)
-        elif kind=="response.reasoning_summary_text.done":
-            self._push(index,part,event.get("text"))
-        elif kind=="response.reasoning_summary_part.done":
-            value=event.get("part") or {}
-            if value.get("type")=="summary_text":
-                self._push(index,part,value.get("text"))
-        elif kind=="response.output_item.done":
-            self.item(event.get("item"),index)
-
-
 def completion(messages, model, cancel, *, effort="default", observe_usage=None, cache_key=None,
                output_delta=None, fast=False, activity=None, summary_supported=True):
     prompt_input = (
@@ -170,7 +104,7 @@ def completion(messages, model, cancel, *, effort="default", observe_usage=None,
         usage_log.retry()
         response_stream = _open("/responses", retry)
     with response_stream as stream:
-        for event in _events(stream, cancel):
+        for event in response_events(stream, cancel):
             kind = event.get("type")
             summaries.feed(event)
             if kind == "response.output_text.delta":

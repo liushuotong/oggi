@@ -48,10 +48,12 @@ async function run(request) {
             const {getSupportedThinkingLevels} = await import(pathToFileURL(path.join(dir, "../models.js")).href);
             return getSupportedThinkingLevels(model);
         }
+        const toolNames = new Map();
         const history = messages.slice(1).map(msg => {
+            for (const call of msg.tool_calls ?? []) toolNames.set(call.id, call.function.name);
             if (msg._replay) return msg._replay;
             if (msg.role === "tool") return {role:"toolResult", toolCallId:msg.tool_call_id,
-                toolName:"next_action", content:[{type:"text", text:msg.content}], isError:false, timestamp:0};
+                toolName:toolNames.get(msg.tool_call_id), content:[{type:"text", text:msg.content}], isError:false, timestamp:0};
             if (msg.role === "assistant") return {role:"assistant", content:[{type:"text", text:msg.content}],
                 provider, api:model.api, model:id, timestamp:0, stopReason:"stop"};
             return {role:msg.role, content:msg.content, timestamp:0};

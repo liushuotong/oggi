@@ -1,0 +1,11 @@
+.turnChanges{margin-top:10px}
+.turnChanges .changeBrowser{display:grid;grid-template-columns:minmax(155px,31%) minmax(0,1fr);gap:16px;height:min(480px,53vh)}
+.changeBrowser>div{min-width:0;min-height:0}
+.changeBrowser>div:first-child{padding-right:10px;border-right:1px solid var(--edge)}
+.changeBrowser>div:first-child button{width:100%;padding:8px;gap:5px}
+.changeBrowser .turnLabel{display:block;margin:10px 7px 6px}
+.changeBrowser pre{white-space:pre;margin:0;line-height:1.55;border:1px solid var(--edge);background:var(--soft);border-radius:10px;padding:10px;tab-size:4}
+.changeBrowser .ins{color:#11703a}
+.changeBrowser .del{color:#a22629}
+.dark .changeBrowser .ins{color:#86e0a5}
+.dark .changeBrowser .del{color:#ffaba1}

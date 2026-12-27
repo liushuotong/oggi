@@ -31,7 +31,22 @@ def _contains_private(path, text):
     return bool(_PRIVATE.search(text))
 
 
-def _safe_path(workspace, name):
+def reference_paths(names):
+    """Only explicit desktop selections, never paths inferred from prompts or model output."""
+    if not isinstance(names, list):
+        raise ValueError("无效的引用列表")
+    result = []
+    for name in names:
+        if not isinstance(name, str) or not Path(name).is_absolute():
+            raise ValueError("请选择本地文件或文件夹")
+        path = Path(name)
+        if path.resolve(strict=True) != path or not (path.is_file() or path.is_dir()):
+            raise ValueError("引用路径已变化，请重新选择")
+        result.append((path, path.is_dir()))
+    return tuple(result)
+
+
+def _safe_path(workspace, name, references=()):
     if not isinstance(name, str) or not name.strip() or "\0" in name or len(name) > 4096:
         raise ValueError("请提供有效的文本文件路径")
     try:
@@ -39,9 +54,11 @@ def _safe_path(workspace, name):
         path = (root / Path(name).expanduser()).resolve(strict=True)
     except (OSError, RuntimeError) as exc:
         raise ValueError("文本文件不存在或路径无法解析") from exc
-    if not path.is_relative_to(root):
-        raise ValueError("请选择当前工作区内的文件")
-    lowered = {part.lower() for part in path.relative_to(root).parts}
+    inside = path.is_relative_to(root)
+    if not inside and not any(path == ref or (directory and path.is_relative_to(ref))
+                              for ref, directory in references):
+        raise ValueError("请选择当前工作区内的文件或在本轮添加引用")
+    lowered = {part.lower() for part in (path.relative_to(root) if inside else path).parts}
     if lowered & _BLOCKED_PARTS or path.name.lower() in _BLOCKED_NAMES or path.name.lower().startswith(".env."):
         raise ValueError("此路径属于受保护的凭据或版本控制数据")
     if re.search(r"(?:^|[._-])(?:api[_-]?key|private[_-]?key|secret|passwd|password)(?:[._-]|$)", path.name, re.I):
@@ -53,11 +70,12 @@ def _safe_path(workspace, name):
     return path
 
 
-def read_text(workspace, name, offset=0, length=DEFAULT_READ_CHARS, *, permission_check=None):
+def read_text(workspace, name, offset=0, length=DEFAULT_READ_CHARS, *, permission_check=None, references=()):
     if type(offset) is not int or offset < 0 or type(length) is not int or not 1 <= length <= MAX_READ_CHARS:
         raise ValueError(f"offset 须为非负整数，length 须为 1–{MAX_READ_CHARS}")
-    path = _safe_path(workspace, name)
-    display = path.relative_to(Path(workspace).resolve()).as_posix()
+    path = _safe_path(workspace, name, references)
+    root = Path(workspace).resolve()
+    display = (path.relative_to(root) if path.is_relative_to(root) else path).as_posix()
     if permission_check is not None:
         permission_check("read", display)
     with path.open("rb") as source:

@@ -42,13 +42,18 @@ def query(session, section, name=""):
                 "chars":ctx.history_chars(session.history), "threshold":ctx.trim_at}
     if section == "context":
         from . import instruction_files, planner
-        from ..llm import provider, usage_log
+        from ..llm import actions as model_actions, usage_log
         from ...plugins.mcp_tools import servers
         ctx=session.model_context
         suggest=getattr(session,"suggestions_enabled",False) and session.mode!="codex"
+        policy = session.permission_policy
+        automatic = (not session.plan_mode and not session.steps and policy.options()["auto_execute"]
+                     and policy.load()["mode"] == "open")
         prompt, actions, _ = planner.prompt_spec(session.workspace,
-            plan_only=session.plan_mode and session.review_id is None, suggest=suggest)
-        schema=provider.schema_size(actions, suggest) if session.mode=="api" and ctx.capabilities.get("tools",True) else 0
+            plan_only=session.plan_mode and session.review_id is None, suggest=suggest,
+            native=True, automatic=automatic)
+        schema = (model_actions.native_schema_size(tuple(actions), suggest)
+                  if session.mode == "api" and ctx.capabilities.get("tools", True) else 0)
         data=ctx.details(session.history, prompt=prompt, schema_bytes=schema)
         kind = session.api.get("provider","openai") if session.mode=="api" else session.mode
         data.update(session=session.session_id,workspace=str(session.workspace),model=session.model,

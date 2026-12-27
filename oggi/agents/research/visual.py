@@ -138,27 +138,38 @@ def thumbnail(data):
         return base64.b64encode(out.getvalue()).decode("ascii")
 
 
+_DEEPSEEK_VISION = {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"}
+
+
 def route_type(route):
     _,mode,model,api=route
     if mode=="chatgpt":
         return "responses"
-    if mode=="api" and not re.search(r"deepseek|embedding|rerank",model,re.I):
-        if api.get("provider") in ("openai","responses","anthropic"):
-            return api["provider"]
+    if mode=="api" and not re.search(r"embedding|rerank",model,re.I):
+        provider=api.get("provider")
+        # The managed DeepSeek route uses Chat Completions, not the pi-ai adapter.
+        # The official Flash aliases share the current vision model. Pro is text-only.
+        if provider=="pi:deepseek" or "deepseek" in model.lower():
+            if model.rsplit("/",1)[-1].lower() not in _DEEPSEEK_VISION:
+                return None
+            if provider=="pi:deepseek":
+                return "openai"
+        if provider in ("openai","responses","anthropic"):
+            return provider
     return None
 
 
-def message(route,text,images):
+def message(route,text,images,*,media_type="image/jpeg"):
     kind=route_type(route)
     if not kind:
         raise ValueError("No image input route")
     content=[dict(type="input_text" if kind=="responses" else "text",text=text)]
     for b64 in images:
-        url="data:image/jpeg;base64,"+b64
+        url=f"data:{media_type};base64,"+b64
         if kind=="responses":
             content.append(dict(type="input_image",image_url=url))
         elif kind=="anthropic":
-            content.append(dict(type="image",source=dict(type="base64",media_type="image/jpeg",data=b64)))
+            content.append(dict(type="image",source=dict(type="base64",media_type=media_type,data=b64)))
         else:
             content.append(dict(type="image_url",image_url={"url":url}))
     return content

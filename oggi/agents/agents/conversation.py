@@ -89,7 +89,9 @@ class Session:
         self.steps = []
         self.draft_requests = []
         self.history = []
+        self.input_references = {}
         self.desktop_activity = False
+        self.computer_use = None
         self.thinking_records = []
         self.local_checks = []
         self.trace = []
@@ -150,6 +152,14 @@ class Session:
     def permission_policy(self):
         from ..runtime.permissions import PermissionPolicy
         return PermissionPolicy(self.runtime)
+
+    @property
+    def desktop_auto(self):
+        """Follow this workspace's explicit execution setting without changing its policy."""
+        if not self.desktop_activity:
+            return False
+        policy = self.permission_policy
+        return policy.load()["mode"] == "open" and policy.options()["auto_execute"]
 
     @property
     def effort(self):
@@ -233,7 +243,7 @@ class Session:
         item = {"role": role, "text": text}
         if markdown:
             item["item_type"] = "markdown"
-        self.emit("transcript_delta", {"item": item})
+        self.emit("transcript_delta", {"item": item, **({"history_index":len(self.history)-1} if self.desktop_activity else {})})
         self._trace({"kind": "user" if role == "user" else "assistant", "text": text})
 
     def _trace(self, row, expected_session=None):
@@ -313,6 +323,7 @@ class Session:
         anchor = len(self.history)
         mode = mode or self.mode
         is_summary = mode=="chatgpt" or options.get("provider")=="responses"
+        published = False
         if mode=="chatgpt":
             options["summary_supported"]=self.chatgpt_catalog.get(model,{}).get("summary",True)
         secret = options.get("api_key")
@@ -322,7 +333,7 @@ class Session:
         size = 0
 
         def delta(text):
-            nonlocal key, started, size
+            nonlocal key, started, size, published
             if not isinstance(text,str) or self.cancel.is_set() or self.session_id != session_id:
                 return
             text = "".join(c for c in plain_prose(text) if c.isprintable() or c in "\n\t")
@@ -336,6 +347,7 @@ class Session:
             text = text[:131072-size]
             size += len(text)
             parts.append(text)
+            published = True
             self.emit("thinking_delta", {"id":key, "text":text, "model":model, "summary":is_summary})
 
         def finish(status="completed"):
@@ -363,6 +375,20 @@ class Session:
             key = ""
             size = 0
 
+        def summary_complete():
+            # One status per user turn, even if several tools needed model calls.
+            if published or self.cancel.is_set() or self.session_id != session_id:
+                return
+            record = dict(id="thought-" + uuid4().hex, after=anchor, model=model, text="",
+                          status="unavailable", summary=True, elapsed_ms=0)
+            with self.activity_lock:
+                if anchor:
+                    self.thinking_records.append(record)
+                    del self.thinking_records[:-250]
+            self.emit("thinking_end", record)
+
+        if is_summary and options.get("effort") not in ("none", "off"):
+            options.update(request_summary=True, summary_complete=summary_complete)
         options.update(model_activity=delta, activity_end=finish)
 
     def notice(self, text, role="agent"):
@@ -392,6 +418,7 @@ class Session:
         if self.history:
             self.session_id = uuid4().hex
         self.history.clear()
+        self.input_references.clear()
         self.thinking_records.clear()
         self.local_checks.clear()
         self.last_local_check=None
@@ -520,6 +547,7 @@ class Session:
         display_name = settings.provider_label(provider) if self.mode == "api" else self.mode
         self.emit("state_snapshot", {"session": {"name": str(label), "workspace": str(self.workspace), "session_id": self.session_id,
                                                 "home": str(home)}, "commands": command_candidates(),
+                  "automatic": self.desktop_auto,
                   "model_label": f"{display_name} · {label_model}", "plan_mode": self.plan_mode,
                   "model_id": self.model, "model_mode": self.mode,
                   "thinking_effort": self.effort if self.mode in ("api", "chatgpt") and self.model else "",
@@ -542,11 +570,17 @@ class Session:
             return
         self.review_number += 1
         self.review_id = str(self.review_number)
-        self.say(text + "\nProceed with this plan?", context_text="Proceed with the displayed current plan?")
+        if self.desktop_auto:
+            self.say(text, context_text="Displayed the current draft.")
+        else:
+            self.say(text + "\nProceed with this plan?", context_text="Proceed with the displayed current plan?")
 
     def converse(self, message, *, allow_run=True, plan_only=False, workflow=False):
         online = self.mode != "api" or bool(self.model)
-        plan_only = plan_only or (self.plan_mode and self.review_id is None)
+        from ..execution.automatic import TurnExecution, discussion_only
+        from ..tools.computer_use import input_scope
+        computer_only, intent = input_scope(message)
+        plan_only = plan_only or (self.plan_mode and self.review_id is None) or discussion_only(intent)
         if plan_only:
             self.review_id = None
             if not online:
@@ -586,10 +620,27 @@ class Session:
                     options["answer_reset"] = lambda: self.emit("answer_reset",{})
             if options is None:
                 options = {}
+            policy = self.permission_policy
+            settings_for_turn = policy.options()
+            options["execution_options"] = settings_for_turn
+            options["computer_only"] = computer_only
+            if (allow_run and not plan_only and not workflow and not self.plan_mode and not self.steps
+                    and settings_for_turn["auto_execute"] and policy.load()["mode"] == "open"):
+                options["execution"] = TurnExecution(self, settings_for_turn)
             options.update(session_id=self.session_id, runtime=self.runtime,
+                           turn_references=getattr(self,"turn_references",()),
                            permission_check=self.permission_policy.require)
             if getattr(self,"suggestions_enabled",False) and self.mode!="codex":
                 options["suggest_next"] = lambda items: self.emit("next_steps", {"session":self.session_id, "items":items})
+            if getattr(self, "turn_images", None):
+                options["turn_images"] = self.turn_images
+            if getattr(self, "steer_pending", None):
+                options["steer_pending"] = self.steer_pending
+            if getattr(self, "drain_steers", None):
+                options["drain_steers"] = self.drain_steers
+            if self.computer_use is not None and self.computer_use.enabled:
+                options["computer_use"] = self.computer_use
+                options["computer_image_notice"] = self.notice
             options["execution_detail"] = self.execution_detail
             if self.desktop_activity:
                 options["offer_check"] = lambda choice: self.emit("skill_choices",
@@ -600,6 +651,9 @@ class Session:
                                         review_id=self.review_id, mode=self.mode, context=self.model_context,
                                         plan_only=plan_only, workflow=workflow,
                                         previous_reply=self.last_reply if workflow else "")
+            self.waiting_reply = decision == "ask"
+            if options.get("summary_complete"):
+                options["summary_complete"]()
         else:
             decision = replies.plain_reply(message)
             answer = ""
@@ -622,7 +676,8 @@ class Session:
             return
         if decision == "explain" and self.review_id:
             self.say(answer, markdown=True)
-            self.say("Proceed with the current plan?")
+            if not self.desktop_auto:
+                self.say("Proceed with the current plan?")
             return
         if decision == "hold" and not online:
             self.say("Plan on hold.")
@@ -659,7 +714,9 @@ class Session:
             goal = GoalController(self.runtime).ensure_turn_allowed(self.session_id)
         before = len(self.history)
         try:
-            self._turn(message, allow_run=allow_run)
+            from ..runtime import changes
+            with changes.turn(self):
+                self._turn(message, allow_run=allow_run)
         finally:
             if command[0] not in {"/new", "/resume"} and (len(self.history) > before or command[0] == "/plan"):
                 try:
@@ -776,7 +833,10 @@ class Session:
                 self.notice(skills.local_text(name))
                 return
             self.say(message,"user")
-            self.converse(message,allow_run=False,plan_only=self.plan_mode)
+            # Server profiles have their own read-only dispatcher. Other skills
+            # can use the same workspace tools as a direct user request.
+            self.converse(message, allow_run=allow_run and not skill_actions.profile(name),
+                          plan_only=self.plan_mode)
             return
         if command == "/skill":
             self.notice("用法：@技能名 任务，或 /skill NAME TASK")
@@ -1035,6 +1095,11 @@ class Session:
         elif name == "run":
             if not self.steps:
                 self.notice("No executable steps yet. Use /workflow to draft commands first.")
+            elif allow_run and self.desktop_auto:
+                if inspect_plan(self.steps, self.workspace)["issues"]:
+                    self.show_plan()
+                else:
+                    self.run_plan()
             elif allow_run and (not self.plan_mode or self.review_id is not None):
                 self.run_plan()
             else:
@@ -1051,7 +1116,7 @@ class Session:
         else:
             raise ValueError(f"Unknown command /{name}. Use /help.")
 
-    def run_plan(self):
+    def run_plan(self, *, automatic=False):
         self.permission_policy.require_plan(self.steps)
         if self.plan_mode:
             self.plan_mode = False
@@ -1068,12 +1133,16 @@ class Session:
                 self.snapshot()
             raise
         self.result = {"status": record["status"], "manifest": str(path), "steps": [
-            {key: item[key] for key in ("tool", "status", "outputs", "stdout", "log", "error", "selection_status") if key in item}
+            {key: item[key] for key in ("tool", "status", "outputs", "stdout", "log", "error", "returncode", "selection_status") if key in item}
             for item in record["steps"]]}
         self.runtime.set_metadata("project.last_run", {"status": record["status"], "manifest": str(path)})
         if record["status"] == "completed":
             self.steps = []
             self.emit("planbox_update", self.planbox())
+        if automatic:
+            if record["status"] == "completed":
+                self.draft_requests.clear()
+            return path, record
         self.show_results()
         if record["status"] == "completed" and (self.mode != "api" or self.model):
             from .interpretation import interpret

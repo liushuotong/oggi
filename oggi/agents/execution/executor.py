@@ -85,6 +85,12 @@ def verify_outputs(outputs, before):
 
 
 def execute(steps, workspace, cancel, progress, *, on_update=None):
+    from ..runtime import changes
+    with changes.mutation(workspace):
+        return _execute(steps, workspace, cancel, progress, on_update=on_update)
+
+
+def _execute(steps, workspace, cancel, progress, *, on_update=None):
     steps = validate(steps)
     run_root = workspace / ".oggi" / "agent-runs"
     run_root.mkdir(parents=True, exist_ok=True)
@@ -213,9 +219,18 @@ def stop_process(proc):
         return
     try:
         os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(timeout=3)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            proc.poll()
+            try:
+                os.killpg(proc.pid, 0)  # The group may outlive its leader.
+            except PermissionError:
+                # Darwin may report EPERM while orphaned children are reaped.
+                if proc.returncode is None:
+                    raise
+            time.sleep(.05)
+        os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+    finally:
         proc.wait()

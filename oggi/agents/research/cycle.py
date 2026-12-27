@@ -262,12 +262,13 @@ def history(root):
     return items
 
 
-def _sources(root, goal, data):
+def _sources(root, goal, data, policy=None):
     names=list(data.get("files",[]))
+    # The desktop checklist is authoritative, including files explicitly deselected.
+    if "source_references" in data:
+        goal=""
     if not re.search("不要读取|不要使用|不读取|不用项目|不使用",goal) and re.search(r"读取项目材料|使用项目材料|根据项目数据|根据当前项目数据|分析项目数据",goal):
         for p in sorted(islice(root.iterdir(),500),key=lambda f:f.name):
-            if len(names)>=8:
-                break
             if (p.suffix.lower() in (".csv",".tsv") and not p.name.startswith(".")
                     and p.is_file() and not p.is_symlink() and p.stat().st_size<=96000):
                 names.append(p.name)
@@ -276,7 +277,8 @@ def _sources(root, goal, data):
     for name in re.findall(r'(?<![\w./\\])([A-Za-z0-9_-]+\.(?:tsv|csv|txt|md|bib|tex))(?![a-zA-Z0-9_/])',goal,re.I):
         if (root/name).is_file() and not (root/name).is_symlink():
             names.append(name)
-    files=desktop._sources(root,dict(files=list(dict.fromkeys(names)),run=data.get("run")))
+    files=desktop._sources(root,dict(files=list(dict.fromkeys(names)),run=data.get("run"),
+                                     source_references=list(desktop.material_references(data))),policy)
     sources=[]
     for i,(name,text) in enumerate(files.items(),1):
         row=dict(id=f"S{i}",name=name,text=text)
@@ -1133,16 +1135,22 @@ def _prepare_start(session, message, data):
     if recent and recent["state"] in ("paused","running","failed"):
         return None,"已有未结束的研究。请发送“继续研究”或“取消研究”。"
     options=_team(session,goal,opts_data)
-    image_paths=[x for x in data.get('files',[]) if Path(x).suffix.lower() in {'.pdf','.png','.jpg','.jpeg'}]
-    docs=[x for x in data.get('files',[]) if x not in image_paths]
-    image_paths.extend(re.findall(r'["`“]([^"`”\n]+\.(?:pdf|png|jpe?g))["`”]',goal,re.I))
+    references=desktop.material_references(data)
+    image_paths=[x for x in data.get('files',[]) if Path(x).suffix.lower() in desktop._VISUAL]
+    docs=[x for x in data.get('files',[]) if Path(x).suffix.lower() not in desktop._VISUAL]
+    if "source_references" not in data:
+        image_paths.extend(re.findall(r'["`“]([^"`”\n]+\.(?:pdf|png|jpe?g))["`”]',goal,re.I))
     image_paths=list(dict.fromkeys(image_paths))
-    if len(image_paths)+len(docs)>8:
-        raise ValueError("最多选择 8 份材料")
+    policy=getattr(session,"permission_policy",None)
+    visual_bytes=0
     for filename in image_paths:
-        f=desktop._file(root,filename)
-        if any(x.startswith(".") for x in f.relative_to(root).parts) or f.stat().st_size>32_000_000:
+        f=desktop._material_path(root,filename,references,policy)
+        size=f.stat().st_size
+        if not size or size>desktop._VISUAL_EACH:
             raise ValueError("请选择不超过 32 MB 的非隐藏图片或 PDF")
+        visual_bytes+=size
+        if visual_bytes>desktop._VISUAL_TOTAL:
+            raise ValueError("图片和 PDF 总量超过 256 MB，请分批添加")
     example=visual.identify(goal,session.history if data.get('history',True) else [])
     src_data=dict(data,files=docs)
     context=chat_titles._excerpt(session.history) if data.get("history",True) else []
@@ -1154,8 +1162,8 @@ def _prepare_start(session, message, data):
                     context=brief+context
                 break
     job=dict(id=uuid4().hex,session=sid,workspace=str(root),goal=goal,options=options,
-             sources=[] if discovery else _sources(root,goal,src_data),history=context,example=example,
-             visual_files=image_paths,discovery=discovery,
+             sources=[] if discovery else _sources(root,goal,src_data,policy),history=context,example=example,
+             visual_files=image_paths,visual_references=sorted(references.intersection(image_paths)),discovery=discovery,
              cache={},round=1,events=[],files=[],elapsed=0,tokens=0,unknown=0,calls=0,results=[],additions=[],
              stage="流程草案",models=[],**limits(goal))
     if data.get("workflow_id"):
@@ -1196,12 +1204,12 @@ def approve_draft(session, data, message=None):
     with pipeline.DRAFT_LOCK:
         job=pipeline.load_draft(root,str(data.get("draft_id") or ""))
         if job.get("session")!=session.session_id:
-            raise ValueError("该流程草案属于另一段对话，请在原对话中批准")
+            raise ValueError("该流程草案属于另一段对话，请在原对话中启动")
         if job["state"]!="draft":
-            raise ValueError("该草案已批准或丢弃")
+            raise ValueError("该草案已启动或丢弃" if getattr(session,"desktop_auto",False) else "该草案已批准或丢弃")
         token=data.get("token")
         if not token or token!=job.get("approval_token"):
-            raise ValueError("流程、材料或技能内容在草案生成后已变化，请重新预览确认后再批准")
+            raise ValueError("流程、材料或技能内容在草案生成后已变化，请刷新预览后再启动")
         current_routes=desktop._routes(session,job["options"])
         if job["endpoints"]!=_route_endpoints(current_routes):
             raise ValueError("模型或地址已切换，请重新生成流程草案")
@@ -1209,10 +1217,10 @@ def approve_draft(session, data, message=None):
         bundles=pipeline.approval_bundles(job,root)
         images=pipeline.visual_digests(job,root)
         if token!=pipeline.plan_token(job,root,bundles=bundles,images=images):
-            raise ValueError("流程、材料或技能内容在草案生成后已变化，请重新预览确认后再批准")
+            raise ValueError("流程、材料或技能内容在草案生成后已变化，请刷新预览后再启动")
         recent=next((x for x in history(root) if x["session"]==session.session_id),None)
         if recent and recent["state"] in ("paused","running","failed"):
-            raise ValueError("已有未结束的研究。请先继续或取消现有研究，再批准新草案。")
+            raise ValueError("已有未结束的研究。请先继续或取消现有研究，再启动新研究。")
         if job.get("workflow"):
             _check_workflow(session, job)
         job["state"]="approved"
@@ -1238,11 +1246,14 @@ def handle(session,message,data):
     if instructions._PRIVATE.search(message):
         raise ValueError("请移除可能的密钥")
     if op=="start":
+        if getattr(session, "desktop_activity", False):
+            from ..execution.automatic import discussion_only
+            plan_only = plan_only or session.plan_mode or discussion_only(message)
         job,notice=_prepare_start(session,message,data)
         if notice:
             session.say(notice)
             return True
-        if plan_only or job.get("workflow"):
+        if plan_only or (job.get("workflow") and not getattr(session, "desktop_auto", False)):
             job["approval_token"]=pipeline.plan_token(job,root)
             public=pipeline.save_draft(job)
             session.emit("research_plan_draft",public)
@@ -1250,9 +1261,16 @@ def handle(session,message,data):
             session.say(
                 f"已生成自主研究流程草案，尚未调用模型。\n\n- 小步骤：{pipeline.override_stats(job['pipeline_config'])['steps_total']} 个，其中 {skill_count} 个绑定了技能\n"
                 f"- 轮次/时间上限：{'不限轮数' if job['limit'] is None else str(job['limit'])+' 轮'} · {'不限时间' if job['minutes'] is None else str(job['minutes'])+' 分钟'}\n"
-                f"- 草案编号：`{job['id']}`\n\n请在“自动化 → 自主研究 → 流程与 Skills”中审阅并批准；审批后配置或技能文件变化会使原审批失效。",
+                f"- 草案编号：`{job['id']}`\n\n可在自动化的自主研究页面查看、调整或启动流程。",
                 markdown=True)
             return True
+        if job.get("workflow"):
+            # The explicit start button in Full access uses the same preflight and
+            # frozen inputs as a preview, without creating a second approval step.
+            _check_workflow(session, job)
+            bundles = pipeline.approval_bundles(job, root)
+            job["approved_visual_digests"] = pipeline.visual_digests(job, root)
+            return _execute(session, job, message, approved_bundles=bundles)
     else:
         path=_folder(root)/(recent["id"]+".json")
         job=json.loads(path.read_text(encoding="utf-8"))
@@ -1331,7 +1349,7 @@ def _run_workflow(session, cycle):
         known = {row["name"] for row in sources}
         size = sum(len(row["text"].encode()) for row in sources)
         for name in outputs:
-            if len(sources) >= 8 or size >= 96000:
+            if size >= desktop._TEXT_TOTAL:
                 break
             try:
                 file = desktop._file(session.workspace, name)

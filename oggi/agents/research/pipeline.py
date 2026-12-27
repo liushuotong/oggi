@@ -918,7 +918,7 @@ def approval_bundles(job, root):
 
 def visual_digests(job, root):
     from .desktop import visual_file
-    return {name: sha256(visual_file(root, name)[1]).hexdigest() for name in job.get("visual_files", [])}
+    return {name: sha256(visual_file(root, name, job.get("visual_references", ()))[1]).hexdigest() for name in job.get("visual_files", [])}
 
 
 def plan_token(job, root, *, bundles=None, images=None):

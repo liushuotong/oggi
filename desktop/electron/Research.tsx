@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react'
 import {ArrowUpRight,ChevronDown,Plus,ClipboardCheck,FilePlus2,FileText,FlaskConical,Folder,FolderOpen,Lightbulb,RefreshCw,ScrollText,SlidersHorizontal,Workflow,X} from 'lucide-react'
 import './research.css'
 import {FileTree} from './components/FileTree'
+import {ResearchMaterials,useMaterials} from './components/ResearchMaterials'
 import {ResearchPipeline,pipelineRequest} from './ResearchPipeline'
 import {LimitFields,LimitEditorModal} from './ResearchLimits'
 import {ResearchImage} from './RichText'
@@ -80,7 +81,7 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
   ['draft',FileText,t('论文草稿','Manuscript')],
   ['review',ClipboardCheck,t('稿件审阅','Review')]
  ]
- const draft={action:'auto',question:'',reviewers:[],parallel:true,files:[],history:false,run:'',data:'',query:'',limit:3,minutes:30,budget:null,question_batches:2,workflow_id:'',language:t('zh','en'),...a.researchDrafts?.[a.sid]}
+ const draft={action:'auto',question:'',reviewers:[],parallel:true,files:[],history:false,run:'',data:'',query:'',limit:3,minutes:30,budget:null,question_batches:2,workflow_id:'',language:t('zh','en'),...a.researchDrafts?.[a.inputKey]}
  const change=patch=>update({...draft,...patch})
  const [replace,Replace]=useState(false)
  const [reason,Reason]=useState('')
@@ -88,6 +89,8 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
  const [decision,Decide]=useState('')
  const [draftBusy,setDraftBusy]=useState(false)
  const [draftErr,setDraftErr]=useState('')
+ const previewVersion=React.useRef(0)
+ useEffect(()=>()=>{previewVersion.current++},[a.sid,a.cwd])
  const state=a.info.research?.workspace===a.cwd?a.info.research:{}
  const entries=modelOptions(a,state)
  const active=entries.find(x=>x.active)
@@ -99,34 +102,36 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
  const run=runs.find(r=>r.run_id===selected)
  const completed=runs.filter(r=>r.state==='completed')
  const test=draft.action==='start'
+ const direct=a.s.automatic&&!a.s.plan_mode
  const hasPlan=!!a.steps?.length
- const locked=a.busy||a.designBusy||!a.ready
  const name=options.find(x=>x[0]===draft.action)[2]
  const hasRun=completed.some(x=>x.run_id===draft.run)
  const auto=draft.action==='auto'
  const canWrite=auto||draft.action==='outline'||hasRun||draft.files.length>0
- const add=()=>browse(a.cwd,path=>{
-   if(test)change({data:path})
-   else if(!draft.files.includes(path))change({files:[...draft.files,path]})
- })
- const runAction=(action,extra,title)=>sendTask({action,replace,...extra,message:title})
+ const materials=useMaterials(a,t,draft,change,auto)
+ const locked=a.busy||a.designBusy||!a.ready||!!a.attaching[a.inputKey]||!!a.submitting[a.inputKey]
+ const formLocked=locked||draftBusy||(!test&&(materials.pending||!!materials.problem||!!materials.error))
+ const add=()=>browse(a.cwd,path=>change({data:path}))
+ const {composerQuestion,seenReferences,ignoredReferences,materialRoots,materialFilter,...submission}=draft
+ const request={...submission,...(materials.items.length||seenReferences?{source_references:draft.files}:{}),author,parallel:team.length>2&&draft.parallel,run:hasRun?draft.run:'',replace}
+ const runAction=(action,extra,title)=>sendTask({action,replace,...extra,message:title,execute:direct})
  const start=()=>{
   const message=auto?draft.question.trim()||t('根据所选材料自主研究','Research the selected materials'):name+' · '+draft.question.trim()
-  sendTask({...draft,author,parallel:team.length>2&&draft.parallel,run:hasRun?draft.run:'',replace,message})
+  sendTask({...request,message,execute:direct})
  }
  const refresh=()=>info('research')
  useEffect(()=>{refresh();send('desktop_profiles');send('desktop_workflows',{action:'list'});info('research_pipeline')},[a.cwd,a.sid])
  const pstats=a.info.research_pipeline?.workspace===a.cwd?a.info.research_pipeline.stats:null
  const canAuto=!!(draft.question.trim()||draft.files.length||hasRun||draft.workflow_id)&&!duplicate&&!missing
- const openDraftApproval=async()=>{
+ const previewFlow=async()=>{
+  const version=++previewVersion.current
   setDraftBusy(true);setDraftErr('')
   try{
    const message=draft.question.trim()||t('根据所选材料自主研究','Research the selected materials')
-   const res=await pipelineRequest('draft',{...draft,author,parallel:team.length>2&&draft.parallel,
-     run:hasRun?draft.run:'',replace,message,workspace:a.cwd,session:a.sid})
-   openPipeline&&openPipeline(res.active_draft?.draft_id||'')
-  }catch(e){setDraftErr(e.message||String(e))}
-  finally{setDraftBusy(false)}
+   const res=await pipelineRequest('draft',{...request,action:'draft',message,workspace:a.cwd,session:a.sid})
+   if(version===previewVersion.current)openPipeline?.(res.active_draft?.draft_id||'')
+  }catch(e){if(version===previewVersion.current)setDraftErr(e.message||String(e))}
+  finally{if(version===previewVersion.current)setDraftBusy(false)}
  }
  return <section className="research scroll">
   <div className="flex researchTitle"><h2 className="grow">{t('自主研究','Research')}</h2>
@@ -152,14 +157,10 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
       <small>{t('需要 CSV 或 TSV，包含 40–4000 行完整且独立的观测。研究引擎使用单独配置的作者和审阅模型。','Use CSV or TSV with 40–4,000 complete independent observations. The research engine uses separately configured author and reviewer models.')}</small>
       {state.configured===false&&<small>{t('未找到 research.json。可先用当前对话模型完成研究设计。','No research.json found. Study design is available with the current model.')}</small>}
      </>:<>
-      <div className="flex"><b className="grow">{t('项目材料','Project sources')}</b><button disabled={draft.files.length>=8} onClick={add}><FilePlus2/>{t('添加文件','Add file')}</button></div>
-      {!!draft.files.length&&<div className="materialTree"><FileTree root={a.cwd} t={t} hidden
-       entries={draft.files.map(path=>({path,folder:false,name:path.startsWith(a.cwd+'/')?path.slice(a.cwd.length+1):path}))}
-       onPick={r=>{if(!r.folder)window.oggi.call('show',r.path)}}
-       action={r=><button title={t('移除','Remove')} className="icon" onClick={()=>change({files:draft.files.filter(x=>x!==r.path)})}><X/></button>}/></div>}
+      <ResearchMaterials {...{a,t,browse,change,auto,materials}}/>
       {completed.length>0&&<select aria-label={t('引用研究','Include study')} value={hasRun?draft.run:''} onChange={e=>change({run:e.target.value})}><option value="">{t('引用已完成的研究（可选）','Include completed research (optional)')}</option>{completed.map(x=><option key={x.run_id} value={x.run_id}>{x.question}</option>)}</select>}
-      {auto&&<small>{t('添加参考 PDF 或图片后，可用的视觉模型会逐页识图。研究材料会发送给所选模型。','A selected visual model can review attached PDFs and images. Sources go to the selected models.')}</small>}
-      <small>{t('可添加文本、表格、BibTeX 或 LaTeX，最多 8 份，共 96 KB。','Use Markdown, TXT, TSV, CSV, JSON, BibTeX or LaTeX. Up to 8 files and 96 KB total. Writing and review require sources or a completed study.')}</small>
+      {auto&&<small>{t('自主迭代还支持 PDF、PNG 和 JPEG。单份上限 32 MB，合计 256 MB。','For research cycles, add PDFs, PNGs or JPEGs up to 32 MB each and 256 MB total.')}</small>}
+      <small>{t('支持 Markdown、TXT、TSV、CSV、JSON、BibTeX 和 LaTeX，文本合计 96 KB。','Use Markdown, TXT, TSV, CSV, JSON, BibTeX or LaTeX. Up to 96 KB of text in total. Writing and review require sources or a completed study.')}</small>
       <label><input type="checkbox" checked={draft.history} onChange={e=>change({history:e.target.checked})}/>{t('附上最近 6 条对话的节选','Include excerpts from up to six recent messages')}</label>
 
       {duplicate&&<small role="alert">{t('每个角色请选择不同的模型。','Choose a different model for each role.')}</small>}
@@ -174,18 +175,18 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
        <button type="button" onClick={()=>openPipeline&&openPipeline('')}><Workflow/>{t('配置流程与技能','Flow & skills')}</button>
       </div>
       <label>{t('分析工作流','Analysis workflow')}<select aria-label={t('分析工作流','Analysis workflow')} value={draft.workflow_id} onChange={e=>change({workflow_id:e.target.value})}><option value="">{t('不附加工作流','No workflow')}</option>{(a.workflows||[]).map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
-      <small>{t('先生成流程草案，再逐项确认技能与验收条件。批准后开始执行。','Every substep has its own skill and hard-check settings. Generate a draft to review and approve before execution.')}</small>
+      <small>{t('启动时使用当前流程。可先预览各步骤的技能与验收条件。','Start with the current flow or preview step skills and checks first.')}</small>
      </div>}
      {auto&&draftErr&&<div className="ppError" role="alert">{draftErr}</div>}
      {hasPlan&&test&&<label><input type="checkbox" checked={replace} onChange={()=>Replace(!replace)}/>{t('替换当前待审计划','Replace the pending plan')}</label>}
      <div className="researchActions">
      {auto?<>
-      <button className="primary" onClick={openDraftApproval} disabled={locked||draftBusy||!canAuto}>
-       {draftBusy?t('正在生成流程草案…','Building draft…'):t('预览流程并审批','Preview flow & approve')}<ArrowUpRight/></button>
-      <button className="outline" onClick={start} disabled={locked||draftBusy||!canAuto||!!draft.workflow_id} title={t('按当前项目默认流程配置立即执行，不经过草案审批','Run immediately without draft approval')}>
-       {t('直接启动自主研究','Start research now')}</button>
-     </>:<button className="primary" onClick={start} disabled={locked||(!draft.question.trim()&&!(auto&&(draft.files.length||hasRun)))||(test?(!draft.data||!state.configured||hasPlan&&!replace):!canWrite||duplicate||missing)}>
-      {test?t('在项目对话中预览计划','Preview in project chat'):t('在项目对话中生成','Generate in project chat')+' · '+(team.length===1?1:team.length+1)+t(' 次调用',' calls')}<ArrowUpRight/></button>}
+      <button className="primary" onClick={start} disabled={formLocked||!canAuto}>
+       {a.s.plan_mode?t('保存研究草案','Save research draft'):t('启动自主研究','Start research')}<ArrowUpRight/></button>
+      <button className="outline" onClick={previewFlow} disabled={formLocked||!canAuto}>
+       {draftBusy?t('正在生成预览…','Building preview…'):t('预览流程','Preview flow')}</button>
+     </>:<button className="primary" onClick={start} disabled={formLocked||(!draft.question.trim()&&!(auto&&(draft.files.length||hasRun)))||(test?(!draft.data||!state.configured||hasPlan&&!replace):!canWrite||duplicate||missing)}>
+      {test?direct?t('运行假设检验','Run hypothesis test'):t('在项目对话中预览计划','Preview in project chat'):t('在项目对话中生成','Generate in project chat')+' · '+(team.length===1?1:team.length+1)+t(' 次调用',' calls')}<ArrowUpRight/></button>}
      </div>
     </section>
    </div>
@@ -203,7 +204,7 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
       {decision&&<input value={reason} onChange={e=>Reason(e.target.value)} placeholder={t('操作理由','Reason')}/>}
       {hasPlan&&<label><input type="checkbox" checked={replace} onChange={()=>Replace(!replace)}/>{t('替换当前待审计划','Replace pending plan')}</label>}
       <button disabled={locked||!decision||hasPlan&&!replace||(!['continue','report','audit'].includes(decision)&&!reason.trim())}
-       onClick={()=>runAction(decision,{run:selected,reason},run.question+' · '+decision)}>{t('在对话中预览','Preview in chat')}</button>
+       onClick={()=>runAction(decision,{run:selected,reason},run.question+' · '+decision)}>{direct?t('执行所选操作','Run action'):t('在对话中预览','Preview in chat')}</button>
      </>}
     </div>
     {state.projects?.length>0&&<div className="card col researchList"><b>{t('已注册研究','Registered projects')}</b>
@@ -215,7 +216,7 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
       {!state.documents?.length&&<small>{t('研究设计、草稿和审阅意见会显示在这里。','Outlines, drafts and reviews appear here.')}</small>}
       {state.documents?.map(n=><div key={n} className="flex"><button title={n} className="clip grow" onClick={()=>view(n)}>{n}</button>
         <button className="icon" title={t('定位文件','Reveal file')} onClick={()=>reveal(n)}><FolderOpen/></button>
-        <button className="icon" title={t('用于审阅','Review')} onClick={()=>change({action:'review',files:['manuscripts/'+n],question:t('审阅稿件的论证、统计与证据缺口。','Review the reasoning, statistics and evidence gaps.')})}><ClipboardCheck/></button></div>)}
+        <button className="icon" title={t('用于审阅','Review')} disabled={materials.pending||draftBusy} onClick={()=>materials.review(n)}><ClipboardCheck/></button></div>)}
     </div>
    </div>
   </div>

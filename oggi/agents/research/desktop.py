@@ -1,5 +1,6 @@
 """Project-scoped research and manuscript tasks for the desktop conversation."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import os
 import re
 from datetime import datetime, timezone, timedelta
 import json
@@ -11,10 +12,15 @@ from .paper import SECTIONS
 from ..agents import checkpoint, instructions, chat_titles
 from ..analysis_dag.plan import step, validate
 from ..llm import antigravity, desktop_profiles, provider, settings
+from ..runtime.text import _safe_path, _contains_private
 
 _STUDY = {"start","project","continue","report","audit","retry","approve","reject","pause","cancel"}
 _WRITING = {"outline","draft","review"}
 _TEXT = {".txt",".md",".tsv",".csv",".json",".bib",".tex"}
+_VISUAL = {".pdf",".png",".jpg",".jpeg"}
+_TEXT_TOTAL = 96_000
+_VISUAL_EACH = 32_000_000
+_VISUAL_TOTAL = 256_000_000
 
 
 def library(workspace):
@@ -47,13 +53,127 @@ def _file(root, path):
     return f
 
 
-def visual_file(root, name):
-    file = _file(root, name)
-    if any(part.startswith(".") for part in file.relative_to(root).parts):
-        raise ValueError("请选择非隐藏图片或 PDF")
+def _screenshot(file):
+    return (file.parent == (checkpoint.store().parent / "screenshots").resolve() and
+            re.fullmatch(r"[0-9a-f]{32}\.png", file.name) is not None)
+
+
+def _material_path(root, name, references, policy=None):
+    """An external file must be individually selected. Prose and directory names grant no access."""
+    if not isinstance(name, str) or not name or "\0" in name:
+        raise ValueError("无效的材料路径")
+    candidate = root / name
+    grants = ((candidate, False),) if name in references and Path(name).is_absolute() else ()
+    file = _safe_path(root, name, grants)
+    if file != candidate:
+        raise ValueError("材料路径已变化或包含链接，请重新选择")
+    rel = file.relative_to(root) if file.is_relative_to(root) else file
+    hidden = any(part.startswith(".") for part in rel.parts)
+    if (hidden and not (grants and _screenshot(file))) or any(c in file.name for c in "\n\r"):
+        raise ValueError("请选择非隐藏文件")
+    if policy is not None:
+        policy.require("read", rel.as_posix())
+    return file
+
+
+def material_catalog(workspace, paths):
+    """Bounded, metadata-only preview. Never include directory contents by default."""
+    root = Path(workspace).resolve()
+    if not isinstance(paths, list) or not all(isinstance(x, str) and Path(x).is_absolute() for x in paths):
+        raise ValueError("请选择本地文件或文件夹")
+    found, directories = {}, []
+    skipped = 0
+    remaining = 10_000
+    truncated = False
+
+    def add(file, selected):
+        nonlocal skipped
+        if file.suffix.lower() not in _TEXT | _VISUAL:
+            skipped += 1
+            return
+        name = str(file)
+        try:
+            checked = _material_path(root, name, {name})
+            size = checked.stat().st_size
+        except (OSError, ValueError, RuntimeError):
+            skipped += 1
+            return
+        visual = file.suffix.lower() in _VISUAL
+        if not size or size > (_VISUAL_EACH if visual else _TEXT_TOTAL):
+            skipped += 1
+            return
+        external = not file.is_relative_to(root)
+        label = file.as_posix() if external else file.relative_to(root).as_posix()
+        found.setdefault(name, dict(path=name, label=label, external=external, visual=visual,
+                                    size=size, selected=selected))
+
+    for name in dict.fromkeys(paths):
+        if len(found) >= 2000 or remaining <= 0:
+            truncated = True
+            break
+        remaining -= 1
+        path = Path(name)
+        try:
+            if path.resolve(strict=True) != path:
+                skipped += 1
+            elif path.is_dir():
+                if any(part.startswith(".") for part in (path.relative_to(root) if path.is_relative_to(root) else path).parts):
+                    skipped += 1
+                else:
+                    directories.append(path)
+            else:
+                add(path, True)
+        except (OSError, ValueError, RuntimeError):
+            skipped += 1
+    seen = set()
+    while directories and not truncated:
+        folder = directories.pop()
+        if folder in seen:
+            continue
+        seen.add(folder)
+        try:
+            if folder.resolve(strict=True) != folder:
+                skipped += 1
+                continue
+            with os.scandir(folder) as entries:
+                for item in entries:
+                    if remaining <= 0 or len(found) >= 2000:
+                        truncated = True
+                        break
+                    remaining -= 1
+                    if item.name.startswith(".") or item.is_symlink():
+                        skipped += 1
+                    elif item.is_dir(follow_symlinks=False):
+                        directories.append(Path(item.path))
+                    elif item.is_file(follow_symlinks=False):
+                        add(Path(item.path), False)
+        except (OSError, RuntimeError):
+            skipped += 1
+    return dict(materials=sorted(found.values(), key=lambda r: r["label"].casefold()),
+                skipped=skipped, truncated=truncated)
+
+
+def material_references(data):
+    files = data.get("files", [])
+    refs = data.get("source_references", [])
+    if not all(isinstance(items, list) and all(isinstance(x, str) for x in items) for items in (files, refs)):
+        raise ValueError("无效的材料列表")
+    return set(files).intersection(refs)
+
+
+def visual_file(root, name, references=()):
+    file = _material_path(root, name, references)
+    if file.suffix.lower() not in _VISUAL:
+        raise ValueError("请选择 PNG、JPEG 或 PDF")
+    if _screenshot(file):
+        import base64
+        try:
+            return file, base64.b64decode(provider._screenshot_data([name])[0])
+        except RuntimeError as exc:
+            raise ValueError(str(exc)) from exc
     with file.open("rb") as stream:
-        data = stream.read(32_000_001)
-    if len(data) > 32_000_000:
+        data = stream.read(_VISUAL_EACH + 1)
+    if not data or len(data) > _VISUAL_EACH:
         raise ValueError("请选择不超过 32 MB 的图片或 PDF")
     return file, data
 
@@ -69,24 +189,40 @@ def _report(root, rid):
     return engine.research_report(rid)["markdown"]
 
 
-def _sources(root, data):
-    paths=data.get("files",[])
-    if not isinstance(paths,list) or len(paths)>8:
-        raise ValueError("最多选择 8 份材料 / Select up to eight files")
-    files={}
-    for name in paths:
-        file=_file(root,name)
-        rel=file.relative_to(root)
-        if (file.suffix.lower() not in _TEXT or any(s.startswith(".") for s in rel.parts)
-                or file.stat().st_size>96000):
-            raise ValueError("请选择不超过 96 KB 的项目文本文件 / Choose a project text file up to 96 KB")
-        files[rel.as_posix()]=file.read_text(encoding="utf-8-sig")
+def _sources(root, data, policy=None):
+    references = material_references(data)
+    files = {}
+    seen = set()
+    remaining = _TEXT_TOTAL
+    for name in data.get("files", []):
+        file = _material_path(root, name, references, policy)
+        if file in seen:
+            continue
+        seen.add(file)
+        if file.suffix.lower() not in _TEXT:
+            raise ValueError("请选择文本、表格、BibTeX 或 LaTeX 材料")
+        if file.stat().st_size > remaining:
+            raise ValueError("材料总量超过 96 KB，请选择摘要 / Select shorter sources (96 KB total)")
+        with file.open("rb") as stream:
+            raw = stream.read(remaining + 1)
+        if len(raw) > remaining:
+            raise ValueError("材料总量超过 96 KB，请选择摘要 / Select shorter sources (96 KB total)")
+        remaining -= len(raw)
+        text = raw.decode("utf-8-sig")
+        if not text.strip() or "\0" in text or _contains_private(file, text):
+            raise ValueError("材料为空、含二进制内容或疑似密钥 / Empty, binary or sensitive content")
+        # Keep external host paths private and preserve duplicate basenames.
+        label = file.relative_to(root).as_posix() if file.is_relative_to(root) else f"[external-{len(files)+1}] {file.name}"
+        if label in files:
+            raise ValueError("材料名称冲突，请重新选择")
+        files[label] = text
     if data.get("run"):
-        files["report-"+data["run"]]=_report(root,data["run"])
-    if sum(len(body.encode()) for body in files.values())>96000:
-        raise ValueError("材料总量超过 96 KB，请选择摘要 / Select shorter sources (96 KB total)")
-    if any(not text.strip() or "\0" in text or instructions._PRIVATE.search(text) for text in files.values()):
-        raise ValueError("材料为空、含二进制内容或疑似密钥 / Empty, binary or sensitive content")
+        report = _report(root, data["run"])
+        if len(report.encode()) > remaining:
+            raise ValueError("材料总量超过 96 KB，请选择摘要 / Select shorter sources (96 KB total)")
+        if not report.strip() or "\0" in report or instructions._PRIVATE.search(report):
+            raise ValueError("材料为空、含二进制内容或疑似密钥 / Empty, binary or sensitive content")
+        files["report-"+data["run"]] = report
     return files
 
 
@@ -109,11 +245,17 @@ def _plan(session, data):
         args+=["--run",data["run"]]
         if data.get("reason"):args+=["--reason",data["reason"]]
     steps=validate([step("research",args)])
+    direct = data.get("execute") is True and getattr(session, "desktop_auto", False) and not session.plan_mode
     session.steps=steps
     session.review_id=None
-    session.plan_mode=True
+    session.plan_mode=not direct
     session.last_reply=""
     session.snapshot()
+    if direct:
+        from ..analysis_dag.readiness import inspect_plan
+        if not inspect_plan(steps, session.workspace)["issues"]:
+            session.run_plan()
+            return
     session.show_plan()
 
 
@@ -209,7 +351,7 @@ def _write(session,data,history):
     question=data.get("question","").strip()
     if not question or len(question)>4000 or instructions._PRIVATE.search(question):
         raise ValueError("请提供不含密钥的研究问题 / Enter a research question without credentials")
-    materials=_sources(root,data)
+    materials=_sources(root,data,getattr(session,"permission_policy",None))
     if op!="outline" and not materials:
         raise ValueError("请先选择材料或已完成的研究 / Attach source material or a completed study")
     author, *reviewers = _routes(session, data)

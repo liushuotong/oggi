@@ -116,7 +116,9 @@ See the [Windows setup instructions](packaging/windows/README.md) and [Linux pac
 
 ### Terminal
 
-Run `oggi agents` in an analysis directory. Use `/plan` to draft a workflow,
+Run `oggi agents` in a trusted analysis directory. New workspaces default to
+[automatic execution](oggi/agents/README.md#automatic-execution) with the current user's shell privileges.
+Use `/plan` to draft a workflow,
 `/check` to inspect inputs and `/run` to execute the reviewed steps.
 
 The [agent guide](oggi/agents/README.md) covers model access, conversation history and run records. The [research guide](GUIDE.md#research-in-project-chat) describes which project materials can reach a configured model.

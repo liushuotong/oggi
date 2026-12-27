@@ -164,7 +164,7 @@ function StepEditor({a,t,spec,stepId,baseOverrides,mode,draft,job,skillInfo,sugg
     <button className="icon" aria-label={t('关闭','Close')} onClick={onClose}><X/></button>
    </header>
    <div className="ppEditorBody scroll">
-    {mode==='draft'&&<div className="ppNotice">{t('当前编辑流程草案。保存后会生成新的审批令牌，需重新点击“批准并启动”。','Editing a draft. Saving issues a new approval token for review.')}</div>}
+    {mode==='draft'&&<div className="ppNotice">{t('正在编辑草案。保存后可从预览页启动。','Save this draft to run it from the preview.')}</div>}
     <section className="ppSection">
      <div className="flex"><Plug/><b className="grow">{t('为当前步骤绑定技能','Bound skills (this substep only)')}</b><small className="muted">{form.skills.length} / 8</small></div>
      <p className="ppHint">{t('技能仅在当前步骤生效，留空则不加载。模型按需读取经本地检查的参考文本，不执行技能脚本。','Empty means no skills are loaded. SKILL.md bodies are injected only into this substep; models request reference text on demand and local code reads it safely. Skill scripts never run.')}</p>
@@ -338,7 +338,7 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
   if(!inDraft||draftBusy)return
   setDraftBusy(true);setDraftErr('')
   window.oggi.send('desktop_research',{action:'approve_draft',draft_id:draft.draft_id,token:draft.approval_token,
-   session:draft.session,workspace:a.cwd,message:t('批准并启动自主研究','Approve and start research')})
+   session:draft.session,workspace:a.cwd,message:t('启动自主研究','Start research')})
   setDraftBusy(false)
   setExitDraft(true)
  }
@@ -406,7 +406,7 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
  return <div className="ppFlow col">
   <div className="ppToolbar card">
    <div className="ppConfig">
-    <h3>{inDraft?t('待批准草案','Pending draft'):t('项目默认配置','Project defaults')}</h3>
+    <h3>{inDraft?t('流程草案','Flow draft'):t('项目默认配置','Project defaults')}</h3>
     <div className="ppStats">
      <span>{t('共 '+stats.steps_total+' 步',stats.steps_total+' steps')}</span>
      <span>{t('已绑定技能 '+stats.steps_with_skills+' 步',stats.steps_with_skills+' with skills')}</span>
@@ -415,8 +415,8 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
     </div>
    </div>
    <div className="flex wrap ppTools">
-    {!!pendingDrafts.length&&!inDraft&&<select className="ppDraftSelect" aria-label={t('打开待批准草案','Open pending draft')} value="" onChange={e=>{if(e.target.value)openDraft(e.target.value)}}>
-      <option value="">{t('打开待批准草案…','Open pending draft…')}</option>
+    {!!pendingDrafts.length&&!inDraft&&<select className="ppDraftSelect" aria-label={t('打开流程草案','Open draft')} value="" onChange={e=>{if(e.target.value)openDraft(e.target.value)}}>
+      <option value="">{t('打开流程草案…','Open draft…')}</option>
       {pendingDrafts.map(d=><option key={d.draft_id} value={d.draft_id}>{d.goal.slice(0,36)}</option>)}
      </select>}
     <button onClick={()=>{setJsonText(JSON.stringify({version:1,steps:overrides.steps||{}},null,2));setIoErr('');setIoMode('export')}}><Download/>{t('导出 JSON','Export')}</button>
@@ -428,17 +428,16 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
   </div>
 
   {inDraft&&<section className="card ppDraftBanner">
-   <div className="flex wrap"><span className="jobState">{t('待批准 · 尚未调用模型','Awaiting approval · no model calls yet')}</span>
-    <b className="grow">{t('流程草案审批','Research flow approval')}</b><small>{t('令牌','Token')} <code>{draft.approval_token.slice(0,12)}…</code></small></div>
+   <div className="flex wrap"><span className="jobState">{t('尚未启动','Not started')}</span>
+    <b className="grow">{t('流程预览','Flow preview')}</b></div>
    <p>{draft.goal}</p>
    {draft.workflow&&<details open><summary>{t('运行分析工作流','Run analysis workflow')} · {draft.workflow.name}</summary><pre>{draft.workflow.commands.join('\n')}</pre></details>}
    <div className="ppDraftMeta">
     <span>{draft.limit==null?t('轮数不限','Unlimited rounds'):draft.limit+' '+t('轮上限','rounds max')} · {draft.minutes==null?t('时间不限','unlimited time'):draft.minutes+' '+t('分钟','min')}{draft.budget?' · '+draft.budget.toLocaleString()+' tokens':' · Token 不限'}</span>
     <span>{t('绑定技能的步骤','steps with skills')}：{draft.stats.steps_with_skills} · {t('自定义限制','customized')}：{draft.stats.steps_customized}</span>
    </div>
-   <small className="muted">{t('批准令牌绑定当前目标、材料快照、模型端点、小步骤配置以及技能文件哈希。批准前或批准后修改技能文件都不会被静默采用；草案有变动需重新确认。','Token binds goal, source snapshot, model endpoints, step config and live skill hashes. Any change invalidates this approval.')}</small>
    <div className="flex wrap ppDraftActions">
-    <button className="primary" disabled={draftBusy||a.busy} onClick={approve}><Play/>{t('批准并启动研究','Approve & start')}</button>
+    <button className="primary" disabled={draftBusy||a.busy} onClick={approve}><Play/>{t('启动研究','Start research')}</button>
     <button disabled={draftBusy} onClick={saveDraftAsDefault}><Save/>{t('另存为项目默认配置','Save as project default')}</button>
     <button onClick={()=>{setDraft(null);setExitDraft(true)}}>{t('暂不显示','Hide banner')}</button>
     {confirmDrop?<><button onClick={()=>setConfirmDrop(false)}>{t('取消','Cancel')}</button><button onClick={discard}>{t('确认删除草案','Confirm delete')}</button></>:
@@ -446,7 +445,7 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
    </div>
   </section>}
   {draftErr&&<div className="ppError" role="alert">{draftErr}
-   {draftErr.includes('已变化')&&inDraft&&<button onClick={refreshToken} disabled={draftBusy}>{t('按当前技能与配置重新生成令牌','Re-issue token for current files')}</button>}
+   {draftErr.includes('已变化')&&inDraft&&<button onClick={refreshToken} disabled={draftBusy}>{t('刷新预览','Refresh preview')}</button>}
   </div>}
   {inDraft&&job&&<div className="ppNotice flex"><span className="grow">{t('正在查看草案预览。下方卡片状态为最近一次运行记录；草案配置已应用到所有步骤卡片。','Showing draft bindings over the latest run status.')}</span><button onClick={onGoChat}>{t('回到对话','Open chat')}</button></div>}
 

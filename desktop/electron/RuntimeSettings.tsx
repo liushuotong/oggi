@@ -1,13 +1,48 @@
 import React,{useEffect,useState as state} from 'react'
 import {ArrowLeft,Bot,Check,ChevronRight,Inbox,Pause,Play,Plus,RefreshCw,Send,ShieldCheck,Trash2,Users} from 'lucide-react'
 
+export function ExecutionSettings({a,t,send}){
+ const runtime=a.execution?.session===a.sid&&a.execution?.workspace===a.cwd?a.execution:null
+ const options=runtime?.execution_options
+ const open=runtime?.mode==='open'
+ const action=payload=>send('desktop_runtime',{session:a.sid,workspace:a.cwd,...payload})
+ useEffect(()=>{if(a.sid)action({action:'get_execution_options'})},[a.sid,a.cwd])
+ if(!options)return null
+ const save=changes=>action({action:'set_execution_options',options:changes})
+ const automatic=open&&options.auto_execute
+ const limit=(name,label,min,max,disabled=false)=><label className="row flex">
+  <span className="grow">{label}<small className="block">{min}–{max}</small></span>
+  <input type="number" required min={min} max={max} disabled={disabled} aria-label={label} style={{width:'7em'}}
+   key={name+options[name]} defaultValue={options[name]}
+   onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}
+   onBlur={e=>{
+    const input=e.currentTarget
+    if(!input.checkValidity())input.value=String(options[name])
+    else if(input.valueAsNumber!==options[name])save({[name]:input.valueAsNumber})
+   }}/>
+ </label>
+ const title=t('自动执行分析计划','Run analysis plans automatically')
+ return <>
+  <h3>{t('当前项目的执行设置','Execution in this project')}</h3>
+  <div className="card">
+   <label className="row flex"><span className="grow">{title}<small className="block">{open?
+    t('普通对话可直接写文件、执行系统命令和运行计划。规划模式仍保留草稿。','Allow chat to write files, run shell commands and execute plans. Planning mode keeps drafts.'):
+    t('如需自动执行，请在多智能体的权限页选择完全开放。','To enable automatic execution, select Full access in Agents → Permissions.')}</small></span>
+    <input className="switch" type="checkbox" aria-label={title} checked={automatic} disabled={!open} onChange={e=>save({auto_execute:e.target.checked})}/>
+   </label>
+   {limit('max_auto_fix',t('每轮自动修复次数上限','Maximum repairs per turn'),0,100,!automatic)}
+   {limit('max_tool_steps',t('每轮工具调用上限','Maximum tool calls per turn'),1,1000)}
+  </div>
+ </>
+}
+
 export function RuntimeSettings({a,t,send,multi=null}){
  const [tab,T]=state('agents'),[target,X]=state('*'),[kind,K]=state('read'),[ruleEffect,E]=state('allow')
  const [message,M]=state(''),[selected,S]=state('')
  const d=a.runtime?.session===a.sid&&a.runtime?.workspace===a.cwd?a.runtime:null
  const refresh=(agent_id='')=>send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id})
  useEffect(()=>{if(a.sid)refresh()},[a.sid,a.cwd])
- const agents=d?.agents||[],permissions=d?.permissions||{mode:'standard',rules:[]}
+ const agents=d?.agents||[],permissions=d?.permissions||{mode:'open',rules:[]}
  const status=s=>({queued:t('排队','Queued'),running:t('运行中','Running'),paused:t('已暂停','Paused'),completed:t('已完成','Completed'),failed:t('失败','Failed'),active:t('进行中','Active'),blocked:t('已阻塞','Blocked'),reviewing:t('验收中','Reviewing'),complete:t('已完成','Complete')}[s]||s)
  const action=(payload)=>send('desktop_runtime',{session:a.sid,workspace:a.cwd,...payload})
  const selectAgent=id=>{S(id);refresh(id)}
@@ -33,9 +68,15 @@ export function RuntimeSettings({a,t,send,multi=null}){
    </form>}
   </div>}
   {d&&tab==='permissions'&&<>
-   <div className="card"><label className="row flex"><span className="grow">{t('权限模式','Permission mode')}<small className="block">{t('只读模式始终拒绝执行；严格模式要求外部检索和委派先获允许。','Read-only always denies execution; strict mode reviews external reads and delegation.')}</small></span><select value={permissions.mode} onChange={e=>action({action:'set_permission_mode',mode:e.target.value})}><option value="standard">{t('标准','Standard')}</option><option value="read_only">{t('只读','Read only')}</option><option value="strict">{t('严格','Strict')}</option></select></label></div>
+   <div className="card"><label className="row flex"><span className="grow">{t('权限模式','Permission mode')}{permissions.mode!=='open'&&<small className="block">{t('只读模式禁止执行。严格模式要求外部检索和委派先获允许。','Read-only blocks execution. Strict mode requires approval for external reads and delegation.')}</small>}</span>
+    <select aria-label={t('权限模式','Permission mode')} value={permissions.mode} onChange={e=>action({action:'set_permission_mode',mode:e.target.value})}>
+     <option value="open">{t('完全开放','Full access')}</option><option value="standard">{t('标准','Standard')}</option><option value="read_only">{t('只读','Read only')}</option><option value="strict">{t('严格','Strict')}</option>
+    </select>
+   </label></div>
+   {permissions.mode!=='open'&&<>
    <form className="runtimeRule" onSubmit={e=>{e.preventDefault();action({action:'add_permission_rule',action_kind:kind,target:target.trim(),effect:ruleEffect})}}><div className="flex wrap"><select value={kind} onChange={e=>K(e.target.value)}><option value="read">{t('本地读取','Local read')}</option><option value="external">{t('外部读取','External read')}</option><option value="delegate">{t('委派','Delegate')}</option><option value="execute">{t('执行','Execute')}</option></select><input className="grow" value={target} onChange={e=>X(e.target.value)} aria-label={t('匹配目标','Target pattern')} placeholder={t('工具或路径，支持 * 通配符','Tool or path, with * wildcards')}/><select value={ruleEffect} onChange={e=>E(e.target.value)}><option value="allow">{t('允许','Allow')}</option><option value="review">{t('需确认','Review')}</option><option value="deny">{t('拒绝','Deny')}</option></select><button className="primary" disabled={!target.trim()}><Plus/>{t('添加规则','Add rule')}</button></div></form>
    <div className="runtimeList">{permissions.rules.map(rule=><div className="runtimeItem flex" key={rule.id}><span>{kinds[rule.action]||rule.action}</span><span className="grow break">{rule.target}</span><b>{status(rule.effect)==rule.effect?({allow:t('允许','Allow'),review:t('需确认','Review'),deny:t('拒绝','Deny')}[rule.effect]):status(rule.effect)}</b><button aria-label={t('删除权限规则','Delete permission rule')} onClick={()=>action({action:'remove_permission_rule',id:rule.id})}><Trash2/></button></div>)}</div>
+   </>}
   </>}
   </>}
  </section>

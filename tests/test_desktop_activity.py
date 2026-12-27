@@ -210,3 +210,61 @@ class DesktopActivity(unittest.TestCase):
                                        model_activity=notes.append),"example",[])
                 self.assertEqual(post.call_args.args[1]["reasoning"].get("summary"),"auto" if requested else None)
                 self.assertEqual(notes,["Compared inputs."])
+
+    def test_compatible_desktop_requests_summary_and_handles_sse_replays(self):
+        session = self.session
+        session.api["provider"] = "responses"
+        part = {"type":"summary_text","text":"Reviewed inputs."}
+        thought = {"id":"r","type":"reasoning","summary":[part],"encrypted_content":"do not display"}
+        message = {"type":"message","content":[{"type":"output_text","text":"Done"}]}
+        events = [
+            {"type":"response.reasoning_summary_text.delta","item_id":"r","delta":"Reviewed "},
+            {"type":"response.reasoning_summary_text.done","item_id":"r","text":part["text"]},
+            {"type":"response.output_item.done","output_index":0,"item":thought},
+            {"type":"response.completed","response":{"status":"completed","output":[thought, message]}},
+        ]
+        def post(url, body, **kw):
+            self.assertTrue(body["stream"])
+            self.assertEqual(body["reasoning"]["summary"], "auto")
+            return json.dumps(http_worker.read_responses_stream(self.responses_stream(*events),kw["activity"]))
+        with patch.object(provider, "_post_json", side_effect=post):
+            session.turn("Check the inputs")
+        self.assertEqual([row["text"] for row in session.thinking_records], [part["text"]])
+        self.assertNotIn("do not display", str(self.events))
+        self.assertNotIn(part["text"], str(session.history))
+        self.assertEqual(session.history[-1]["content"], "Done")
+
+    def test_summary_rejection_is_scoped_and_unavailable_status_restores(self):
+        session = self.session
+        session.api["provider"] = "responses"
+        session.session_efforts[(session.session_id,session.effort_key())]="high"
+        error = provider.ModelEndpointError("Unsupported",status=400,body='{"error":{"param":"reasoning.summary","code":"unsupported_parameter"}}')
+        reply = json.dumps({"output":[{"type":"message","content":[{"type":"output_text","text":"Done"}]}]})
+        with patch.object(provider, "_post_json", side_effect=[error, reply, reply]) as post:
+            session.turn("First question")
+            session.turn("Next question")
+        self.assertEqual([call.args[1]["reasoning"] for call in post.call_args_list],
+                         [{"effort":"high","summary":"auto"},{"effort":"high"},{"effort":"high"}])
+        self.assertEqual([r["status"] for r in session.thinking_records],["unavailable","unavailable"])
+        self.assertNotIn("unavailable",str(session.history))
+        restored=self.fresh()
+        checkpoint.switch(restored,self.root,session.session_id)
+        self.assertEqual(restored.thinking_records,session.thinking_records)
+        for status,body in [(403, "unsupported reasoning.summary"),(400, "unsupported other")]:
+            failure=provider.ModelEndpointError("Error",status=status,body=body)
+            with patch.object(provider,"_post_json",side_effect=failure) as post, self.assertRaises(provider.ModelEndpointError):
+                provider.complete(dict(session.api,model_activity=lambda note:None,request_summary=True),"example",[])
+            post.assert_called_once()
+
+    def test_summary_items_without_indices_and_usage_only_completion(self):
+        notes = []
+        stream = self.responses_stream(
+            {"type":"response.reasoning_summary_text.delta","item_id":"a","delta":"One"},
+            {"type":"response.reasoning_summary_text.done","item_id":"b","text":"Two"},
+            {"type":"response.output_text.delta","delta":"Do"},
+            {"type":"response.output_text.done","text":"Done."},
+            {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":12}}})
+        response = http_worker.read_responses_stream(stream, notes.append)
+        self.assertEqual("".join(notes), "One\n\nTwo")
+        self.assertEqual(response["output"][0]["content"][0]["text"], "Done.")
+        self.assertEqual(response["usage"]["input_tokens"], 12)

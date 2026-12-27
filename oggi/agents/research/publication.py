@@ -3,6 +3,7 @@ import json
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from hashlib import sha256
 from . import online,pipeline,relevance,visual,typeset,paper_analysis as charts
 
@@ -125,11 +126,12 @@ def prepare(cycle):
             if note["doi"] and not any(p.get("doi")==note["doi"] for p in j["references"]):
                 j["references"].append(dict(doi=note["doi"],title=note["title"],excerpt=note["abstract"][:800]))
             cycle.publish()
-    for name in j.get("visual_files",[]):
+    names = [Path(name).name for name in j.get("visual_files", [])]
+    for index, name in enumerate(j.get("visual_files",[]), 1):
         from .desktop import visual_file
         expected=j.get("approved_visual_digests",{}).get(name)
         try:
-            file,raw=visual_file(cycle.root,name)
+            file,raw=visual_file(cycle.root,name,j.get("visual_references", ()))
         except (OSError,ValueError) as exc:
             if expected:
                 raise pipeline.StepConstraintError("无法读取已批准的图件："+name) from exc
@@ -140,7 +142,8 @@ def prepare(cycle):
         pages=visual.page_images(raw) if file.suffix.lower()==".pdf" else [(1,raw)]
         for k,page in pages:
             cycle.check()
-            stage=f"识图 {file.name} · {k}"
+            label = file.name if names.count(file.name) == 1 else f"{index} · {file.name}"
+            stage=f"识图 {label} · {k}"
             if any(p["stage"]==stage for p in e["local"]):
                 continue
             note=_inspect(cycle,stage,[page],dict(name=file.name,page=k,policy=e["policy"]),_READ)

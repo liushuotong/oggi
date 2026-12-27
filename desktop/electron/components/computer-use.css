@@ -1,0 +1,27 @@
+.cuStrip{width:min(760px,calc(100% - 60px));margin:8px auto 0;border:1px solid var(--edge);border-radius:12px;padding:4px 5px;gap:2px;flex-shrink:0;background:var(--soft);font-size:.93em}
+.cuStrip button{padding:5px 7px;white-space:nowrap;gap:6px}
+.cuStrip img{width:42px;height:27px;object-fit:contain;border-radius:4px;background:var(--bg)}
+.cuStrip b{font-weight:530}
+.cuStrip button>svg,.cuRoom button>svg,.cuSettings svg{width:15px;height:15px}
+.cuStrip button.grow svg:last-child{margin-left:auto}
+.cuStrip button.grow span{min-width:0}
+.cuRoom{gap:12px;overflow:hidden}
+.cuReview{display:flex;flex-direction:column;gap:6px}
+.cuReview figure{margin:0 0 12px;padding:14px;text-align:center;background:var(--soft);border-radius:14px}
+.cuReview img{max-width:100%;max-height:36vh;object-fit:contain}
+.cuReview figcaption{margin-top:8px;font-size:.9em;color:var(--muted);overflow-wrap:anywhere}
+.cuStep{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;gap:12px;padding:10px 6px;border-top:1px solid var(--edge);overflow-wrap:anywhere;align-items:baseline}
+.cuStep span{color:var(--muted)}
+.cuStep small,.cuSettings .row small:not(.block){display:inline-flex;align-items:center;gap:5px}
+.cuStep small svg{width:13px;height:13px}
+.cuStep.failed small{color:#c65c37}
+.cuHelp{max-width:440px;margin:30px auto;text-align:center;line-height:1.7}
+.cuHelp>svg{width:28px;height:28px}
+.cuSettings{max-width:700px;line-height:1.6}
+.cuSettings .row{padding-block:12px}
+.cuSettings .row+.row{border-top:1px solid var(--edge)}
+@container(max-width:460px){
+ .cuStrip{width:calc(100% - 24px);flex-wrap:wrap}
+ .cuStrip button.grow{min-width:100px}
+ .cuStrip img,.cuStrip button:not(.grow):not(.icon) svg{display:none}
+}

@@ -38,6 +38,16 @@ def handle(session, data):
         raise ValueError("工作区已切换，请刷新后重试")
     action = data.get("action", "get")
     store = session.runtime
+    if action in {"get_execution_options", "set_execution_options"}:
+        # Opening General settings must not load agents, goals or inbox contents.
+        policy = session.permission_policy
+        if action == "set_execution_options":
+            options = policy.set_options(data.get("options"))
+            store.append("runtime_control", {"action": action}, session=session.session_id)
+        else:
+            options = policy.options()
+        return {"session": session.session_id, "workspace": str(session.workspace), "action": "execution_options",
+                "mode": policy.load()["mode"], "execution_options": options}
     if action in {"inbox_list", "inbox_open", "inbox_ack"}:
         from ..agents.chat_records import catalog
 

@@ -145,7 +145,7 @@ function localSteps(a,t){
 
 export function NextSteps({a,t,accept,resume}){
  const [hidden,hide]=useState('')
- if(a.prefs.suggestions===false||!a.ready||a.busy||a.drafts[a.sid]||a.popup||a.picks?.length)return null
+ if(a.prefs.suggestions===false||!a.ready||a.busy||a.drafts[a.inputKey]||a.popup||a.picks?.length)return null
  const previous=!a.stream.length&&a.threads.find(r=>r.area==='active'&&!r.completed&&r.path===a.cwd&&r.id!==a.sid)
  const key=a.sid+':'+a.stream.length+':'+(previous?.id||'')
  if(hidden===key)return null

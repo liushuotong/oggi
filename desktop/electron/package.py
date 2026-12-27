@@ -8,8 +8,21 @@ def copy(src,dst):
     dst.parent.mkdir(parents=True,exist_ok=True)
     shutil.copy2(src,dst)
 
+def stage_computer_use(res, *, prebuilt=None):
+    native=HERE/"native"
+    output=res.parent/"MacOS/oggi-computer-use"
+    output.parent.mkdir(parents=True,exist_ok=True)
+    if prebuilt:
+        copy(Path(prebuilt),output)
+    else:
+        subprocess.run(["xcrun","swiftc","-parse-as-library","-swift-version","6","-O",
+                        "-target","arm64-apple-macosx14.0",*sorted(native.glob("*.swift")),"-o",output],check=True)
+    subprocess.run(["codesign","--force","--sign","-","--timestamp=none",output],check=True)
+    for name in ("LICENSE.deepseek","LICENSE.cua-driver"):
+        copy(native/name,res/"Licenses"/name)
+
 def stage_frontend(platform,res):
-    for f in ["package.json","main.cjs","preload.cjs","popout.html","services/terminals.cjs","services/prepare-pty.cjs","index.html","build/ui.js","build/ui.css","build/catalog.json"]:
+    for f in ["package.json","main.cjs","preload.cjs","popout.html","services/terminals.cjs","services/chat-state.cjs","services/computer-use.cjs","services/computer-browser.cjs","services/computer-dom.cjs","services/prepare-pty.cjs","index.html","build/ui.js","build/ui.css","build/catalog.json"]:
         copy(HERE/f,res/"app"/f)
     # Only ship the native binding for the target, not all development dependencies.
     pty=HERE/"node_modules/node-pty"
@@ -61,6 +74,7 @@ def stage(platform,source,bundle):
         runtime=bundle/"runtime"
         site=runtime/("Lib" if win else "lib/python3.11")/"site-packages"
     stage_frontend(platform,res)
+    if platform=="mac":stage_computer_use(res)
     # Keep desktop CLI, workflow and plugin browser on the same native tools.
     for name in ("PluginHost.java", "tbtools_plugins.py", "tbtools.py"):
         (site/"oggi/plugins"/name).unlink(missing_ok=True)
@@ -68,7 +82,8 @@ def stage(platform,source,bundle):
               "plugins/tbtools_map.py","plugins/tbtools_map.tsv","plugins/tbtools_nonpro.tsv","plugins/utilities.py",
               "agents/tools/categories.py","agents/tools/registry.py","agents/tools/file_arguments.py",
               "agents/analysis_dag/plan.py","agents/analysis_dag/readiness.py",
-              "cli.py","agents/agents/environment.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/pipeline.py","agents/research/desktop.py","agents/research/publication.py","agents/research/questions.py","agents/research/scoping.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/codex_cli.py","agents/llm/provider.py","agents/llm/policy.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/agents/subagents.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
+              "agents/tools/workspace_tools.py","agents/tools/computer_use.py","agents/agents/chat_input.py","agents/research/visual.py", "agents/agents/tool_batch.py", "agents/execution/automatic.py",
+              "agents/execution/executor.py", "agents/llm/pi_adapter.mjs", "cli.py","agents/agents/environment.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/pipeline.py","agents/research/desktop.py","agents/research/publication.py","agents/research/questions.py","agents/research/scoping.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/codex_cli.py","agents/llm/provider.py","agents/llm/policy.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/agents/subagents.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
         copy(ROOT/"oggi"/f,site/"oggi"/f)
     for path in sorted((ROOT/"oggi/agents/runtime").glob("*.py")):
         copy(path,site/"oggi/agents/runtime"/path.name)

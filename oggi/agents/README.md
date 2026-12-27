@@ -11,7 +11,7 @@ palette, the planner and the executor.
 | [agents](agents/) | Maintain the conversation and draft plans from user requests and tool observations. |
 | [llm](llm/provider.py) | Choose the existing Chat Completions API, OGGI's ChatGPT plan connection, or an explicitly selected local Codex CLI login. |
 | [analysis_dag](analysis_dag/) | Compose the family, phylogeny and combined workflows and validate the ordered steps against native command arguments. |
-| [execution](execution/executor.py) | Run the reviewed steps, check outputs and write logs and run records. |
+| [execution](execution/executor.py) | Run analysis steps, check outputs and write logs and run records. |
 | [tools](tools/registry.py) | List all native and standalone tools by biological task. BLAST and HMMER belong to member identification, MAFFT and IQ-TREE to phylogeny, MCScanX to synteny, and MEME to motif analysis. |
 | [readiness.py](analysis_dag/readiness.py) | Check declared inputs, upstream outputs and standalone executable availability before execution. |
 | [research](research/pipeline.py) | Project-chat research stages and substeps, per-substep skill bindings and hard output checks, draft approval tokens and immutable artifacts. |
@@ -21,8 +21,15 @@ To trace a request, start at [tui_bridge.py](tui_bridge.py), then follow
 [conversation.py](agents/conversation.py). Natural-language input goes to
 [planner.py](agents/planner.py). The planner and built-in recipes produce the
 same [step format](analysis_dag/plan.py). Tool help comes from native parsers and installed programs. The session runs without loading skills.
-Use `/check` to inspect the draft offline. Confirm the displayed plan in the conversation to start it. The executor repeats the check, records any blockers, then launches each ready
-step in the workspace and records its outcome in the run manifest.
+### Automatic execution
+
+Workspaces without a saved permission policy default to **Full access** (`open`) with automatic execution enabled. Existing policies are preserved. Full access suspends saved rules. In ordinary chat the model can run commands with the current user's privileges, including outside the workspace. Use a trusted workspace and model. To review plans first, enter `/plan` or turn off automatic execution in **Settings → General**. To restrict access, choose a different mode in **Settings → Agents → Permissions**.
+
+Chat can search text with `grep`, write or edit workspace files with `write_file` and `edit_file`, and run commands with `run_command`. File tools back up existing files under `.oggi/backups/`. Shell commands do not have this backup protection. Command logs and analysis records are under `.oggi/agent-runs/`. The command timeout defaults to 120 seconds and can be set up to 1800 seconds.
+
+API sessions use individually named functions when supported. Adjacent independent reads can run concurrently. Writes and commands run in order. Automatic plan failures return preflight issues or a bounded log excerpt to the current turn. A revised plan can reuse completed steps with unchanged inputs and outputs. Partial files stay in place. Review those files before reusing their paths. The default limits are 60 tool calls and three repair attempts after the first failure per turn. Both are configurable per workspace in General settings.
+
+Manual drafts remain available. Use `/check` to inspect a draft offline and `/run` to execute it. The executor checks the inputs again and records the outcome in the run manifest.
 
 ### Input checks and output previews
 
@@ -47,7 +54,7 @@ The planner's `read_text` action reads workspace UTF-8 text in chunks of at most
 
 Each workspace has a private `runtime.sqlite3` beside its automatic conversation records. It stores bounded trajectory events with monotonic cursors, idempotent inbox messages, subagent assignments and reports, permission rules, and explicit Goals. The desktop polls by cursor after reconnecting. Running subagents carry a process owner and heartbeat lease; only expired or legacy leases become paused, and recovery requires an explicit action in **Settings → Agents**. Inbox messages are consumed before the next model request. The final report, parent notification and inbox receipts commit in one SQLite transaction.
 
-Permission modes are standard, read-only and strict. Ordered rules match planner reads, delegation and agent execution targets with `*` wildcards. The last matching rule applies. Read-only mode blocks running plans and desktop research cycles. A reviewed `/run` satisfies execution rules marked review, while model-initiated reads marked review require an allowing rule.
+Outside full access, permission modes are standard, read-only and strict. Ordered rules match planner reads, delegation and agent execution targets with `*` wildcards. The last matching rule applies. Read-only mode blocks running plans and desktop research cycles. A reviewed `/run` satisfies execution rules marked review, while model-initiated reads marked review require an allowing rule.
 
 Open **Goal mode** beside the project folder in the composer or from the active project menu. All chats in the workspace share one active goal, its turn count and its review result. The goal guides planning without approving execution. A goal needs an objective, a verifiable completion criterion, at least one local acceptance rule before completion, and an optional turn limit. Local rules check a workspace file, its SHA-256, or a fully completed run manifest. **Verify** evaluates those rules before and after a separate referee request. Completion requires passing local rules, an affirmative model verdict and passing referee checks. A blocked turn limit rejects further ordinary turns until the user pauses or resumes the Goal. The project panel shows the checks, turn limit, pause and resume controls, and the verdict.
 
@@ -105,6 +112,31 @@ Automatic history lives under `$XDG_STATE_HOME/oggi/sessions` (default
 move keeps the previous folder's snapshot. The picker shows times in UTC+8.
 History files contain chat text, so keep them private. Provider credentials
 and execution approvals are excluded. Review restored steps with `/plan`.
+
+### Desktop conversation controls
+
+On macOS, the red close button and Command-W hide the main window. Active chat and research workers, pending input and integrated terminals stay in the app. Click the Dock icon to return. Command-Q quits the app and ends its local workers. Closing a detached pane still returns it to the main window.
+
+- Type `#` to search project paths, use **+** to choose files or folders, or drag them into chat. Explicit external references extend `read_text` for that turn. For research, filter the folder listing and check individual sources. The limits are 96 KB of text, 32 MB per visual file and 256 MB of visual files in total.
+- Use **+ → Attach images** for PNG and JPEG, paste screenshots or select the image icon on a file reference. Preview the thumbnail before sending. The limit is eight images and 20 MiB combined after PNG conversion. The desktop keeps local copies under `$XDG_STATE_HOME/oggi/screenshots` for drafts and resending. Only the initial successful model request includes image bytes.
+- While a reply is in progress, edit, reorder or withdraw queued messages above the composer. The item under edit waits for Save, Cancel or Withdraw. Cancel keeps the original text in the queue. Use the up and down arrows in an empty composer to recall a submitted message and its attachments. **Steer now** sends a text correction at the next model or tool boundary. An already running command may finish. Right-click a saved message to fork the conversation or edit a user message in a new branch. Send the edited draft explicitly.
+- Open **Tasks and drafts** beside Search to inspect task status, restore drafts or recover interrupted input. The private `desktop-input.json` file holds drafts and task information. Restarting never replays commands automatically.
+- Open **+ → File changes in this chat** to review per-turn text changes and undo one file after verification. The project runtime database holds before and after versions. Explicit edits claim each file. Shell and workflow commands claim the project, and their side effects are outside editor undo.
+
+In Full access with automatic execution enabled, **Start research** runs an attached workflow after validating the steps and inputs. **Preview flow** and `/research --plan` create a draft. A draft is checked again at launch. Model review and study stopping criteria remain part of the research process.
+
+The interaction design draws on [Codex turn steering](https://github.com/openai/codex/blob/main/codex-rs/core/src/session/turn.rs), [Codex fork boundaries](https://github.com/openai/codex/blob/main/codex-rs/core/src/thread_manager.rs), [VS Code pending requests](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/chat/common/model/chatModel.ts) and [VS Code file undo](https://github.com/microsoft/vscode/pull/342469).
+
+### Computer Use in the desktop app
+
+In an ordinary project chat, ask oggi to operate a page or app. Use **+ → Computer Use** or `/computer` for the current preview, steps, takeover and settings. No separate service or MCP configuration is required. The plugin follows the existing project execution mode. Turning it off removes its tool from following requests and releases current controls. Plan-only turns, subagents and independent model panels have no computer access.
+
+- The isolated browser has its own session and no access to the main window's IPC or the user's default browser profile. Use an HTTP(S) URL or a regular local project file. Downloads go to the project's `Downloads` directory with exclusive filenames. Attach individual files to the current turn to make them available for an explicitly requested upload.
+- On macOS 14+, the app includes a native Swift helper. macOS Accessibility is needed for input. Screen Recording is needed for window screenshots and local OCR. Check the application's status under **Settings → Tools & extensions → Computer Use**. The isolated browser does not need either system grant. The selected native app remains open when the worker releases control.
+- Models with native functions and models using the JSON action format share the same snapshot and element references. Screenshots are opt-in per model request and can be disabled globally. Supported visual transports receive a transient PNG. Other models get text, controls and available local OCR. The target app may expose only a partial tree. Avoid operating on sensitive windows, since custom-drawn content may lack accessibility metadata.
+- Each action consumes the current snapshot. Observe again if a control changed. User interaction with the controlled view, takeover or cancellation stops the action loop. The local preview is refreshed after operations and is independent of model image delivery. The activity log contains action summaries, not screenshot bytes.
+
+Run the standalone browser checks with `electron computer-browser.smoke.cjs` and the complete local chat checks with `electron computer-use.smoke.cjs` from `desktop/electron` after building the frontend. The default checks use temporary projects and loopback model responses. To include the macOS Calculator integration test, compile the helper as described in [the native driver notes](../../desktop/electron/native/README.md) and set `OGGI_TEST_NATIVE=1`.
 
 ## Model access
 

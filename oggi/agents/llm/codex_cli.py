@@ -39,7 +39,7 @@ def _object(fields):
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-def _schema():
+def _schema(*, computer=False):
     string = {"type": "string"}
     integer = {"type": "integer"}
     strings = {"type":"array", "items":string}
@@ -51,7 +51,18 @@ def _schema():
     variants.update({action: {"text": string} for action in ("ask", "explain", "hold", "decline")})
     variants["approve"] = {"review_id": string}
     variants["workflow"] = {"text": string, "args": strings}
+    variants.update({
+        "grep": {"pattern": string, "path": string},
+        "write_file": {"path": string, "content": string},
+        "edit_file": {"path": string, "old_string": string, "new_string": string},
+        "run_command": {"command": string, "cwd": string, "timeout": integer},
+        "mcp": {"args": strings}, "table": {"path": string}, "offer_check": {"target": string},
+    })
     variants["delegate"] = {"tasks": strings}
+    if computer:
+        from ..tools.computer_use import FIELDS
+        variants["computer_use"] = {name:spec if name=="op" else {"anyOf":[spec,{"type":"null"}]}
+                                    for name,spec in FIELDS.items()}
     return _object({"response":{"anyOf":[_object({"action":{"type":"string","enum":[action]}, **fields})
                                         for action, fields in variants.items()]}})
 
@@ -88,7 +99,7 @@ def completion(messages, model, cancel):
     status()
     with tempfile.TemporaryDirectory(prefix="oggi-codex-turn-") as temp:
         schema = Path(temp) / "action.json"
-        schema.write_text(json.dumps(_schema()))
+        schema.write_text(json.dumps(_schema(computer="computer_use" in messages[0]["content"])))
         cmd = [_binary(), "-a", "never", "exec", "--ignore-user-config", "--ephemeral",
                "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'model_provider="openai"',
                "-c", 'forced_login_method="chatgpt"', "-c", 'web_search="disabled"',

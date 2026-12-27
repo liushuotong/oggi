@@ -1,7 +1,11 @@
 """Model transports and native tool-call replay for oggi agents."""
+import base64
+import io
 import json
 import os
 import queue
+import re
+import stat
 from functools import lru_cache
 from pathlib import Path
 import subprocess
@@ -15,7 +19,7 @@ from . import actions, usage_log
 from .context import ToolReply
 from .deltas import AnswerStream
 from .http_worker import activity_text
-from .policy import ModelEndpointError, RetryConfig, run_with_policy, trim_messages
+from .policy import ModelEndpointError, RetryConfig, classify_exception, run_with_policy, trim_messages
 from .settings import DEEPSEEK, DEEPSEEK_DEFAULT_EFFORT
 
 
@@ -45,14 +49,166 @@ def default_mode():
     return "api"
 
 
+_SCREENSHOT_LIMIT = 20 * 1024 * 1024
+
+
+def _check_png(data):
+    try:
+        from PIL import Image
+    except ImportError:
+        raise RuntimeError("当前环境缺少 Pillow，无法验证截图。") from None
+    if (len(data) > _SCREENSHOT_LIMIT or not data.startswith(b"\x89PNG\r\n\x1a\n")
+            or not data.endswith(b"\0\0\0\0IEND\xae\x42\x60\x82")):
+        raise ValueError("Invalid screenshot")
+    try:
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
+            if image.width * image.height > 42_000_000 or image.is_animated:
+                raise ValueError("Invalid screenshot dimensions")
+            image.verify()
+    except Image.DecompressionBombError:
+        raise ValueError("Oversized screenshot") from None
+
+
+def _screenshot_data(paths):
+    """Only accept PNGs created in the desktop's private screenshot directory."""
+    if not isinstance(paths, list) or len(paths) > 8:
+        raise RuntimeError("每轮最多添加 8 张截图。")
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    folder = state / "oggi" / "screenshots"
+    remaining = _SCREENSHOT_LIMIT
+    images = []
+    try:
+        if folder.is_symlink() or folder.parent.is_symlink():
+            raise ValueError()
+        root = folder.resolve(strict=True)
+        for name in paths:
+            if not isinstance(name, str):
+                raise ValueError()
+            path = Path(name)
+            if (not path.is_absolute() or path.parent not in (folder, root)
+                    or not re.fullmatch("[0-9a-f]{32}[.]png", path.name)):
+                raise ValueError()
+            file = root / path.name
+            before = file.lstat()
+            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+                raise ValueError()
+            if before.st_size > remaining:
+                raise RuntimeError("每轮截图合计不得超过 20 MiB。")
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            with os.fdopen(os.open(file, flags), "rb") as stream:
+                if not os.path.samestat(before, os.fstat(stream.fileno())):
+                    raise ValueError()
+                data = stream.read(remaining + 1)
+            if len(data) != before.st_size:
+                raise ValueError()
+            remaining -= len(data)
+            _check_png(data)
+            images.append(base64.b64encode(data).decode("ascii"))
+    except (ValueError, SyntaxError, OSError):
+        raise RuntimeError("截图已丢失、损坏或格式无效，请重新粘贴。") from None
+    return images
+
+
+def supports_computer_image(mode, model, api=None) -> bool:
+    """Whether this chat transport can send an explicitly requested window image."""
+    from ..research import visual
+    options = api or {}
+    capabilities = options.get("capabilities") or {}
+    if (not model or options.get("purpose", "chat") != "chat"
+            or options.get("supports_images") is False or capabilities.get("images") is False
+            or capabilities.get("computer_image") is False):
+        return False
+    return bool(visual.route_type(("", mode, model, {"provider": options.get("provider", "openai")})))
+
+
+def _valid_frame(value):
+    if not isinstance(value, str) or len(value) > 4 * ((_SCREENSHOT_LIMIT + 2) // 3):
+        return False
+    try:
+        _check_png(base64.b64decode(value, validate=True))
+    except (ValueError, SyntaxError, OSError, RuntimeError):
+        return False
+    return True
+
+
 def completion(mode, messages, model, cancel, *, api=None):
     options = api or {}
     end = options.get("activity_end")
     status = "failed"
+    images = options.get("turn_images")
+    # Consume the frame before any logging or transport copies of the options.
+    # Retries of this request can still use it. No subsequent model call can.
+    frame = options.pop("computer_frame", None)
+    if options.get("purpose", "chat") != "chat":
+        frame = None
+    without_frame = False
+    rejected_frame = False
+
+    def omit_frame(reason):
+        nonlocal frame, without_frame
+        frame = None
+        without_frame = True
+        notify = options.get("computer_image_notice")
+        if callable(notify):
+            notify(reason)
+
+    if frame is not None:
+        if images:
+            omit_frame("本次保留手动添加的图片，未附加电脑窗口截图。")
+        elif not supports_computer_image(mode, model, options):
+            omit_frame("当前连接不支持电脑截图，使用窗口文字和控件信息。")
+        elif not _valid_frame(frame):
+            omit_frame("电脑截图无效或过大，使用窗口文字和控件信息。")
+    if images or frame:
+        from ..research import visual
+        route = ("", mode, model, {"provider": options.get("provider", "openai")})
+    if images:
+        if not visual.route_type(route):
+            raise RuntimeError("当前连接不支持截图，请切换到支持图片的模型，或移除截图。")
+        images = _screenshot_data(images)
+
+    def wire_messages(active):
+        # Keep the image bytes out of the planner, context compaction, and checkpoints.
+        if not images and not frame and not without_frame:
+            return active
+        if not active or active[-1].get("role") != "user" or not isinstance(active[-1].get("content"), str):
+            raise RuntimeError("请在聊天消息中添加截图。")
+        content = active[-1]["content"]
+        if without_frame:
+            content += ("\nNo Computer Use screenshot was delivered. Use the observed accessibility tree "
+                        "and element IDs. Do not guess image coordinates.")
+        if images or frame:
+            content = visual.message(route, content, images or [frame], media_type="image/png")
+        return [*active[:-1], {**active[-1], "content": content}]
 
     def attempt(state):
+        nonlocal rejected_frame
         active = state.get("messages") if state.get("messages") is not None else messages
-        return _completion(mode, active, model, cancel, api=api)
+        try:
+            return _completion(mode, wire_messages(active), model, cancel, api=api)
+        except (ModelEndpointError, ValueError) as exc:
+            if (images and isinstance(exc, ModelEndpointError) and exc.status in (400, 415, 422)
+                    and re.search(r"image|vision|multimodal|media.type", exc.body, re.I)):
+                raise RuntimeError(f"接口拒绝了截图（HTTP {exc.status}），请检查模型的图片支持和大小限制。") from None
+            if not frame:
+                raise
+            code = classify_exception(exc).status
+            if code not in (400, 415, 422):
+                raise
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Cancelled") from None
+            rejected_frame = True
+            omit_frame(f"电脑截图请求被拒绝（HTTP {code}），改用窗口文字和控件信息。")
+        if mode == "chatgpt":
+            usage_log.retry()
+        return _completion(mode, wire_messages(active), model, cancel, api=api)
+
+    def accepted():
+        options.pop("turn_images", None)
+        if rejected_frame:
+            # Cache only after the same request succeeded without the frame.
+            # ModelContext resets these capabilities when the identity changes.
+            options.setdefault("capabilities", {})["computer_image"] = False
 
     def recover(failure, state):
         current = state.get("messages") if state.get("messages") is not None else messages
@@ -69,10 +225,11 @@ def completion(mode, messages, model, cancel, *, api=None):
         try:
             if mode in ("codex", "chatgpt"):
                 with usage_log.attempt(mode, model, options, cancel):
-                    answer = _completion(mode, messages, model, cancel, api=api)
+                    answer = attempt({"messages": messages})
             else:
                 answer = _completion(mode, messages, model, cancel, api=api)
             status = "completed"
+            accepted()
             return answer
         finally:
             if end:
@@ -91,6 +248,7 @@ def completion(mode, messages, model, cancel, *, api=None):
             rng=options.get("retry_rng"), initial_messages=messages,
         )
         status = "completed"
+        accepted()
         return answer
     finally:
         if end:
@@ -193,8 +351,11 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
 def _tool_reply(calls, *, reasoning=None, content=None, replay=None):
     ids = set()
     for call in calls:
-        if call["function"]["name"] != "next_action":
-            raise ValueError("Unexpected tool name.")
+        # The planner checks names against this turn's tools, so one invalid
+        # request can receive an error without losing its siblings.
+        name = call["function"]["name"]
+        if not isinstance(name, str) or not name:
+            raise ValueError("Missing tool name.")
         call_id = call.get("id")
         if not isinstance(call_id, str) or not call_id or call_id in ids:
             raise ValueError("Expected unique tool call IDs.")
@@ -225,7 +386,10 @@ def _text_history(messages):
     history = []
     for msg in messages:
         if msg.get("tool_calls"):
-            arguments = [call["function"]["arguments"] for call in msg["tool_calls"]]
+            arguments = [
+                fn["arguments"] if fn.get("name", "next_action") == "next_action" else fn["name"] + ": " + fn["arguments"]
+                for fn in (call["function"] for call in msg["tool_calls"])
+            ]
             history.append({"role": "assistant", "content": "\n".join(arguments)})
         elif msg["role"] == "tool":
             history.append({"role": "user", "content": "Tool observation:\n" + msg["content"]})
@@ -234,14 +398,15 @@ def _text_history(messages):
     return history
 
 
-def _anthropic(api, model, messages, fn, report):
+def _anthropic(api, model, messages, functions, report):
     base = api["base_url"].rstrip("/")
     payload = {"model": model, "system": messages[0]["content"], "max_tokens": 4096,
                "messages": _anthropic_history(messages[1:])}
     if api.get("effort") not in (None, "default", "off"):
         payload["output_config"] = {"effort": api["effort"]}
-    if fn:
-        payload["tools"] = [{"name": fn["name"], "description": fn["description"], "input_schema": fn["parameters"]}]
+    if functions:
+        payload["tools"] = [{"name": fn["name"], "description": fn.get("description", ""),
+                             "input_schema": fn["parameters"]} for fn in functions]
         if urlsplit(base).hostname == "api.anthropic.com":
             payload["cache_control"] = {"type": "ephemeral"}
     response = json.loads(_post_json(base + "/messages", payload, api_key=api["api_key"],
@@ -258,14 +423,17 @@ def _anthropic(api, model, messages, fn, report):
                 activity(block["thinking"])
     calls = [_call(b["id"], b["name"], b["input"]) for b in blocks if b["type"] == "tool_use"]
     if calls:
+        if response.get("stop_reason") == "max_tokens":
+            raise ValueError("Incomplete tool arguments.")
         return _tool_reply(calls, replay=blocks)
     return unwrap_json("".join(b["text"] for b in blocks if b["type"] == "text"))
 
 
-def _pi(api, model, messages, fn, report):
+def _pi(api, model, messages, functions, report):
     from .pi import request
     result = request({"action": "complete", "provider": api["provider"][3:], "model": model,
-                      "key": api["api_key"], "effort": api.get("effort"), "messages": messages, "tools": [fn] if fn else []}, 90, cancel=api.get("cancel"))
+                      "key": api["api_key"], "effort": api.get("effort"), "messages": messages,
+                      "tools": functions or []}, 90, cancel=api.get("cancel"))
     if result.get("toolsUnsupported"):
         raise ToolsUnsupported("This model does not accept native tools.")
     if activity := api.get("model_activity"):
@@ -279,7 +447,7 @@ def _pi(api, model, messages, fn, report):
                fresh + (usage.get("cacheWrite") or 0) if isinstance(fresh, int) else None)
     if replay := result.get("assistant"):
         blocks = [b for b in replay["content"] if b["type"] == "toolCall"]
-        if any(b.get("argumentsError") for b in blocks):
+        if replay.get("stopReason") == "length" or any(b.get("argumentsError") for b in blocks):
             raise ValueError("Incomplete tool arguments.")
         return _tool_reply([_call(b["id"], b["name"], b["arguments"]) for b in blocks], replay=replay)
     return unwrap_json(result["text"])
@@ -308,7 +476,7 @@ def _chat_cache(usage):
     return hit, miss
 
 
-def _chat(api, model, messages, fn, report):
+def _chat(api, model, messages, functions, report):
     payload = {"model": model, "messages": [m.get("_replay", m) for m in messages], "stream": False}
     effort = api.get("effort")
     if api.get("provider") == DEEPSEEK:
@@ -317,10 +485,12 @@ def _chat(api, model, messages, fn, report):
         payload["thinking"] = {"type": "disabled" if effort == "off" else "enabled"}
     if effort not in (None, "default", "off"):
         payload["reasoning_effort"] = effort
-    if fn:
-        payload["tools"] = [{"type": "function", "function": fn}]
-        if api.get("provider") == DEEPSEEK:
-            payload["tool_choice"] = {"type": "function", "function": {"name": fn["name"]}}
+    if functions:
+        payload["tools"] = [{"type": "function", "function": fn} for fn in functions]
+        if "tools" in api:
+            payload["tool_choice"] = "auto"
+        elif api.get("provider") == DEEPSEEK:
+            payload["tool_choice"] = {"type": "function", "function": {"name": functions[0]["name"]}}
     activity = api.get("model_activity")
     options = {}
     received_activity = False
@@ -332,7 +502,8 @@ def _chat(api, model, messages, fn, report):
 
     if api.get("answer_delta"):
         payload.update(stream=True, stream_options={"include_usage": True})
-        options["output_delta"] = AnswerStream(api["answer_delta"], api.get("actions", ())).feed
+        options["output_delta"] = AnswerStream(api["answer_delta"], api.get("actions", ()),
+                                               allow_prose="tools" in api).feed
     if activity:
         payload.update(stream=True, stream_options={"include_usage": True})
         options["activity"] = on_activity
@@ -349,6 +520,8 @@ def _chat(api, model, messages, fn, report):
         if note.strip():
             activity(note)
     if message.get("tool_calls"):
+        if response["choices"][0].get("finish_reason") in ("length", "content_filter"):
+            raise ValueError("Incomplete tool arguments.")
         replay = None
         if "reasoning_details" in message:
             replay = {"role": "assistant", **{k: message[k] for k in
@@ -358,20 +531,66 @@ def _chat(api, model, messages, fn, report):
     return unwrap_json(message["content"])
 
 
-def _responses(api, model, messages, fn, report):
-    # Independent stateless requests. Replay previous tool results as text to
-    # avoid requiring server-side response IDs from different gateways.
-    payload = {"model": model, "input": _text_history(messages), "store": False}
+def _responses_history(messages):
+    # Stateless function calls carry their own call_id. Do not depend on a
+    # server-side response record or send Chat Completions message fields.
+    items = []
+    for msg in messages:
+        if msg.get("tool_calls"):
+            for call in msg["tool_calls"]:
+                items.append({"type": "function_call", "call_id": call["id"],
+                              "name": call["function"]["name"], "arguments": call["function"]["arguments"]})
+        elif msg["role"] == "tool":
+            items.append({"type": "function_call_output", "call_id": msg["tool_call_id"], "output": msg["content"]})
+        else:
+            items.append({"role": msg["role"], "content": msg["content"]})
+    return items
+
+
+def _responses(api, model, messages, functions, report):
+    history = _responses_history(messages) if "tools" in api else _text_history(messages)
+    payload = {"model": model, "input": history, "store": False}
     effort = api.get("effort")
     if effort not in (None,"default","off"):
         payload["reasoning"] = {"effort": effort}
-    if (api.get("model_activity") and effort not in ("none","off")
-            and api["base_url"].rstrip("/")=="https://api.openai.com/v1"):
-        payload.setdefault("reasoning",{})["summary"]="auto"
-    if fn:
-        payload["tools"] = [{"type": "function", **fn, "strict": False}]
-    raw = _post_json(api["base_url"].rstrip("/") + "/responses", payload,
-                     api_key=api["api_key"], timeout_seconds=240 if api.get("research_cycle") else 90, cancel=api.get("cancel"))
+    activity = api.get("model_activity")
+    capabilities = api.setdefault("capabilities", {})
+    public = api["base_url"].rstrip("/") == "https://api.openai.com/v1"
+    if (activity and effort not in ("none", "off") and api.get("request_summary", public)
+            and capabilities.get("reasoning_summary", True)):
+        payload.setdefault("reasoning", {})["summary"] = "auto"
+        if api.get("request_summary"):
+            payload["stream"] = True
+    if functions:
+        payload["tools"] = [{"type": "function", **fn, "strict": False} for fn in functions]
+    received = False
+
+    def publish(note):
+        nonlocal received
+        received = True
+        activity(note)
+
+    def post(body):
+        return _post_json(api["base_url"].rstrip("/") + "/responses", body,
+                          api_key=api["api_key"], timeout_seconds=240 if api.get("research_cycle") else 90,
+                          cancel=api.get("cancel"), activity=publish if activity else None)
+
+    try:
+        raw = post(payload)
+    except ModelEndpointError as exc:
+        # Do not retry authentication, quota, or unrelated request errors.
+        if (exc.status not in (400, 422) or not payload.get("reasoning", {}).get("summary")
+                or not re.search(r"reasoning(?:\.summary|\[summary\])", exc.body, re.I)
+                or not re.search(r"unsupported|not supported|does not support|unknown|unrecognized|not allowed", exc.body, re.I)):
+            raise
+        capabilities["reasoning_summary"] = False
+        retry = dict(payload)
+        retry.pop("stream", None)
+        retry.pop("reasoning")
+        if effort not in (None, "default", "off"):
+            retry["reasoning"] = {"effort": effort}
+        usage_log.retry()
+        raw = post(retry)
     response = json.loads(raw)
     if response.get("status") not in (None, "completed") or response.get("error"):
         raise ValueError("Responses request did not complete.")
@@ -381,15 +600,17 @@ def _responses(api, model, messages, fn, report):
     usage_log.tokens(total, usage.get("output_tokens"), hit)
     if report:
         report(hit,total-hit if type(hit) is int and type(total) is int else None)
+    if activity and not received:
+        from .http_worker import SummaryStream
+        summaries = SummaryStream(activity)
+        for index, item in enumerate(response.get("output", [])):
+            summaries.item(item, index)
     calls=[]
     text=[]
     for item in response.get("output", []):
-        if item.get("type")=="reasoning" and api.get("model_activity"):
-            for part in item.get("summary") or []:
-                if part.get("type")=="summary_text" and part.get("text"):
-                    api["model_activity"](part["text"])
-        elif item.get("type")=="function_call":
-            calls.append(_call(item["call_id"],item["name"],json.loads(item["arguments"])))
+        if item.get("type")=="function_call":
+            calls.append({"id": item["call_id"], "type": "function",
+                          "function": {"name": item["name"], "arguments": item["arguments"]}})
         elif item.get("type")=="message":
             text.extend(c["text"] for c in item["content"] if c.get("type")=="output_text")
     if calls:
@@ -421,16 +642,24 @@ def complete(api, model, messages):
     if name.startswith("pi:") and name != DEEPSEEK:
         transport = _pi
     capabilities = api.setdefault("capabilities", {})
-    fn = _tool(api["actions"],api.get("suggest_next"))["function"] if api.get("actions") else None
+    if "tools" in api:
+        functions = [tool["function"] for tool in api["tools"]]
+    elif api.get("actions"):
+        functions = [_tool(api["actions"], api.get("suggest_next"))["function"]]
+    else:
+        functions = []
     report = api.get("observe_usage")
-    if fn and capabilities.get("tools", True):
+    if functions and capabilities.get("tools", True):
         try:
             with usage_log.attempt(name, model, api, api.get("cancel")):
-                return transport(api, model, messages, fn, report)
+                return transport(api, model, messages, functions, report)
         except ToolsUnsupported:
             capabilities["tools"] = False
     with usage_log.attempt(name, model, api, api.get("cancel")):
-        return transport(api, model, _text_history(messages), None, report)
+        # Responses still needs call IDs paired with their tool outputs on
+        # a final (tools=[]) turn. A provider that rejected tools gets prose.
+        keep_pairs = name == "responses" and "tools" in api and capabilities.get("tools", True)
+        return transport(api, model, messages if keep_pairs else _text_history(messages), None, report)
 
 
 def unwrap_json(text):

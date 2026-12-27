@@ -41,6 +41,106 @@ def activity_text(message):
     return ""
 
 
+def response_events(source, cancel=None):
+    pending = []
+    size = 0
+    for raw in source:
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Cancelled")
+        line = raw.decode("utf-8").rstrip("\r\n")
+        if line.startswith("data:"):
+            pending.append(line[5:].lstrip(" "))
+            size += len(line)
+            if size > 4_000_000:
+                raise ValueError("ChatGPT sent an oversized event.")
+        elif not line and pending:
+            data = "\n".join(pending)
+            pending.clear()
+            size = 0
+            if data != "[DONE]":
+                yield json.loads(data)
+
+
+class SummaryStream:
+    """Merge public summary events, never the raw or encrypted reasoning item."""
+    def __init__(self, emit):
+        self.emit = emit
+        self.parts = {}
+        self.indices = {}
+
+    def _push(self, index, part, text, *, delta=False):
+        if not self.emit or not isinstance(text,str) or not text:
+            return
+        key = (index,part)
+        previous = self.parts.get(key,"")
+        if not delta:
+            if not text.startswith(previous):
+                return
+            text = text[len(previous):]
+        if text:
+            separator = "\n\n" if self.parts and key not in self.parts else ""
+            self.parts[key] = previous + text
+            self.emit(separator + text)
+
+    def item(self, item, index):
+        if not isinstance(item,dict) or item.get("type")!="reasoning":
+            return
+        index=self.indices.get(item.get("id"),index)
+        for i, part in enumerate(item.get("summary") or []):
+            if isinstance(part,dict) and part.get("type")=="summary_text":
+                self._push(index,i,part.get("text"))
+
+    def feed(self, event):
+        kind=event.get("type","")
+        index=event.get("output_index",0)
+        if event.get("item_id"):
+            index=self.indices.setdefault(event["item_id"], event.get("output_index",event["item_id"]))
+        part=event.get("summary_index",0)
+        if kind=="response.reasoning_summary_text.delta":
+            self._push(index,part,event.get("delta"),delta=True)
+        elif kind=="response.reasoning_summary_text.done":
+            self._push(index,part,event.get("text"))
+        elif kind=="response.reasoning_summary_part.done":
+            value=event.get("part") or {}
+            if value.get("type")=="summary_text":
+                self._push(index,part,value.get("text"))
+        elif kind=="response.output_item.done":
+            self.item(event.get("item"),index)
+
+
+def read_responses_stream(source, progress):
+    """Publish only summary parts. Preserve the completed response for native tool dispatch."""
+    summaries = SummaryStream(progress)
+    items = {}
+    text = {}
+    for event in response_events(source):
+        summaries.feed(event)
+        kind = event.get("type")
+        if kind == "response.output_item.done" and isinstance(event.get("item"), dict):
+            items[event.get("output_index", len(items))] = event["item"]
+        if kind in ("response.output_text.delta", "response.output_text.done"):
+            key = (event.get("output_index", 0), event.get("content_index", 0))
+            if kind.endswith(".delta"):
+                text[key] = text.get(key, "") + (event.get("delta") or "")
+            elif event.get("text"):
+                text[key] = event["text"]
+        if kind == "response.completed":
+            response = event["response"]
+            if not response.get("output") and items:
+                response["output"] = [items[key] for key in sorted(items)]
+            # Some compatible servers send only usage in their final event.
+            output = response.get("output") or []
+            if text and not any(i.get("type") in ("function_call", "message") for i in output):
+                content = [{"type":"output_text", "text":text[k]} for k in sorted(text)]
+                response["output"] = [*output, {"type":"message", "content":content}]
+            for index, item in enumerate(output):
+                summaries.item(item, index)
+            return response
+        if kind in ("error", "response.failed", "response.incomplete"):
+            raise ValueError("Responses stream failed")
+    raise ValueError("Incomplete model stream")
+
+
 def read_chat_stream(response, progress, fragment=None):
     """Assemble a Chat Completions SSE reply, keeping indexed tool calls separate."""
     message = {"role": "assistant", "content": ""}
@@ -65,6 +165,9 @@ def read_chat_stream(response, progress, fragment=None):
         for choice in chunk.get("choices", []):
             if choice.get("index", 0) != 0:
                 continue
+            if (choice.get("finish_reason") in ("length", "content_filter")
+                    and (calls or (choice.get("delta") or {}).get("tool_calls"))):
+                raise ValueError("Incomplete model stream")
             finished |= bool(choice.get("finish_reason"))
             delta = choice.get("delta") or {}
             if isinstance(delta.get("content"), str):
@@ -86,9 +189,17 @@ def read_chat_stream(response, progress, fragment=None):
                 call["id"] += part.get("id") or ""
                 for key in ("name", "arguments"):
                     call["function"][key] += (part.get("function") or {}).get(key) or ""
+                name = call["function"]["name"]
                 if (fragment and len(calls) == 1 and part["index"] == 0 and not message["content"]
-                        and call["function"]["name"] == "next_action"):
+                        and name in {"next_action", "reply", "ask", "explain", "decline", "hold"}):
                     args = call["function"]["arguments"]
+                    if name != "next_action":
+                        # Feed only display tools to the existing action text
+                        # decoder. Preserve the original arguments on the wire.
+                        args = args.lstrip()
+                        if not args.startswith("{"):
+                            continue
+                        args = '{"action":"' + name + '",' + args[1:]
                     if len(args) > sent:
                         fragment(args[sent:])
                         sent = len(args)
@@ -124,6 +235,8 @@ def request(body, on_retry=None):
                     print(json.dumps({"activity": note}), flush=True)
                 def fragment(text):
                     print(json.dumps({"fragment": text}), flush=True)
+                if "input" in body["payload"]:
+                    return {"response": json.dumps(read_responses_stream(response, progress))}
                 return {"response": json.dumps(read_chat_stream(response, progress, fragment if body.get("deltas") else None))}
             return {"response": response.read().decode("utf-8")}
     except urllib.error.HTTPError as exc:

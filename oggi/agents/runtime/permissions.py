@@ -4,14 +4,29 @@ import re
 from uuid import uuid4
 
 
-MODES = {"standard", "read_only", "strict"}
+MODES = {"open", "standard", "read_only", "strict"}
 ACTIONS = {"read", "external", "delegate", "execute"}
 EFFECTS = {"allow", "review", "deny"}
 DEFAULTS = {
+    "open": {action: "allow" for action in ACTIONS},
     "standard": {"read": "allow", "external": "allow", "delegate": "allow", "execute": "review"},
     "read_only": {"read": "allow", "external": "allow", "delegate": "allow", "execute": "deny"},
     "strict": {"read": "allow", "external": "review", "delegate": "review", "execute": "review"},
 }
+
+EXECUTION_DEFAULTS = {"auto_execute": True, "max_auto_fix": 3, "max_tool_steps": 60}
+
+
+def _execution_options(value):
+    if not isinstance(value, dict) or value.keys() - EXECUTION_DEFAULTS.keys():
+        raise ValueError("执行设置格式无效")
+    options = {**EXECUTION_DEFAULTS, **value}
+    if type(options["auto_execute"]) is not bool:
+        raise ValueError("自动执行开关无效")
+    for key, low, high in (("max_auto_fix", 0, 100), ("max_tool_steps", 1, 1000)):
+        if type(options[key]) is not int or not low <= options[key] <= high:
+            raise ValueError(f"{key} 需为 {low} 到 {high} 的整数")
+    return options
 
 
 class PermissionPolicy:
@@ -19,8 +34,17 @@ class PermissionPolicy:
         self.store = store
 
     def load(self):
-        value = self.store.get_metadata("permissions", {"version": 1, "mode": "standard", "rules": []})
+        value = self.store.get_metadata("permissions", {"version": 1, "mode": "open", "rules": []})
         return self.validate(value)
+
+    def options(self):
+        return _execution_options(self.store.get_metadata("execution_options", {}))
+
+    def set_options(self, changes):
+        if not isinstance(changes, dict) or not changes:
+            raise ValueError("执行设置格式无效")
+        options = _execution_options({**self.options(), **changes})
+        return self.store.set_metadata("execution_options", options)
 
     def validate(self, value):
         if not isinstance(value, dict) or value.get("version") != 1 or value.get("mode") not in MODES:
@@ -71,8 +95,8 @@ class PermissionPolicy:
         value = self.load()
         decision = DEFAULTS[value["mode"]][action]
         matched = None
-        if value["mode"] == "read_only" and action == "execute":
-            return {"decision": "deny", "rule": None, "action": action, "target": target}
+        if value["mode"] == "open" or (value["mode"] == "read_only" and action == "execute"):
+            return {"decision": decision, "rule": None, "action": action, "target": target}
         for rule in value["rules"]:
             if rule["action"] == action and fnmatchcase(target.casefold(), rule["target"].casefold()):
                 decision, matched = rule["effect"], rule["id"]
@@ -84,7 +108,7 @@ class PermissionPolicy:
         if decision == "deny":
             raise PermissionError(f"权限规则已拒绝 {action} · {target or '*'}")
         if decision == "review" and not approved:
-            raise PermissionError(f"此操作需要人工权限确认：{action} · {target or '*'}。请在多智能体设置中添加允许规则。")
+            raise PermissionError(f"此操作需要人工权限确认：{action} · {target or '*'}。")
         return result
 
     def require_plan(self, steps):

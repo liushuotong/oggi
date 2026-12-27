@@ -1,9 +1,13 @@
+import {computerAction,ComputerStrip,ComputerPanel,ComputerSettings} from './components/ComputerUse'
+import {InputQueue,Mentions,useMentions,useInputHistory,TaskInbox} from './components/ChatTools'
+import {TurnChanges} from './components/TurnChanges'
+import {Bell,Image as ImageIcon} from 'lucide-react'
 import {ToolbarPopup} from './components/ToolbarPopup'
 import {ToolCatalog, NativeForm, formArgs} from './components/ToolCatalog'
 import {Research,ResearchProgress} from './Research'
 import {handlePipelineEvent} from './ResearchPipeline'
 import {ShortcutSettings,shortcutAction} from './Shortcuts'
-import {ProjectGoals,RuntimeSettings} from './RuntimeSettings'
+import {ExecutionSettings,ProjectGoals,RuntimeSettings} from './RuntimeSettings'
 import {Connections} from "./Connections"
 import {ArrowUpRight,FlaskConical,Zap,RotateCcw,ChevronsUpDown,ChevronsDownUp,HardDrive,Leaf,Sparkles} from "lucide-react"
 import React,{useEffect as effect,useState as state,useRef as ref,useMemo as memo} from 'react'
@@ -17,7 +21,8 @@ import {Actions} from 'flexlayout-react'
 import {Dock} from './workbench/model.mjs'
 import {registerViews} from './workbench/registry'
 import {ContextMeter,contextUsage,budget} from './components/ContextMeter'
-import {FileTree,TreePicker} from './components/FileTree'
+import {FileTree,TreePicker,basename} from './components/FileTree'
+import {dragPath,usePathDrop,acceptsPaths} from './components/PathDrop'
 import {launch,receiveTerminal} from './views/Terminal'
 import '@xyflow/react/dist/style.css'
 import '@xterm/xterm/css/xterm.css'
@@ -28,11 +33,12 @@ const api=window.oggi,send=api.send,call=api.call,mac=api.platform==='darwin'
 const file=(s='')=>s.split(/[\\/]/).pop()||s
 const num=(n)=>n==null?'—':n.toLocaleString('en-US')
 const short=(n)=>n==null?'—':new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(n)
-let store:any={page:'chat',panel:'',prefs:{},q:{},stream:[],threads:[],projects:[],info:{},s:{},gen:{},design:{},boards:{},drafts:{},activity:[],ready:false}
-let notify,unsub,counter=0,requests={},afterPick,timeout
+const chatKey=(path,id)=>JSON.stringify([path,id])
+let store:any={inputKey:'',attaching:{},submitting:{},page:'chat',panel:'',prefs:{},q:{},stream:[],threads:[],projects:[],info:{},s:{},gen:{},design:{},boards:{},drafts:{},references:{},tasks:{},draftPaths:{},queue:[],activity:[],ready:false}
+let notify,unsub,counter=0,requests={},timeout
 const typedAnswers=new Set<string>()
 function AnswerBody({a,r,i}){
- const key=a.sid+':'+r.turn+':'+i
+ const key=a.inputKey+':'+r.turn+':'+i
  const [animate]=state(()=>!r.restored&&!r.notice&&r.role==='agent'&&r.turn>0&&!r.streaming&&!r.wasStreaming&&
   i===a.stream.length-1&&a.prefs.typing!==false&&!typedAnswers.has(key))
  effect(()=>{if(animate){typedAnswers.add(key);if(typedAnswers.size>4000)typedAnswers.delete(typedAnswers.values().next().value)}},[animate,key])
@@ -57,11 +63,10 @@ function info(section,name='',key=section){
 function refresh(){send('desktop_history',{paths:store.projects});send('refresh_state')}
 function greeting(){return ((store.hello??Math.floor(Math.random()*6))+1+Math.floor(Math.random()*5))%6}
 function openChat(path=store.cwd,id='new'){
+ if(Object.values(store.tasks).some((r:any)=>r.id===id&&r.path===path&&r.unread))call('taskRead',{id,path})
  if(path===store.cwd&&id===store.sid){set({page:'chat',panel:'',search:false,menu:''});return}
- if(store.busy||store.designBusy||store.s.run_status==='running'){
-  err(t('当前任务结束后可切换对话。','Wait for the current task to finish before switching chats.'));return
- }
- set({page:'chat',panel:'',popup:'',search:false,menu:'',hello:id==='new'?greeting():store.hello})
+ if(store.switching||!store.ready)return
+ set({switching:true,page:'chat',panel:'',popup:'',search:false,menu:'',hello:id==='new'?greeting():store.hello})
  send('switch_chat',{path,id})
 }
 function chatAction(item,action,title=''){
@@ -73,20 +78,19 @@ function openResearchFlow(draftId=''){
  set({page:'auto',autoTab:'research',researchViewMode:'flow',researchDraftOpen:draftId||'',researchChat:null,popup:'',menu:''})
 }
 function openResearch(question=''){
- const {sid,researchDrafts}=store
+ const {sid,inputKey,researchDrafts}=store
  if(!sid)return
  const text=question.replace(/^\/research(?:\s+|$)/,'').trim()
- const previous=researchDrafts?.[sid]
+ const previous=researchDrafts?.[inputKey]
  set({popup:'',menu:'',researchChat:sid,researchDrafts:{...researchDrafts,
-   [sid]:{...previous,...(text?{question:text}:{})}}})
+   [inputKey]:{...previous,...(previous?.composerQuestion!==text&&(text||previous?.composerQuestion)?{question:text}:{}),composerQuestion:text}}})
 }
 const chatRef=/^oggi:\/\/chat\/([a-f0-9]{32})\/?$/i
 function visitChat(value){
  const match=chatRef.exec(value.trim())
  if(!match)return false
- const target=store.threads?.find(row=>row.id===match[1]&&row.area==='active')
+ const target=threadList().find(row=>row.id===match[1]&&row.area==='active')
  if(!target)err(t('本机找不到这段对话，请检查项目和归档。','Chat not found in recent projects. Check the archive.'))
- else if(store.busy||store.designBusy)err(t('任务结束后可打开对话。','Wait for the current task to finish.'))
  else if(target.id!==store.sid)openChat(target.path,target.id)
  return true
 }
@@ -102,6 +106,9 @@ function copyItem(label,text){
 }
 function chatLink(id){
  return /^[a-f0-9]{32}$/.test(id||'')&&copyItem(t('复制本机对话链接','Copy local chat link'),'oggi://chat/'+id)
+}
+function forkChat(row,edit=false){
+ send('desktop_fork',{workspace:store.cwd,session:store.sid,index:row.historyIndex,edit})
 }
 function messageMenu(e,row){
  const element=e.currentTarget
@@ -123,13 +130,15 @@ function messageMenu(e,row){
  const quote=selection||text
  const id=store.threads?.find(item=>item.id===store.sid&&item.area==='active')?.id
  showMenu(e,[
+  Number.isInteger(row.historyIndex)&&{label:t('从这里新建分支','Fork from here'),icon:GitBranch,run:()=>forkChat(row)},
+  row.role==='user'&&Number.isInteger(row.historyIndex)&&{label:t('编辑并重发','Edit and resend'),icon:Pencil,run:()=>forkChat(row,true)},
   copyItem(t('复制链接地址','Copy link address'),url),
   url&&{label:t('打开链接','Open link'),icon:ArrowUpRight,run:()=>visitChat(url)||call('external',url)},
   copyItem(t('复制选中文字','Copy selection'),selection),
   copyItem(t('复制消息','Copy message'),text),
   copyItem(t('复制 Markdown','Copy Markdown'),row.text),
   {label:t('引用到输入框','Quote in chat'),icon:MessageSquare,run:()=>{
-    const current=store.drafts[store.sid]||''
+    const current=store.drafts[store.inputKey]||''
     draft((current?current+'\n\n':'')+quote.split('\n').map(line=>'> '+line).join('\n')+'\n\n')
     requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus())
   }},
@@ -180,7 +189,34 @@ function planMode(enabled){
  send('desktop_plan_mode',{session:store.sid,enabled})
  set({popup:''})
 }
-function ask(message,delivery=''){
+// A renderer can outlive a workspace change. Only the matching acknowledgement
+// may clear a draft, and only while it is still the version that was sent.
+const submissions=new Map<string,any>()
+function submit(kind,payload,clear='chat'){
+ const {sid,cwd,inputKey:key,drafts,references,researchDrafts,picks}=store
+ if(!store.ready||!key||store.switching||store.submitting[key]||store.attaching[key])return
+ const input_id=crypto.randomUUID()
+ submissions.set(input_id,{sid,cwd,key,text:drafts[key],refs:references[key],research:researchDrafts?.[key],clear,picks})
+ set({submitting:{...store.submitting,[key]:input_id}})
+ send(kind,{...payload,session:sid,workspace:cwd,input_id})
+}
+function receipt({id,accepted}){
+ const input=submissions.get(id)
+ if(!input)return
+ submissions.delete(id)
+ const {key,sid,cwd,text,refs,research,clear,picks}=input
+ if(store.submitting[key]!==id)return
+ set({submitting:{...store.submitting,[key]:null}})
+ if(!accepted)return
+ if(clear&&store.drafts[key]===text&&store.references[key]===refs)discard(sid,cwd)
+ if(clear==='research'&&store.researchDrafts?.[key]===research)
+  set({researchDrafts:{...store.researchDrafts,[key]:undefined}})
+ if(key===store.inputKey&&clear){
+  set({researchMode:null,...(store.picks===picks?{picks:[]}:{}),...(clear==='research'?{researchChat:null}:{})})
+ }
+}
+function ask(message,delivery='',references=[],images=[],fromComposer=false){
+ if(fromComposer&&!references.length&&!images.length&&['/compact','压缩上下文','立即压缩上下文','/research','/new','/resume','/api','/model','/effort','/usage','/tools','/init','/instructions','/workspace','/computer'].includes(message.trim()))draft('')
  if(visitChat(message))return
  if(['/plan','/plan off'].includes(message.trim()))return planMode(message.trim()==='/plan')
  if(['/compact','压缩上下文','立即压缩上下文'].includes(message.trim())){set({popup:'meter'});send('desktop_compact',{session:store.sid});return}
@@ -189,26 +225,198 @@ function ask(message,delivery=''){
  if(message==='/new')return openChat()
  if(message==='/resume')return set({search:true})
  if(['/api','/model','/effort'].includes(message))return nav('models')
+ if(message==='/computer')return nav('computer')
  if(message==='/usage')return nav('usage')
  if(message==='/tools'){set({toolsTab:'catalog'});nav('tools');return}
  if(message==='/init'||message==='/instructions')return nav('instructions')
  if(message==='/workspace')return browse(store.cwd,p=>openChat(p),'folder')
  set({page:'chat',panel:'',popup:'',menu:''})
- send('submit_user_turn',{message,delivery})
+ if(fromComposer)submit('submit_user_turn',{message,delivery,references,images})
+ else send('submit_user_turn',{message,delivery,references,images,session:store.sid,workspace:store.cwd})
 }
-function draft(text){set({drafts:{...store.drafts,[store.sid]:text}})}
-function compose(text){draft([store.drafts[store.sid],text].filter(Boolean).join('\n'));set({page:'chat',panel:'',popup:''})}
-function browse(path,cb,mode='file'){afterPick=cb;set({picker:{mode,path}})}
+function saveInput(id,path,text,refs){
+ if(!id||!path)return
+ const key=chatKey(path,id)
+ set({drafts:{...store.drafts,[key]:text},references:{...store.references,[key]:refs},draftPaths:{...store.draftPaths,[key]:{id,path}}})
+ call('draft',{id,path,text,refs}).catch(err)
+}
+function setReferences(id,items,path=store.cwd){
+ saveInput(id,path,store.drafts[chatKey(path,id)]||'',items)
+}
+function discard(id,path=store.cwd){saveInput(id,path,'',[])}
+let recovering=null
+function inputParts(message,{references=[],images=[],folders=[]}={}){
+ const quoted=new Set(references.map(x=>JSON.stringify(x)))
+ const text=message.split('\n').filter(line=>!quoted.has(line)).join('\n')
+ const refs=[...references.map(path=>({path,folder:folders.includes(path)})),...images.map(path=>({path,image:true}))]
+ return {text,refs}
+}
+function visitTask(row,input=null){
+ const {id,path}=row
+ const key=chatKey(path,id)
+ const saved=key===store.inputKey||parkedChats.has(key)||store.threads.some(x=>x.id===id&&x.area==='active'&&x.path===path)
+ const {text,refs}=input?inputParts(input.message,input):{text:store.drafts[key]||'',refs:store.references[key]||[]}
+ if(input||!saved)recovering={id,path,text,refs,move:!input&&!saved}
+ if(key===store.inputKey)restoreInput()
+ if(!saved)call('taskRead',{id,path})
+ openChat(path,saved?id:'new')
+}
+function restoreInput(){
+ if(!recovering||recovering.path!==store.cwd)return
+ const {id,text,refs,move}=recovering
+ recovering=null
+ const target=store.sid
+ const draft=[store.drafts[store.inputKey],text].filter(Boolean).join('\n')
+ const items=[...(store.references[store.inputKey]||[]),...refs]
+ saveInput(target,store.cwd,draft,[...new Map(items.map(x=>[x.path,x])).values()])
+ if(move&&id!==target)discard(id)
+}
+// Preserve insertion order across native dialogs, paste and drops. In-flight
+// file resolution belongs to its original conversation even if the user leaves.
+const loadingInputs=new Map<string,Promise<void>>()
+function addReferences(load,box?,open=false){
+ const {sid,cwd,inputKey:key}=store
+ if(!sid||store.switching)return
+ set({popup:'',attaching:{...store.attaching,[key]:(store.attaching[key]||0)+1}})
+ const job=(loadingInputs.get(key)||Promise.resolve()).then(async()=>{
+  const items=await load(store.references[key]||[])
+  if(!items?.length)return
+  const all=[...(store.references[key]||[]),...items]
+  setReferences(sid,[...new Map(all.map(x=>[x.source||x.path,x])).values()],cwd)
+  if(store.inputKey===key&&!store.switching){
+   if(open)set({page:'chat',panel:''})
+   if(!store.panel&&!store.researchChat&&!store.picker)box?.focus()
+  }
+ }).catch(err).finally(()=>{
+  if(loadingInputs.get(key)===job)loadingInputs.delete(key)
+  set({attaching:{...store.attaching,[key]:Math.max(0,store.attaching[key]-1)}})
+ })
+ loadingInputs.set(key,job)
+ return job
+}
+function pasteFiles(e,box){
+ const files=Array.from(e.clipboardData.files as FileList)
+ if(!files.length)return
+ e.preventDefault()
+ const images=files.filter(x=>x.type==='image/png')
+ const paths=files.filter(x=>x.type!=='image/png').map(x=>api.filePath(x)).filter(Boolean)
+ if(paths.length)attach(paths,box)
+ if(!images.length){
+  if(!paths.length)err(t('请粘贴 PNG 截图或本地文件。','Paste a PNG screenshot or local files.'))
+  return
+ }
+ addReferences(async refs=>{
+  const existing=refs.filter(x=>x.image)
+  if(images.length+existing.length>8||[...images,...existing].reduce((n,x)=>n+(x.size||x.bytes||0),0)>20*1024*1024)
+   throw Error(t('每轮最多 8 张截图，合计 20 MiB。','Up to 8 screenshots and 20 MiB per turn.'))
+  return Promise.all(images.map(async f=>call('screenshot',new Uint8Array(await f.arrayBuffer()))))
+ },box)
+}
+function attach(input:string|string[],box?){
+ return addReferences(async()=>{
+  if(!Array.isArray(input))return call('pickReferences',input)
+  if(!input.length)throw Error(t('请拖入本地文件或文件夹。','Drop local files or folders.'))
+  return call('references',input)
+ },box,!box)
+}
+function attachImage(box,paths?:string[]){
+ return addReferences(async refs=>{
+  const existing=refs.filter(x=>x.image)
+  const limits={count:existing.length,bytes:existing.reduce((n,x)=>n+(x.bytes||0),0)}
+  return paths?call('imageReferences',paths,limits):call('pickReferences','image',limits)
+ },box)
+}
+async function viewReference(item,label){
+ if(!item.image)return call('show',item.path)
+ const key=store.inputKey
+ const url=await call('imagePreview',item.path)
+ if(key===store.inputKey)set({text:{image:url,title:label}})
+}
+function draft(text){saveInput(store.sid,store.cwd,text,store.references[store.inputKey]||[])}
+function compose(text){draft([store.drafts[store.inputKey],text].filter(Boolean).join('\n'));set({page:'chat',panel:'',popup:''})}
+function browse(path,accept,mode='file'){set({picker:{mode,path,accept,id:++counter}})}
 const level=k=>({off:t('关闭','Off'),none:t('无','None'),minimal:t('最低','Minimal'),default:t('默认','Default'),low:t('低','Low'),medium:t('中','Medium'),high:t('高','High'),xhigh:t('极高','Extra high'),max:t('最高','Max')})[k]||k
 // A checkpoint sends reset, history rows, then the new session snapshot.
 // Keep the previous conversation visible until its replacement is complete.
 let restoredRows:any[]|null=null
+// Retain live rows only while a task is away. Completed chats use their normal checkpoint.
+const parkedChats=new Map<string,any>()
+function updateBackground({session,workspace,row:{event_type:k,payload:p}}){
+ if(k==='desktop_input_status')return receipt(p)
+ const chat=parkedChats.get(chatKey(workspace,session))
+ if(!chat)return
+ if(k==='state_snapshot')chat.s=p
+ if(k==='progress_delta')chat.stage={...p,start:Date.now()}
+ if(k==='queued_input_update')Object.assign(chat,{queued:p.count,queue:p.items})
+ if(k==='turn_started')Object.assign(chat,{begin:Date.now(),stage:null,checkChoices:[],nextSteps:[]})
+ if(k==='research_progress')chat.liveResearch=p
+ if(k==='turn_settled')chat.stream=chat.stream.map(x=>x.turn===p.turn_id&&x.streaming?{...x,streaming:false}:x)
+ if(k==='context_compacting')chat.compacting=p.active
+ if(k==='context_compacted')chat.stream.push({role:'compacted',summary:p.summary,automatic:p.automatic,method:p.method||'local'})
+ if(k==='next_steps')chat.nextSteps=p.items
+ if(k==='skill_choices')chat.checkChoices=p.choices
+ if(k==='desktop_design')chat.design=p
+ if(['desktop_error','error','api_error'].includes(k))err(file(chat.cwd)+' · '+(p.message||p.text||p.error))
+ Object.assign(chat,streamEvent(chat,k,p))
+}
+function threadList(){
+ const list=store.threads.slice()
+ for(const chat of parkedChats.values()){
+  const id=chat.sid
+  if(!list.some(x=>x.id===id&&x.path===chat.cwd))
+   list.unshift({id,path:chat.cwd,area:'active',completed:false,title:chat.stream.find(x=>x.role==='user')?.text?.slice(0,80)||t('运行中的任务','Running task')})
+ }
+ return list
+}
 function receive({event_type:k,payload:p}){
  const a=store,turn=p.turn_id||0
+ if(k==='desktop_input_status')return receipt(p)
+ if(k==='offline'){
+  for(const [id,value] of submissions)if(value.key===a.inputKey)receipt({id,accepted:false})
+ }
+ if(k==='computer_state'){
+  if(a.cwd===p.workspace&&a.sid===p.session)set({computer:p})
+  return
+ }
+ if(k==='desktop_tasks'){set({tasks:p.tasks});return}
+ if(k==='desktop_inbox')return nav('taskInbox')
+ if(k==='desktop_changes'){
+  if(p.workspace===a.cwd&&p.session===a.sid)set({changes:p})
+  return
+ }
+ if(k==='desktop_fork'){
+  if(p.draft){const {text,refs}=inputParts(p.draft,p.attachments);saveInput(p.id,p.path,text,refs)}
+  if(a.sid===p.source&&a.cwd===p.path)openChat(p.path,p.id)
+  else send('desktop_history',{paths:a.projects})
+  return
+ }
+ if(k==='desktop_switched'){set({switching:false});if(!p.failed)restoreInput();recovering=null;return}
+ if(k==='desktop_park'){
+  const {s,cwd,sid,stream,busy,designBusy,design,begin,stage,queued,queue,compacting,liveResearch,checkChoices,nextSteps}=a
+  parkedChats.set(chatKey(p.workspace,p.session),{s,cwd,sid,stream,busy,designBusy,design,begin,stage,queued,queue,compacting,liveResearch,checkChoices,nextSteps})
+  return
+ }
+ if(k==='desktop_background')return updateBackground(p)
+ if(k==='desktop_finished'){
+  const key=chatKey(p.workspace,p.session)
+  if(a.submitting[key])receipt({id:a.submitting[key],accepted:false})
+  parkedChats.delete(chatKey(p.workspace,p.session))
+  send('desktop_history',{paths:a.projects})
+  if(p.failed)err(t('后台会话意外退出。','Background session disconnected.'))
+  return
+ }
+ if(k==='desktop_resume'){
+  const chat=parkedChats.get(chatKey(p.workspace,p.session))
+  parkedChats.delete(chatKey(p.workspace,p.session))
+  restoredRows=chat.stream
+  receive({event_type:'state_snapshot',payload:chat.s})
+  set({...chat,switching:false});restoreInput()
+  return
+ }
  if(k==='transcript_reset'){
   // Only conversation switches end with a session snapshot. A plain reset is immediate.
   restoredRows=p.conversation?[]:null
-  if(!restoredRows)set({stream:[],checkChoices:[],nextSteps:[],design:{},popup:'',steps:[],researchMode:null,queued:0})
+  if(!restoredRows)set({stream:[],checkChoices:[],nextSteps:[],design:{},popup:'',steps:[],researchMode:null,queued:0,queue:[],changes:null})
   return
  }
  if(k==='offline'||k==='error'||k==='desktop_error')restoredRows=null
@@ -216,15 +424,17 @@ function receive({event_type:k,payload:p}){
   const cwd=p.session.workspace,sid=p.session.session_id,projects=[cwd,...a.projects.filter(x=>x!==cwd)].slice(0,20)
   p.commands=p.commands?.map(c=>c.name==='discover'?{...c,description:t('独立选题与查新 · 可用 --through 限定年份','Discover questions · use --through for a year cutoff')}:c.name==='web'?{...c,description:t('联网检索公开网页和论文','Search the web and literature')}:c.name==='compact'?{...c,description:t('压缩上下文，保留原始聊天记录','Compact context locally')}:c.name==='login'?{...c,description:t('登录 ChatGPT','Sign in to ChatGPT')}:c)
   if(cwd!==a.cwd||sid!==a.sid){
-   afterPick=null
-   set({picker:null,text:null,contextMenu:null,menu:'',popup:'',report:null,liveResearch:null})
+   set({picker:null,text:null,contextMenu:null,menu:'',popup:'',report:null,liveResearch:null,computer:null})
+   call('computerControl',{command:'get',workspace:cwd,session:sid}).then(r=>{
+    if(r&&store.cwd===cwd&&store.sid===sid&&(!store.computer||r.updated>store.computer.updated))set({computer:r})
+   }).catch(err)
    if(cwd!==a.cwd)dock?.projectChanged(cwd)
   }
   const transcript=!a.ready||restoredRows?{
-   booted:true,stream:restoredRows??[],checkChoices:[],nextSteps:[],design:{},popup:'',researchMode:null,queued:0
+   booted:true,busy:false,designBusy:false,stage:null,compacting:false,stream:restoredRows??[],checkChoices:[],nextSteps:[],design:{},popup:'',researchMode:null,queued:0,queue:[],changes:null
   }:{}
   restoredRows=null
-  set({...transcript,s:p,cwd,sid,projects,ready:true,steps:p.planbox?.items||[],...(cwd!==a.cwd||sid!==a.sid?{runtime:null,projectGoal:null,conversationInbox:null,runtimeCursor:0,runtimeEvents:[],runtimeUnread:0}:{})})
+  set({...transcript,s:p,cwd,sid,inputKey:chatKey(cwd,sid),projects,ready:true,steps:p.planbox?.items||[],...(cwd!==a.cwd||sid!==a.sid?{runtime:null,execution:null,projectGoal:null,conversationInbox:null,runtimeCursor:0,runtimeEvents:[],runtimeUnread:0}:{})})
   if(cwd!==a.cwd||sid!==a.sid||!a.ready){pref({folder:cwd,projects});send('desktop_history',{paths:projects})}
   if(sid!==a.sid||a.s.active_model_profile_id!==p.active_model_profile_id||a.s.thinking_effort!==p.thinking_effort){if(p.thinking_effort||p.active_model_profile_id?.startsWith('chatgpt/'))info('effort_levels')}
   if(!a.ready||sid!==a.sid||cwd!==a.cwd||a.s.active_model_profile_id!==p.active_model_profile_id)info('context')
@@ -233,8 +443,10 @@ function receive({event_type:k,payload:p}){
  if(k==='desktop_runtime'){
   if(p.session!==a.sid||p.workspace&&p.workspace!==a.cwd)return
   if(p.error)err(p.error)
+  else if(p.action==='execution_options')set({execution:p})
   else if(p.action?.startsWith('inbox_'))set({conversationInbox:p})
-  else set({runtime:p,runtimeUnread:p.unread,projectGoal:p.goals?.find(g=>['active','blocked','reviewing'].includes(g.status))||null})
+  else set({runtime:p,runtimeUnread:p.unread,projectGoal:p.goals?.find(g=>['active','blocked','reviewing'].includes(g.status))||null,
+   ...(a.execution&&p.permissions?{execution:{...a.execution,mode:p.permissions.mode}}:{})})
  }
  if(k==='runtime_sync'){
   if(p.workspace!==a.cwd||p.session!==a.sid)return
@@ -260,8 +472,9 @@ function receive({event_type:k,payload:p}){
  if(k==='next_steps'&&p.session===a.sid)set({nextSteps:p.items})
  if(k==='turn_started')set({checkChoices:[],nextSteps:[],stage:null,busy:true,begin:Date.now()})
  if(k==='progress_delta')set({stage:{...p,start:Date.now()}})
- if(k==='turn_completed'){set({busy:false,stage:null,queued:0,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(dock?.model.getNodeById('trajectory')?.isVisible())info('trajectory');if(dock?.model.getNodeById('research')||a.researchChat)info('research');if(['agents','goals'].includes(a.panel))send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})}
- if(k==='queued_input_update')set({queued:p.count})
+ if(k==='turn_settled')set({stage:null,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)})
+ if(k==='turn_completed'){set({busy:false,stage:null,queued:0,queue:[],stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(dock?.model.getNodeById('trajectory')?.isVisible())info('trajectory');if(dock?.model.getNodeById('research')||a.researchChat)info('research');if(['agents','goals'].includes(a.panel))send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})}
+ if(k==='queued_input_update'&&p.session===a.sid)set({queued:p.count,queue:p.items})
  if(k==='planbox_update')set({steps:p.items||[]})
  if(k==='desktop_design')set({design:p,designBusy:false})
  if(k==='desktop_design_done'){set({designBusy:false});refresh()}
@@ -321,11 +534,21 @@ function receive({event_type:k,payload:p}){
  if(k==='settings_finished')send('refresh_state')
  if(k==='settings_notice'&&!p.text.startsWith('Thinking effort:'))err(p.text)
  if(k==='error'||k==='answer_reset')set({nextSteps:[]})
- if(k==='offline')set({ready:false,booted:true,busy:false,compacting:false,stage:null,queued:0,stream:a.stream.map(row=>row.streaming?{...row,streaming:false}:row.status==='running'?{...row,status:'cancelled',ms:Date.now()-row.start}:row)})
+ if(k==='offline')set({switching:false,ready:false,booted:true,busy:false,compacting:false,stage:null,queued:0,stream:a.stream.map(row=>row.streaming?{...row,streaming:false}:row.status==='running'?{...row,status:'cancelled',ms:Date.now()-row.start}:row)})
  if(k==='api_error')set({connectionError:{message:p.message}})
  if(['desktop_error','error','api_error','profile_error'].includes(k)){err(p.message||p.text||p.error)}
  if(k==='terminal')receiveTerminal(p)
- if(k==='answer_reset')set({stream:a.stream.filter(x=>!(x.turn===turn&&x.streaming))})
+ const patch=streamEvent(a,k,p,restoredRows)
+ if(patch)set(patch)
+}
+function streamEvent(a,k,p,restoredRows=null){
+ const turn=p.turn_id||0
+ if(k==='desktop_anchor'){
+  const rows=a.stream.slice(),index=rows.findLastIndex(x=>x.role==='user'&&x.turn===turn&&x.historyIndex==null)
+  if(index>=0)rows[index]={...rows[index],historyIndex:p.index,imageCount:p.image_count,attachments:p.attachments}
+  return {stream:rows}
+ }
+ if(k==='answer_reset')return ({stream:a.stream.filter(x=>!(x.turn===turn&&x.streaming))})
  if(['answer_delta','transcript_delta','markdown_document','thinking_end','thinking_delta','execution_detail'].includes(k)){
   const rows=restoredRows??a.stream.slice(),msg={...(p.item||p)}
   if(msg.role==='user'&&msg.text?.startsWith('/workflow ')&&msg.text.includes('\n{')){
@@ -336,8 +559,8 @@ function receive({event_type:k,payload:p}){
   if(['answer_delta','transcript_delta','markdown_document'].includes(k)){
    const index=restoredRows?-1:rows.findIndex(x=>x.turn===turn&&x.streaming)
    const live=k==='answer_delta',role=msg.role||'agent'
-   const row={role,restored:!!p.restored||!!restoredRows,text:(live&&index>=0?rows[index].text:'')+(msg.text||''),streaming:live,wasStreaming:live||index>=0,notice:msg.item_type==='notice',turn}
-   if(!restoredRows&&role==='user'&&rows.at(-1)?.role==='user'&&rows.at(-1).text===row.text)return
+   const row={role,historyIndex:p.history_index,imageCount:p.image_count,attachments:p.attachments,restored:!!p.restored||!!restoredRows,text:(live&&index>=0?rows[index].text:'')+(msg.text||''),streaming:live,wasStreaming:live||index>=0,notice:msg.item_type==='notice',turn}
+   if(!restoredRows&&role==='user'&&rows.at(-1)?.role==='user'&&rows.at(-1).turn===turn&&rows.at(-1).text===row.text)return
    if(index>=0&&role==='agent')rows[index]=row;else rows.push(row)
   }else{
    const thinking=k==='thinking_delta'||k==='thinking_end'
@@ -345,19 +568,26 @@ function receive({event_type:k,payload:p}){
    const i=rows.findIndex(x=>x.key===key),old=rows[i]
    const text=thinking?(k==='thinking_end'?p.text:(old?.text||'')+(p.text||p.delta||'')):
     [p.output,p.error].filter(Boolean).join('\n')
-   if(thinking&&!text?.trim())return
+   if(thinking&&!text?.trim()&&p.status!=='unavailable')return
    const row={key,role:'detail',kind:thinking?'thinking':k,title:p.title||p.message,text,turn,
     model:p.model,summary:p.summary,status:k==='thinking_delta'?'running':p.status,ms:p.elapsed_ms,
     truncated:p.truncated,start:old?.start??Date.now()}
    if(i<0)rows.push(row);else rows[i]=row
   }
-  if(!restoredRows)set({stream:rows,...(msg.role==='user'?{}:{stage:null})})
+  if(!restoredRows)return ({stream:rows,...(msg.role==='user'?{}:{stage:null})})
  }
 }
 function setup(){
  document.addEventListener('oggi-open-chat',(e:CustomEvent)=>visitChat(e.detail))
  api.on(receive)
- call('start').then(({cwd,home,prefs,catalog})=>{
+ call('start').then(({cwd,home,prefs,catalog,inputState})=>{
+  const drafts={},references={},draftPaths={}
+  for(const row of Object.values(inputState.drafts) as any){
+   const key=chatKey(row.path,row.id)
+   drafts[key]=row.text;references[key]=row.refs;draftPaths[key]={path:row.path,id:row.id}
+  }
+  set({drafts,references,draftPaths,tasks:inputState.tasks})
+  if(inputState.warning)err(inputState.warning)
   const projects=Array.from(new Set([cwd,...(prefs.projects||[])]))
   set({cwd,home,prefs,catalog,projects,hello:greeting(),tab:prefs.section||'projects'})
   send('desktop_history',{paths:projects});send('desktop_poll',{after:0});info('context')
@@ -370,8 +600,44 @@ function Icon({i:I,label,click,disabled=false,cls=''}){
 function Tabs({pairs,value,change}){
  return <div className="tabs">{pairs.map(([k,name])=><button key={String(k)} aria-pressed={value===k} className={value===k?'on':''} onClick={()=>change(k)}>{name}</button>)}</div>
 }
+let interactionDoc=document
+function layerDocument(){
+ return interactionDoc.defaultView&&!interactionDoc.defaultView.closed?interactionDoc:document
+}
 function Modal({children,close,cls=''}){
- return <div className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><section className={'modal '+cls} role="dialog">{children}</section></div>
+ const host=ref<HTMLDivElement>(null)
+ const [doc]=state(layerDocument)
+ const [previous]=state(()=>doc.activeElement as HTMLElement)
+ React.useLayoutEffect(()=>{
+  const layer=host.current
+  const dialog=layer.querySelector<HTMLElement>('.modal')
+  const below=Array.from(layer.parentElement.children).filter((x:HTMLElement)=>x!==layer&&!x.inert&&
+   x.matches('.wbLayout,.wbChild,.top,.veil,.toolbarPopup'))
+  for(const el of below)el.inert=true
+  if(!dialog.contains(doc.activeElement)){
+   const initial=dialog.querySelector<HTMLElement>('.researchForm textarea,.fileTree[role=tree],input[aria-label="目录路径"]')
+   ;(initial||dialog).focus({preventScroll:true})
+  }
+  function tab(e){
+   if(e.key!=='Tab'||layer.inert||e.defaultPrevented)return
+   const focusable=Array.from(dialog.querySelectorAll<HTMLElement>('button,input,textarea,select,a[href],[tabindex]'))
+    .filter(x=>x.tabIndex>=0&&!x.matches(':disabled')&&x.getClientRects().length)
+   const pos=focusable.indexOf(doc.activeElement as HTMLElement)
+   if(pos<0||(e.shiftKey?pos===0:pos===focusable.length-1)){
+    e.preventDefault()
+    focusable[e.shiftKey?focusable.length-1:0]?.focus()
+   }
+  }
+  doc.addEventListener('keydown',tab)
+  return ()=>{
+   doc.removeEventListener('keydown',tab)
+   for(const el of below)el.inert=false
+   if(previous?.isConnected)previous.focus({preventScroll:true})
+  }
+ },[])
+ return createPortal(<div ref={host} className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
+  <section className={'modal '+cls} tabIndex={-1} role="dialog" aria-modal="true">{children}</section>
+ </div>,doc.querySelector('.shell')||doc.body)
 }
 function Sidebar({a}){
  const [edit,rename]=state(''),[title,write]=state('')
@@ -395,16 +661,20 @@ function Sidebar({a}){
   {label:t('归档','Archive'),icon:Archive,run:()=>chatAction(r,'archive')}
  ])}>
  {editing?<form onSubmit={e=>{e.preventDefault();if(title.trim())chatAction(r,'rename',title);rename('')}}><input autoFocus value={title} onChange={e=>write(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')rename('')}}/><button><Check/></button></form>:<>
- <Icon i={r.completed?CircleCheck:Circle} label={r.completed?t('重新打开','Reopen'):t('标记完成','Mark done')} click={()=>chatAction(r,r.completed?'reopen':'complete')} cls="status"/>
+ {parkedChats.has(chatKey(r.path,r.id))?<span className="runningChat pulse" aria-label={t('后台运行中','Running in background')} title={t('后台运行中','Running in background')}><Clock/></span>:<Icon i={r.completed?CircleCheck:Circle} label={r.completed?t('重新打开','Reopen'):t('标记完成','Mark done')} click={()=>chatAction(r,r.completed?'reopen':'complete')} cls="status"/>}
  <button className="clip grow" onClick={()=>openChat(r.path,r.id)}>{r.title}</button>
  <Icon i={Ellipsis} label={t('操作','Actions')} click={()=>set({menu:a.menu===key?'':key})}/></>}
  {a.menu===key&&<div className="options"><button onClick={()=>{rename(key);write(r.title);set({menu:''})}}><Pencil/>{t('重命名','Rename')}</button><button onClick={()=>chatAction(r,'archive')}><Archive/>{t('归档','Archive')}</button><button onClick={()=>chatAction(r,'trash')}><Trash2/>{t('移到回收站','Move to trash')}</button></div>}
  </div>}
- const list=a.threads.filter(r=>r.area==='active')
+ const list=threadList().filter(r=>r.area==='active')
+ const unread=Object.values(a.tasks).filter((r:any)=>r.unread).length
+ const pendingDraft=Object.keys(a.draftPaths).some(id=>a.drafts[id]||a.references[id]?.length)
  return <aside>
  {item('chat',SquarePen,t('新建对话','New chat'),()=>openChat())}
  {item('auto',History,t('自动化','Automations'),()=>set({page:'auto',autoTab:a.liveResearch?.state==='running'?'research':'design',popup:''}))}
- {item('search',Search,t('搜索','Search'),()=>set({search:true}))}
+ <div className="flex taskNav">{item('search',Search,t('搜索','Search'),()=>set({search:true}))}
+  <button title={t('任务与草稿','Tasks and drafts')} aria-label={t('任务与草稿','Tasks and drafts')} onClick={()=>nav('taskInbox')}><Bell/>{unread||pendingDraft&&<Pencil/>||null}</button>
+ </div>
  <Tabs value={a.tab} change={section=>{set({tab:section});pref({section})}} pairs={[['open',t('进行中','Active')],['done',t('已完成','Done')],['projects',t('项目','Projects')]]}/>
  <div className="flex muted sub projectActions">
   <span className="grow">{t('项目','Projects')}</span>
@@ -418,17 +688,21 @@ function Sidebar({a}){
   const expanded=!folded.has(path),chats=list.filter(x=>x.path===path)
   return <div key={path} className="project">
    <div className={'flex '+(a.cwd===path?'active':'')}>
-    <button className="projectToggle grow clip" title={path} aria-expanded={expanded} onClick={()=>toggleProject(path)}>
-     <ChevronRight className="projectArrow"/><Folder/><span className="clip">{file(path)}</span>
+    <button className="projectToggle" aria-label={expanded?t('收起项目','Collapse project'):t('展开项目','Expand project')} aria-expanded={expanded} onClick={()=>toggleProject(path)}><ChevronRight className="projectArrow"/></button>
+    <button className="projectName grow clip" title={path} draggable onDragStart={e=>dragPath(e,path)} onClick={()=>{
+     if(!expanded)toggleProject(path)
+     openChat(path,a.cwd===path?a.sid:chats[0]?.id||'new')
+    }}>
+     <Folder/><span className="clip">{file(path)}</span>
     </button>
     <Icon i={Plus} label={t('新建对话','New chat')} click={()=>openChat(path)}/>
     <Icon i={Ellipsis} label={t('项目操作','Project actions')} click={()=>set({menu:a.menu===path?'':path})}/>
    </div>
    {a.menu===path&&<div className="options">
     {a.cwd===path?<button onClick={()=>nav('goals')}><Target/>{t('目标模式','Goal mode')}</button>:
-     <button disabled={a.busy||a.designBusy} onClick={()=>openChat(path,chats[0]?.id||'new')}>{t('打开项目','Open project')}</button>}
+     <button onClick={()=>openChat(path,chats[0]?.id||'new')}>{t('打开项目','Open project')}</button>}
     <button onClick={()=>call('show',path)}>{t('在文件管理器中显示','Reveal folder')}</button>
-    <button disabled={a.cwd===path} onClick={()=>{
+    <button disabled={a.cwd===path||chats.some(x=>parkedChats.has(chatKey(x.path,x.id)))} onClick={()=>{
      const projects=a.projects.filter(x=>x!==path)
      set({projects,menu:''});pref({projects,collapsedProjects:projects.filter(x=>folded.has(x))})
      send('desktop_history',{paths:projects})
@@ -443,7 +717,7 @@ function Sidebar({a}){
 }
 function Finder({a}){
  const [q,Q]=state(''),[tab,T]=state('active'),[index,I]=state(0)
- const hits=[...(tab==='active'?a.projects.map(path=>({path,title:file(path)})):[]),...a.threads.filter(x=>x.area===tab)].filter(x=>(x.title+x.path).toLowerCase().includes(q.toLowerCase()))
+ const hits=[...(tab==='active'?a.projects.map(path=>({path,title:file(path)})):[]),...threadList().filter(x=>x.area===tab)].filter(x=>(x.title+x.path).toLowerCase().includes(q.toLowerCase()))
  function enter(x){if(!x)return;if(tab!=='active'){chatAction(x,'restore');return}openChat(x.path,x.id||a.threads.find(r=>r.path===x.path&&r.area==='active')?.id||'new')}
  effect(()=>{(a.searchDoc||document).getElementById('hit'+index)?.scrollIntoView({block:'nearest'})},[index])
  return <Modal cls="finder" close={()=>set({search:false})}><div className="flex"><Search/><input autoFocus className="grow bare" placeholder={t('搜索会话或项目','Search chats and projects')} value={q} onChange={e=>{Q(e.target.value);I(0)}} onKeyDown={e=>{if(e.key==='ArrowDown')I(Math.max(0,Math.min(hits.length-1,index+1)));if(e.key==='ArrowUp')I(Math.max(0,index-1));if(e.key==='Enter')enter(hits[index])}}/><button onClick={()=>set({search:false})}>{t('关闭','Close')}</button></div>
@@ -452,8 +726,10 @@ function Finder({a}){
  <small>↑ ↓ {t('选择','Select')}　 ↵ {t('打开','Open')}　 ⎋ {t('关闭','Close')}</small></Modal>
 }
 function Picker({a}){
- const close=()=>{afterPick=null;set({picker:null})}
- return <Modal cls="finder" close={close}><TreePicker a={a} t={t} close={close} select={x=>{const accept=afterPick;close();accept?.(x)}}/></Modal>
+ const current=a.picker
+ const close=()=>{if(store.picker===current)set({picker:null})}
+ return <Modal cls="finder treePicker" close={close}><TreePicker key={current.id} a={a} t={t} close={close}
+  select={x=>{if(store.picker!==current)return;close();current.accept?.(x)}}/></Modal>
 }
 function Duration({start,ms,running}){
  const [now,Now]=state(Date.now())
@@ -476,11 +752,15 @@ function ActivityRow({row}){
  effect(()=>{
   if(expanded&&body.current&&follow.current&&thinking&&running)body.current.scrollTop=body.current.scrollHeight
  },[expanded,row.text,running])
- const title=thinking?(running?t('思考中','Thinking'):row.summary?t('思考摘要','Reasoning summary'):t('思考内容','Thinking')):row.title
+ if(thinking&&row.status==='unavailable')return <div className="activity summaryMissing" role="status"><Info/>{t('本轮接口未返回思考摘要','No reasoning summary returned this turn')}<small className="clip">{row.model}</small></div>
+ const computer=row.title?.startsWith('Computer Use · ')
+ const title=computer?t('电脑操作 · ','Computer Use · ')+computerAction(row.title.slice('Computer Use · '.length),t):
+  thinking?(row.summary?t('思考摘要','Reasoning summary'):running?t('思考中','Thinking'):t('思考内容','Thinking')):row.title
  if(!title&&!hasText)return null
  const label=<>
   {hasText&&<ChevronRight className={expanded?'down':''}/>}
   <span className={running?'pulse':''}>{title||t('工具输出','Output')}</span>
+  {computer&&hasText&&!expanded&&<small className="clip">{row.text}</small>}
   {thinking&&row.model&&<small className="clip" title={row.model}>{row.model}</small>}
   {(!thinking||!['running','completed'].includes(row.status))&&<small>{status}</small>}
   <Duration start={row.start} ms={row.ms} running={running}/>
@@ -488,6 +768,7 @@ function ActivityRow({row}){
  return <div className={'activity '+(thinking?'thought':'toolDetail')}>
   {hasText?<button className="activityHead" aria-expanded={expanded} onClick={()=>Toggle(!expanded)}>{label}</button>:
    <div className="activityHead" role="status">{label}</div>}
+  {thinking&&row.summary&&!expanded&&hasText&&<button className="summaryPreview" onClick={()=>Toggle(true)}>{row.text.trim().replace(/\*\*/g,'')}</button>}
   {expanded&&<pre className="scroll" ref={body} onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<40}}>{row.text}{row.truncated&&t('\n（内容过长，已截断）','\n(Truncated)')}</pre>}
  </div>
 }
@@ -496,6 +777,8 @@ function Pending({a}){
  const waiting=stage?.phase==='waiting'&&stage.message?.startsWith('Waiting for ')
  const label=a.compacting?t('正在压缩上下文…','Compacting…'):waiting?
   t('正在等待 ','Waiting for ')+stage.message.slice(12).replace(/(?:…|\.\.\.)$/,'')+'…':
+  stage?.message==='oggi · reported'?t('子任务已返回，正在汇总…','Subtask returned. Reviewing results…'):
+  stage?.message==='oggi · failed'?t('子任务失败，正在检查…','Subtask failed. Checking…'):
   stage?.message||t('处理中…','Working…')
  return <div className="activityHead pendingLine" role="status"><span className="pulse">{label}</span>
   <Duration start={stage?.start||a.begin} running={true} ms={null}/>
@@ -505,45 +788,66 @@ function Pending({a}){
 
 function Chat({a}){
  const researchBusy=a.busy&&a.liveResearch&&a.liveResearch.session===a.sid&&a.liveResearch.state==='running'
- const d=a.drafts[a.sid]||'', box=ref(null),feed=ref(null),pinned=ref(true)
+ const d=a.drafts[a.inputKey]||'', box=ref(null),feed=ref(null),pinned=ref(true)
  const entries=a.stream,effort=a.s.thinking_effort
  const hasActivity=entries.some(x=>x.status==='running'||x.streaming)
- const pending=a.busy&&(a.compacting||(!hasActivity&&(a.stage||entries.at(-1)?.role!=='agent')))
- effect(()=>{box.current?.focus()},[a.sid])
+ const pending=a.busy&&a.stage?.phase!=='queue_edit'&&(a.compacting||(!hasActivity&&(a.stage||entries.at(-1)?.role!=='agent')))
+ effect(()=>{if(!a.switching)box.current?.focus()},[a.sid,a.switching])
  effect(()=>{if(d.startsWith('@')&&!a.skills&&!a.skillBusy)skillAction()},[d.startsWith('@')])
  React.useLayoutEffect(()=>{if(feed.current&&pinned.current)feed.current.scrollTop=feed.current.scrollHeight},[entries,a.stage])
  const greet=[t('你好，今天想研究什么？','Hello. What would you like to explore?'),t('今天，想从哪个问题开始？','What question shall we start with today?'),t('欢迎回来，今天有什么新想法？','Welcome back. What’s on your mind?'),t('有了新发现？一起看看。','Found something interesting? Let’s take a look.'),t('先从一个小问题开始吧。','Let’s start with one small question.'),t('今天的数据里，藏着什么线索？','What clues are in today’s data?')]
- const showStop=a.busy&&!d.trim()
+ const drop=usePathDrop(paths=>attach(paths,box.current),!a.ready||a.switching,
+  ()=>{if(store.popup||store.contextMenu)set({popup:'',contextMenu:null})})
+ const refs=a.references[a.inputKey]||[]
+ const m=useMentions(a,d,box,(entry,text)=>{
+  saveInput(a.sid,a.cwd,text,refs.some(x=>x.path===entry.path)?refs:[...refs,{path:entry.path,folder:entry.folder}])
+ })
+ const recall=useInputHistory(entries,d,refs,box,row=>{
+  const restored=row?inputParts(row.text,row.attachments):{text:'',refs:[]}
+  saveInput(a.sid,a.cwd,restored.text,restored.refs)
+  return restored
+ })
+ const processing=a.attaching[a.inputKey]||a.submitting[a.inputKey]
+ const showStop=a.busy&&!d.trim()&&!refs.length
  const delivery=researchBusy?(a.prefs.researchDelivery||'default'):(a.prefs.chatDelivery||'default')
  const modelName=a.s.model_label?.endsWith('unconfigured')?t('配置模型','Set model'):a.s.model_label?.split(' · ').pop()
  const goal=a.projectGoal
  const goalText=goal?.status==='blocked'?t('已达上限','Limit reached'):goal?.status==='reviewing'?t('验收中','Reviewing'):
   t('目标模式','Goal mode')+(goal?' · '+goal.turns+'/'+(goal.turn_limit??'∞'):'')
- const sendNow=()=>{if(!a.ready||!d.trim()||store.drafts[a.sid]!==d)return
-  if(chatRef.test(d.trim())){draft('');visitChat(d);return}
+ const sendNow=(override='')=>{
+  if(store.attaching[a.inputKey]||store.submitting[a.inputKey]||store.switching||store.inputKey!==a.inputKey||
+     !a.ready||(!d.trim()&&!refs.length)||(store.drafts[a.inputKey]||'')!==d||store.references[a.inputKey]!==a.references[a.inputKey])return
+  m.reset();recall.reset()
+  const images=refs.filter(x=>x.image).map(x=>x.path)
+  const paths=refs.filter(x=>!x.image).map(x=>x.path)
+  if(refs.length&&!a.busy&&(a.researchMode===a.sid||/^\s*\/research(?:\s|$)/.test(d)))return openResearch(d)
+  if(images.length&&/^\s*[/@$]/.test(d))return err(t('请在普通对话中发送截图，或从自主研究中添加材料。','Send screenshots in chat or add them to Research.'))
+  const content=[d.trim()?d:images.length&&t('请查看截图','Review the screenshot'),...paths.map(path=>JSON.stringify(path))].filter(Boolean).join('\n')
+  pinned.current=true
+  if(chatRef.test(d.trim())&&!refs.length){draft('');visitChat(d);return}
   if(['/plan','/plan off'].includes(d.trim())){
    if(a.busy)return
    set({researchMode:null});draft('');ask(d);return
   }
   if(/^\s*\/discover(?:\s|$)/i.test(d)){
    if(a.busy)return
-   set({researchMode:null,popup:''});draft('');pinned.current=true
-   if(a.picks?.length){send('desktop_agents',{models:a.picks,message:d.trim()});set({picks:[]})}
-   else ask(d.trim())
+   set({popup:''})
+   if(a.picks?.length){submit('desktop_agents',{models:a.picks,message:content.trim(),references:paths})}
+   else ask(content.trim(),'',paths,[],true)
    return
   }
   if(a.researchMode===a.sid&&!a.busy&&!/^[@$]/.test(d)){
-   set({researchMode:null});draft('');pinned.current=true
-   const message=/^\/research\b/.test(d)?d:'/research '+d
-   if(a.picks?.length){send('desktop_agents',{models:a.picks,message});set({picks:[]})}
-   else ask(message)
+   set({popup:''})
+   const message=/^\/research\b/.test(d)?content:'/research '+content
+   if(a.picks?.length){submit('desktop_agents',{models:a.picks,message,references:paths})}
+   else ask(message,'',paths,[],true)
    return
   }
   if(!researchBusy&&a.picks?.length&&!/^[@$/]/.test(d)){
    if(a.busy)return
-   send('desktop_agents',{models:a.picks,message:d});draft('');set({picks:[]});return
+   submit('desktop_agents',{models:a.picks,message:content,references:paths,images});return
   }
-  draft('');pinned.current=true;ask(d,a.busy?delivery:'')}
+  ask(content,a.busy?(override||delivery):'',paths,images,true)}
  const meterButton=ref<HTMLButtonElement>(null),modelButton=ref<HTMLButtonElement>(null),controls=ref<HTMLDivElement>(null)
  const {total:tokens,limit}=contextUsage(a)
  const skillNames=a.skills?.map(x=>x.name)||a.info.context?.skills||[]
@@ -553,21 +857,33 @@ function Chat({a}){
  const planCommand=a.s.plan_mode?'/plan off':'/plan'
  const commands=d.startsWith('/')&&(!d.includes(' ')||planCommand.startsWith(d))?[
   {usage:planCommand,description:a.s.plan_mode?t('退出规划，保留草案','Leave planning and keep the draft'):t('进入规划模式，先拟方案，不执行分析','Plan without running the analysis'),insert_text:planCommand},
+  {usage:'/computer',description:t('查看电脑操作与接管','Computer Use and takeover'),insert_text:'/computer'},
   {usage:'/discover 主题',description:t('先查文献并审核科学问题','Review the question before researching'),insert_text:'/discover '},
   {usage:'/research',description:t('自主研究与论文写作','Research and manuscript writing'),insert_text:'/research'},
   ...(a.s.commands||[]).filter(x=>x.name!=='plan'&&x.name!=='discover')].filter(x=>x.usage.startsWith(d)&&x.usage!==d):[]
- return <div className="chat">
+ return <div className={'chat'+(drop.active?' fileDrag':'')} {...drop.events}>
  {entries.length?<div className="scroll grow" ref={feed} onScroll={e=>{let el=e.currentTarget;pinned.current=el.scrollHeight-el.scrollTop-el.clientHeight<75}}><div className="transcript">{entries.map((r,i)=>r.role==='compacted'?<div key={i} className="compactMark"><button onClick={()=>{info('context');set({popup:'meter'})}}>
   <AlignLeft/>{r.method==='model'?(r.automatic?t('已自动压缩上下文','Context auto-compacted'):t('上下文已压缩','Context compacted')):(r.automatic?t('已自动精简上下文','Context auto-simplified'):t('上下文已本地精简','Context simplified locally'))}<ChevronRight/></button></div>:r.role==='detail'?<ActivityRow key={r.key} row={r}/>:<div key={i} className={'msg '+r.role} onContextMenu={e=>messageMenu(e,r)}>
+ {!!r.imageCount&&<small className="block">{r.imageCount}{t(' 张截图',' screenshots')}</small>}
  <div className="messageBody"><AnswerBody a={a} r={r} i={i}/></div>
- <Icon i={Copy} label={t('复制','Copy')} click={()=>copyText(r.text,a.prefs.language)}/></div>)}{pending&&<Pending a={a}/>}</div></div>:<div key={a.hello} className="welcome">{greet[a.hello]}</div>}
+ <div className="messageActions">
+  <Icon i={Copy} label={t('复制','Copy')} click={()=>copyText(r.text,a.prefs.language)}/>
+  {Number.isInteger(r.historyIndex)&&<>
+   {r.role==='user'&&<Icon i={Pencil} label={t('编辑此消息','Edit message')} click={()=>forkChat(r,true)}/>}
+   <Icon i={GitBranch} label={t('从此消息建立分支','Fork at this message')} click={()=>forkChat(r)}/>
+  </>}
+ </div></div>)}{pending&&<Pending a={a}/>}</div></div>:<div key={a.hello} className="welcome">{greet[a.hello]}</div>}
  {a.checkChoices?.length&&!a.busy&&!d&&!a.popup?
   <div className="serverChecks"><div className="flex"><small className="grow">{a.s.plan_mode?t('退出规划后可执行只读检查','Exit plan mode to run a check'):t('本机只读检查 · 点击执行','Local read-only checks · Click to run')}</small>
    <Icon i={X} label={t('关闭','Close')} click={()=>set({checkChoices:[]})}/></div>
    {a.s.plan_mode?<button className="outline" onClick={()=>planMode(false)}>{t('退出规划','Exit plan mode')}</button>:
    <div className="scroll flex wrap">{a.checkChoices.map(x=><button key={x.message} onClick={()=>ask(x.message)}><Server/>{x.target} · {x.action}</button>)}</div>}
   </div>:<NextSteps a={a} t={t} accept={value=>{draft(value);box.current?.focus()}} resume={openChat}/>}
+ <ComputerStrip a={a} t={t} inspect={()=>nav('computer')}/>
+ <InputQueue a={a} t={t} send={send}/>
  <div className="composer">
+ <Mentions m={m} t={t}/>
+ {!!a.attaching[a.inputKey]&&<small role="status">{t('正在添加附件…','Adding attachments…')}</small>}
  {a.liveResearch&&a.liveResearch.session===a.sid&&a.liveResearch.workspace===a.cwd&&<button className="researchLink" title={a.liveResearch.stage} onClick={()=>set({page:'auto',autoTab:'research',popup:''})}>
   <FlaskConical/><span className="clip grow">{t('自主研究','Research')} · {t('第 ','Round ')}{a.liveResearch.round}{t(' 轮','')} · {a.liveResearch.stage}</span><ChevronRight/></button>}
  {!!a.sid&&a.researchMode===a.sid&&<div className="flex researchPrompt"><FlaskConical/><b>{t('自主研究','Research')}</b><small className="grow">{t('默认 3 轮 · 可指定联网检索、期刊和参考论文','3 rounds · Specify public search, journal and references')}</small>
@@ -576,17 +892,43 @@ function Chat({a}){
    <Icon i={X} label={t('退出自主研究模式','Exit research mode')} click={()=>set({researchMode:null})}/></div>}
  {a.popup==='meter'&&<ContextMeter {...{a,t,pref,send,info}} anchor={meterButton.current}/>}
 
+ {a.picks?.length>0&&refs.length>0&&<small>{t('所选模型将收到图片、文本片段和目录中的文件名。','The selected models receive attached images, text excerpts and top-level folder names.')}</small>}
  {a.picks?.length>0&&<div className="flex wrap chosen"><Users/>{a.picks.map(x=><span key={x.id+x.model}>{x.label} · {x.model||'Codex'}</span>)}<Icon i={X} label={t('取消多模型','Clear models')} click={()=>set({picks:[]})}/></div>}
  {shortcuts.length>0&&<div className="scroll skillShortcuts"><small>{t('本机快捷操作 · 发送后执行','Local checks · Send to run')}</small>
   <div className="flex wrap">{shortcuts.map(x=><button key={x} onClick={()=>{draft('@'+selectedSkill.name+' '+x);box.current.focus()}}>{x}</button>)}</div></div>}
  {matchingSkills.length>0&&<div className="scroll suggestions">{matchingSkills.map(name=><button key={name} onClick={()=>chooseSkill(name)}><FileText/>@{name}</button>)}</div>}
  {commands?.length>0&&<div className="scroll suggestions">{commands.map(x=><button key={x.usage} onClick={()=>{if(x.insert_text==='/research'){draft('');set({researchMode:a.sid});box.current.focus()}else{draft(x.insert_text);box.current.focus()}}}><code>{x.usage}</code><small>{x.description}</small></button>)}</div>}
- <textarea ref={box} rows={1} value={d} placeholder={researchBusy&&delivery!=='default'?t('输入研究结束后处理的消息','Message to send after research'):researchBusy?t('补充要求，或输入暂停研究、停止研究','Add instructions, pause or stop research'):a.researchMode===a.sid?t('说明研究方向、目标期刊或参考论文','Describe a topic, target journal or references'):a.s.plan_mode?t('规划模式，输入 /plan off 退出','Planning mode · Type /plan off to exit'):t('描述任务，输入 / 查看命令','Describe your task or type / for commands')} onChange={e=>draft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();sendNow()}}}/>
+ {!!refs.length&&<div className="chatRefs scroll flex wrap" aria-label={t('本轮引用','Turn references')}>
+  {refs.map((item,i)=>{
+   const {path,folder,image,thumb,source}=item
+   const name=source?basename(source):image?t('截图 ','Screenshot ')+refs.slice(0,i+1).filter(x=>x.image).length:basename(path)
+   const label=!image&&refs.some(x=>x!==item&&!x.image&&basename(x.path)===name)?
+    path.split(/[\\/]/).slice(-2).join('/'):name
+   const asImage=!image&&!folder&&/\.(?:png|jpe?g)$/i.test(path)
+   return <span key={path} title={source||path} className="chatRef flex">
+    <button className="refName" title={image?t('预览图片','Preview image'):path}
+     aria-label={(image?t('预览图片','Preview image'):t('在文件管理器中显示','Reveal in folder'))+' · '+label} onClick={()=>viewReference(item,label)}>
+     {image?thumb?<img src={thumb} alt=""/>:<ImageIcon/>:folder?<Folder/>:<FileText/>}
+     <span className="clip">{label}</span>
+    </button>
+    {asImage&&<Icon i={ImageIcon} label={t('作为图片发送','Send as image')+' · '+name} click={()=>attachImage(box.current,[path])}/>}
+    <Icon i={X} label={t('移除引用','Remove reference')+' · '+name} click={()=>setReferences(a.sid,refs.filter(x=>x.path!==path))}/>
+   </span>
+  })}
+ </div>}
+ <textarea ref={box} rows={1} value={d} placeholder={researchBusy&&delivery!=='default'?t('输入研究结束后处理的消息','Message to send after research'):researchBusy?t('补充要求，或输入暂停研究、停止研究','Add instructions, pause or stop research'):a.researchMode===a.sid?t('说明研究方向、目标期刊或参考论文','Describe a topic, target journal or references'):a.s.plan_mode?t('规划模式，输入 /plan off 退出','Planning mode · Type /plan off to exit'):t('描述任务，输入 # 引用文件，/ 查看命令','Describe a task, # for files, / for commands')} onPaste={e=>pasteFiles(e,box.current)} onBlur={m.reset}
+  onCompositionStart={m.reset} onCompositionEnd={e=>m.match(e.currentTarget)}
+  onChange={e=>{recall.reset();draft(e.target.value);if(!e.nativeEvent.isComposing)m.match(e.currentTarget)}} onKeyDown={e=>{if(m.key(e)||!processing&&recall.key(e))return;if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();sendNow()}}}/>
  <div className="toolbar">
  <div className="flex composerTools" ref={controls}>
+ {drop.active&&<span role="status" className="dropCue"><FolderPlus/><span>{t('松开添加文件或文件夹','Drop to attach files or folders')}</span><span>{t('松开添加','Drop to attach')}</span></span>}
  <Icon i={Plus} label={t('添加','Add')} click={()=>set({popup:a.popup==='add'?'':'add'})}/>
  {a.popup==='add'&&<ToolbarPopup align="start" anchor={controls.current?.firstElementChild} className="pop composerActions" label={t('添加','Add')}>
-  <button onClick={()=>{set({popup:''});browse(a.cwd,path=>draft(d+' "'+path+'"'))}}><FilePlus2/>{t('添加文件','Attach file')}</button>
+  <button onClick={()=>attach('file',box.current)}><FilePlus2/>{t('添加文件','Attach files')}</button>
+  <button onClick={()=>attach('folder',box.current)}><FolderPlus/>{t('添加文件夹','Attach folders')}</button>
+  <button onClick={()=>attachImage(box.current)}><ImageIcon/>{t('添加图片','Attach images')}</button>
+  <button onClick={()=>nav('computer')}><Monitor/>{t('电脑操作','Computer Use')}</button>
+  <button onClick={()=>nav('changes')}><GitBranch/>{t('本会话的文件改动','File changes in this chat')}</button>
   <button disabled={!a.ready} onClick={()=>{set({popup:'skillPicker'});skillAction()}}><Plug/>{t('使用技能','Use skill')}</button>
   <button disabled={!a.ready} onClick={()=>{set({popup:'',researchMode:a.sid});box.current?.focus()}}><FlaskConical/>{t('自主研究','Research')}</button>
  </ToolbarPopup>}
@@ -605,9 +947,13 @@ function Chat({a}){
  {a.popup==='effort'&&<ToolbarPopup anchor={modelButton.current} className="pop effortCard" label={t('对话模型','Chat model')}><Effort a={a} chat/></ToolbarPopup>}
  <button ref={modelButton} title={[a.s.model_label,level(effort)].filter(Boolean).join(' · ')} className={'modelButton '+(a.popup==='effort'?'active':'')} onClick={()=>set({popup:a.popup==='effort'?'':'effort'})}><span className="clip">{modelName}</span><small>{level(effort)}</small></button>
  </div>
+ <div className="sendActions">
+ {a.busy&&d.trim()&&!refs.length&&!/^\s*[/@$]/.test(d)&&<Icon i={Zap} label={t('立即纠偏','Steer now')} click={()=>sendNow('steer')}/>}
+ {a.busy&&!showStop&&<Icon i={Square} label={t('停止当前任务','Stop current task')} click={()=>send('cancel_current_turn')}/>}
  {showStop
   ?<Icon key="stop" i={Square} cls="send stop" label={t('停止','Stop')} click={()=>send('cancel_current_turn')}/>
-  :<Icon key="send" i={ArrowUp} cls="send" label={t('发送','Send')} click={sendNow} disabled={!a.ready||!d.trim()}/>}
+  :<Icon key="send" i={ArrowUp} cls="send" label={t('发送','Send')} click={()=>sendNow()} disabled={!a.ready||!!processing||(!d.trim()&&!refs.length)}/> }
+ </div>
  </div></div></div>
 }
 function Plan({a}){
@@ -618,7 +964,7 @@ function Plan({a}){
   <button className="outline" onClick={()=>dock.open('workflow')}><Workflow/>{t('设计工作流','Design workflow')}</button>
  </div>
  return <div className="plan col"><div className="flex"><b className="grow">{t('分析计划','Plan')}</b><Icon i={X} label={t('关闭','Close')} click={()=>dock.model.doAction(Actions.deleteTab('plan'))}/></div><div className="scroll grow">{(a.steps||[]).map(x=><div className="card break" key={x.ordinal}><small>{x.ordinal} · {statusText(x.status,t)}</small><pre>{x.label}</pre></div>)}</div>
- <div className="flex wrap"><button disabled={a.busy||!a.steps?.length} onClick={()=>send('desktop_workflows',{action:'from_plan',workspace:a.cwd,session:a.sid})}><Workflow/>{t('转为工作流','Convert to workflow')}</button><button onClick={()=>ask('/check')}>{t('检查','Check')}</button><button onClick={()=>ask('/results')}>{t('结果','Results')}</button><button className="primary" disabled={!a.steps?.length||a.busy} onClick={()=>compose('/run')}>{t('准备执行','Review run')}</button></div></div>
+ <div className="flex wrap"><button disabled={a.busy||!a.steps?.length} onClick={()=>send('desktop_workflows',{action:'from_plan',workspace:a.cwd,session:a.sid})}><Workflow/>{t('转为工作流','Convert to workflow')}</button><button onClick={()=>ask('/check')}>{t('检查','Check')}</button><button onClick={()=>ask('/results')}>{t('结果','Results')}</button><button className="primary" disabled={!a.steps?.length||a.busy} onClick={()=>a.s.automatic?ask('/run'):compose('/run')}>{a.s.automatic?t('运行计划','Run plan'):t('准备执行','Review run')}</button></div></div>
 }
 function traceKind(k){return k==='user'?t('用户','User'):k==='assistant'?t('回答','Answer'):k==='thinking'?t('思考','Thinking'):k==='tool'?t('工具','Tool'):k==='compaction'?t('压缩','Compaction'):t('请求','Request')}
 const traceKey=r=>`${r.turn}:${r.id}`
@@ -952,7 +1298,7 @@ function McpManager({a}){
 }
 
 function Tools({a}){
- const tab=['catalog','skills','mcp','environment'].includes(a.toolsTab)?a.toolsTab:'catalog'
+ const tab=['catalog','skills','computer','mcp','environment'].includes(a.toolsTab)?a.toolsTab:'catalog'
  const empty={query:'',category:'',page:1}
  const [filter,Filter]=state(empty),[item,I]=state(null)
  effect(()=>{info('tool_status')},[])
@@ -972,8 +1318,8 @@ function Tools({a}){
   scrollTop();I(i);set({report:null})
  }
  return <div className="col toolsHub">
-  <Tabs pairs={[['catalog',t('工具','Tools')],['skills',t('技能','Skills')],['mcp','MCP'],['environment',t('运行环境','Runtime')]]} value={tab} change={changeTab}/>
-  {tab==='environment'?<Environment a={a}/>:tab==='skills'?<SkillLibrary a={a}/>:tab==='mcp'?<McpManager a={a}/>:
+  <Tabs pairs={[['catalog',t('工具','Tools')],['skills',t('技能','Skills')],['computer',t('电脑操作','Computer Use')],['mcp','MCP'],['environment',t('运行环境','Runtime')]]} value={tab} change={changeTab}/>
+  {tab==='computer'?<ComputerSettings a={a} t={t} pref={pref}/>:tab==='environment'?<Environment a={a}/>:tab==='skills'?<SkillLibrary a={a}/>:tab==='mcp'?<McpManager a={a}/>:
    item?<ToolDetail a={a} item={item} checkEnvironment={()=>changeTab('environment')} back={()=>openItem(null)} addToWorkflow={addToWorkflow}/>:
    <ToolCatalog catalog={a.catalog} available={a.info.tool_status?.available} filter={filter}
      change={delta=>{Filter(prev=>({...prev,...delta}));scrollTop()}} open={openItem} t={t}/>}
@@ -1010,7 +1356,7 @@ function skillAction(action='list',value=''){
  send('desktop_skills',{action,value})
 }
 function chooseSkill(name){
- const message=(store.drafts[store.sid]||'').replace(/^[@$][\w.-]*\s*/,'')
+ const message=(store.drafts[store.inputKey]||'').replace(/^[@$][\w.-]*\s*/,'')
  draft('@'+name+' '+message)
  set({page:'chat',panel:'',popup:'',picks:[],researchMode:null})
  requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus())
@@ -1163,7 +1509,7 @@ function Board({a}){
   {currentReport&&<pre>{currentReport.command}{'\n'}{currentReport.issues.join('\n')}</pre>}
   <div className="flex"><button className="active" disabled={a.busy} onClick={()=>prepare(false)}>{t('检查工具与参数','Check tools and arguments')}</button><button disabled={a.busy||!currentReport||currentReport.issues.length>0} onClick={()=>prepare(true)}>{t('加入计划','Add to plan')}</button></div>
  </div>}
- <small>{t("下一步由 AI 核对文件和工具。执行分析前仍需确认。","AI will check files and tools. Execution needs a separate confirmation.")}</small>
+ <small>{t("AI 会核对文件和工具，生成工作流草案。","AI will check inputs and tools and prepare a draft workflow.")}</small>
  <div className="flex end"><button onClick={async()=>err(t("已保存至 ","Saved to ")+await call("export",{version:1,name:board?.name||"",nodes:rows}))}><Download/>{t("导出","Export")}</button>
  <button className="primary" disabled={a.designBusy||a.busy||!a.ready} onClick={()=>ask('/workflow '+t('核对工作区文件，准备工作流并列出缺少的信息。','Check workspace files, prepare the workflow and identify missing information.')+'\n'+JSON.stringify({...data,discussion:undefined,reply:undefined,nodes:rows}))}>{t("让 AI 生成计划","Generate plan with AI")}<ArrowRight/></button></div></section>}
  <div className="flex wrap previewHead"><h3 className="grow clip" title={board?.name}>{board?.name||t('流程预览','Workflow preview')}</h3>
@@ -1202,11 +1548,12 @@ function ResearchPanel({a,close=null}){
  return <Research key={a.cwd+a.sid} a={a} t={t} info={info} send={send} browse={browse} close={close}
    openPipeline={(draftId='')=>{if(close)close();openResearchFlow(draftId)}}
    sendTask={data=>{
-    send('desktop_research',{...data,workspace:a.cwd,session:a.sid})
-    if(close&&data.question)draft('')
-    set({page:'chat',researchChat:null,researchMode:null})
+    if(a.inputKey!==store.inputKey||store.attaching[a.inputKey]||store.submitting[a.inputKey])return
+    const creating=['auto','outline','start','draft','review'].includes(data.action)
+    submit('desktop_research',data,creating?'research':'')
+    set({page:'chat',researchChat:null})
    }}
-   update={value=>set({researchDrafts:{...store.researchDrafts,[a.sid]:value}})}
+   update={value=>set({researchDrafts:{...store.researchDrafts,[a.inputKey]:value}})}
    view={async name=>set({text:{markdown:await call('read','manuscripts/'+name)}})} reveal={name=>call('show','manuscripts/'+name)}/>
 }
 function Parameters(){
@@ -1231,7 +1578,7 @@ function preview(path,pin=false){
 function fileMenu(e,row){
  showMenu(e,[
   copyItem(t('复制路径','Copy path'),row.path),
-  {label:t('添加到对话','Add to chat'),icon:FilePlus2,run:()=>compose(JSON.stringify(row.path))},
+  {label:t('添加到对话','Add to chat'),icon:FilePlus2,run:()=>attach([row.path])},
   {label:t('在终端打开','Open in terminal'),icon:TerminalIcon,run:()=>openTerminal('shell',row.folder?row.path:row.path.replace(/[\\/][^\\/]+$/,''))},
   {label:t('在文件管理器中显示','Reveal file'),icon:FolderOpen,run:()=>call('show',row.path)}
  ])
@@ -1256,21 +1603,34 @@ function App(){
  const id=shortcutAction(e,store.prefs.shortcuts)
  if(!id)return
  if(id==='close'){
-  if(store.error)set({error:''});else if(store.picker)set({picker:null});else if(store.text!=null)set({text:null});else if(store.search)set({search:false});else if(store.popup)set({popup:''});else if(store.menu)set({menu:''});else if(store.panel)nav('');else if(store.researchChat)set({researchChat:null});else return
+  if(store.error)set({error:''});else if(store.picker)set({picker:null});else if(store.text!=null)set({text:null});else if(store.search)set({search:false});else if(store.popup)set({popup:''});else if(store.menu)set({menu:''});else if(store.panel)nav('');else if(store.researchChat)set({researchChat:null})
+  else if(store.busy&&e.target.closest?.('.chat')&&!e.target.closest('.fileDrag,.inputQueue')&&!store.queue?.some(x=>x.editing!=null))send('cancel_current_turn')
+  else return
   e.preventDefault();return
  }
- if(store.researchChat)return
+ if(store.researchChat||store.picker||store.text||store.panel||store.search)return
  const cmd={chat:()=>openChat(),search:()=>set({search:true,searchDoc:e.target.ownerDocument}),settings:()=>nav('general'),sidebar:()=>dock.toggle('left'),panel:()=>dock.toggle('bottom'),auxiliary:()=>dock.toggle('right'),folder:()=>browse(store.cwd,p=>openChat(p),'folder'),terminal:()=>{const zone=dock.zoneOf('terminal');if(e.target.closest?.('.xterm')&&zone&&zone!=='center')dock.toggle(zone);else dock.open('terminal')}}
  if(cmd[id]){e.preventDefault();cmd[id]()}
  }
  const click=e=>{if(!e.target.closest('.toolbarPopup,.toolbar')&&store.popup)set({popup:''});if(!e.target.closest('.project,.thread')&&store.menu)set({menu:''})}
+ const remember=e=>{if(e.target?.ownerDocument)interactionDoc=e.target.ownerDocument}
+ const rejectOutside=e=>{
+  if(!e.defaultPrevented&&acceptsPaths(e.dataTransfer)){
+   e.preventDefault()
+   if(e.type==='dragover')e.dataTransfer.dropEffect='none'
+  }
+ }
  bindDocument=(doc,off=false)=>{
   if(off&&doc!==document){
+   if(interactionDoc===doc)interactionDoc=document
+   if(doc.querySelector('.veil'))set({panel:'',researchChat:null,picker:null,text:null})
    if(store.searchDoc===doc)set({search:false})
    if(store.contextMenu?.doc===doc)set({contextMenu:null})
   }
   const method=off?'removeEventListener':'addEventListener'
   doc[method]('keydown',key);doc[method]('mousedown',click)
+  doc[method]('dragover',rejectOutside);doc[method]('drop',rejectOutside)
+  for(const kind of ['click','pointerdown','keydown','drop','contextmenu'])doc[method](kind,remember,true)
  }
  bindDocument(document)
  return ()=>bindDocument(document,true)
@@ -1292,17 +1652,23 @@ function App(){
   dock.projectChanged(a.cwd)
  }
  dock.registry=views()
- return <div className={'shell workbench '+theme+(mac?'mac':'')} style={{fontSize:(a.prefs.size||14)+'px'}}>
+ return <div inert={a.switching||undefined} aria-busy={!!a.switching} className={'shell workbench '+theme+(mac?'mac':'')} style={{fontSize:(a.prefs.size||14)+'px'}}>
  {a.contextMenu&&createPortal(<ContextMenu menu={a.contextMenu}/>,a.contextMenu.doc.querySelector('.shell')||a.contextMenu.doc.body)}
  <Workbench {...{a,dock,showMenu,t,theme}} bind={(...args)=>bindDocument(...args)} search={e=>set({search:true,searchDoc:e.currentTarget.ownerDocument})} reconnect={()=>call('start')}/>
  {a.researchChat&&a.researchChat===a.sid&&<Modal cls="researchModal" close={()=>set({researchChat:null})}>
   <ResearchPanel a={a} close={()=>set({researchChat:null})}/></Modal>}
- {a.panel==='goals'?<Modal close={()=>nav('')} cls="workspaceModal goalModal">
+ {a.panel==='computer'?<Modal close={()=>nav('')} cls="workspaceModal chatManager">
+  <div className="flex"><Monitor/><h2 className="grow">{t('电脑操作','Computer Use')}</h2><Icon i={X} label={t('关闭','Close')} click={()=>nav('')}/></div>
+  <ComputerPanel a={a} t={t} settings={()=>{set({toolsTab:'computer'});nav('tools')}}/>
+ </Modal>:['taskInbox','changes'].includes(a.panel)?<Modal close={()=>nav('')} cls="workspaceModal chatManager">
+  <div className="flex"><h2 className="grow">{a.panel==='changes'?t('本会话的文件改动','File changes in this chat'):t('任务与草稿','Tasks and drafts')}</h2><Icon i={X} label={t('关闭','Close')} click={()=>nav('')}/></div>
+  {a.panel==='changes'?<TurnChanges key={a.sid} a={a} t={t} send={send}/>:<TaskInbox a={a} t={t} visit={visitTask} discard={discard}/>}
+ </Modal>:a.panel==='goals'?<Modal close={()=>nav('')} cls="workspaceModal goalModal">
   <div className="flex"><Target/><h2>{t('目标模式','Goal mode')}</h2><span className="grow clip muted" title={a.cwd}>{file(a.cwd)}</span><Icon i={X} label={t('关闭','Close')} click={()=>nav('')}/></div>
   <ProjectGoals key={a.cwd} a={a} t={t} send={send} modelPicker={<Effort a={a} chat/>}/>
- </Modal>:a.panel&&a.panel!=='workspace'&&<SettingsPanel a={a}/>}{a.panel==='workspace'&&<WorkspaceModal a={a}/>}{a.search&&createPortal(<Finder a={a}/>,a.searchDoc?.defaultView&&!a.searchDoc.defaultView.closed?a.searchDoc.querySelector('.shell'):document.querySelector('.shell'))}{a.picker&&<Picker a={a}/>}
- {a.text!=null&&<Modal cls="finder" close={()=>set({text:null})}><div className="flex"><b className="grow">{a.text.title}</b><button onClick={()=>set({text:null})}>{t('关闭','Close')}</button></div>{typeof a.text==='string'?<pre className="scroll">{a.text}</pre>:<div className="scroll msg paperView"><RichText text={a.text.markdown} language={a.prefs.language}/></div>}</Modal>}
- {a.error&&<div className="toast flex"><span>{a.error}</span><Icon i={X} label={t('关闭','Close')} click={()=>set({error:''})}/></div>}
+ </Modal>:a.panel&&a.panel!=='workspace'&&<SettingsPanel a={a}/>}{a.panel==='workspace'&&<WorkspaceModal a={a}/>}{a.search&&createPortal(<Finder a={a}/>,a.searchDoc?.defaultView&&!a.searchDoc.defaultView.closed?a.searchDoc.querySelector('.shell'):document.querySelector('.shell'))}{a.picker&&<Picker key={a.picker.id} a={a}/>}
+ {a.text!=null&&<Modal cls="finder" close={()=>set({text:null})}><div className="flex"><b className="grow">{a.text.title}</b><button onClick={()=>set({text:null})}>{t('关闭','Close')}</button></div>{a.text.image?<img className="imagePreview" src={a.text.image} alt={a.text.title}/>:typeof a.text==='string'?<pre className="scroll">{a.text}</pre>:<div className="scroll msg paperView"><RichText text={a.text.markdown} language={a.prefs.language}/></div>}</Modal>}
+ {a.error&&createPortal(<div role="alert" className="toast flex"><span>{a.error}</span><Icon i={X} label={t('关闭','Close')} click={()=>set({error:''})}/></div>,layerDocument().querySelector('.shell')||document.body)}
  </div>
 }
 
@@ -1381,6 +1747,7 @@ function SettingsPanel({a}){
     <option value="next">{t('研究结束后优先处理','Prioritize after research')}</option>
    </select>)}
  </div>
+ <ExecutionSettings key={JSON.stringify([a.cwd,a.sid])} a={a} t={t} send={send}/>
  <small>oggi　3.3.0</small></>}
  {k==='usage'&&<Usage a={a}/>}{k==='models'&&<Connections a={a} t={t} send={send} pref={pref} nav={nav} changeView={connectionView} screen={providerView}/>}{k==='tools'&&<Tools a={a}/>}
  {k==='genomes'&&<Genomes a={a}/>}

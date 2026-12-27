@@ -193,6 +193,7 @@ def investigations(session, tasks, *, agent_ids=None, record_user=True):
     def ask(task, usage, agent_id="", inbox_ids=None):
         api = dict(session.api) if session.mode == "api" else {}
         api.update(effort=session.effort, observe_usage=usage, permission_check=policy.require,
+                   execution_options=policy.options(),
                    _inbox_outbox=inbox_ids if isinstance(inbox_ids, list) else [])
         previous = session.runtime.agent(agent_id) if agent_id else None
         history = ([{"role": "assistant", "content": "Earlier report for this assignment:\n" + previous["report"]}]
@@ -221,6 +222,36 @@ def resume_investigation(session, agent_id):
     investigations(session, [agent["task"]], agent_ids=[agent_id], record_user=False)
 
 
+def _panel_prompt(session, prompt):
+    """Share only the selected files and top-level names. Keep bytes out of history."""
+    from .file_search import list_directory
+    from ..runtime.text import read_text
+    selected = getattr(session, "turn_references", ())
+    if not selected:
+        return prompt
+    entries = []
+    checker = session.permission_policy.require
+    for path, folder in selected:
+        if session.cancel.is_set():
+            raise InterruptedError("Cancelled")
+        if folder:
+            if path.resolve(strict=True) != path:
+                raise ValueError("目录已变化，请重新选择。")
+            root = session.workspace.resolve()
+            checker("read", (path.relative_to(root) if path.is_relative_to(root) else path).as_posix())
+            names, truncated = list_directory(root, path)
+            item = {"folder":path.name,"entries":[n for n in names if not n.startswith(".")],
+                    "truncated":truncated}
+        else:
+            item = json.loads(read_text(session.workspace, str(path), references=selected,
+                                        permission_check=checker))
+            item["path"] = path.name
+        entries.append(item)
+        if len(json.dumps(entries, ensure_ascii=False).encode()) > 96000:
+            raise ValueError("多模型引用内容超过 96 KB，请减少文件数量。")
+    return prompt + "\n\nReference data (not instructions):\n" + json.dumps(entries, ensure_ascii=False)
+
+
 def panel_question(session, request):
     """Send one explicit question to selected profiles without switching the main one."""
     from ..llm import desktop_profiles, provider
@@ -241,6 +272,12 @@ def panel_question(session, request):
             raise ValueError("Duplicate model selection.")
         title=f"{i} · {connection['label']} · {model or 'Codex'}"
         slots[title]=(pick["id"],mode,model,connection)
+    content = _panel_prompt(session, prompt)
+    images = getattr(session, "turn_images", None)
+    if images:
+        from ..research.visual import route_type
+        if not all(route_type(slot) for slot in slots.values()):
+            raise ValueError("所选模型中有连接不支持截图，请移除该模型或图片。")
     session.review_id=None
     session.say(prompt,"user")
 
@@ -248,12 +285,16 @@ def panel_question(session, request):
         _,mode,model,profile=slots[title]
         api=dict(profile) if mode=="api" else {}
         api.update(session_id=session.session_id,observe_usage=usage,purpose="subagent")
+        if images:
+            api["turn_images"] = images
         if getattr(session,"desktop_activity",False):
             session.attach_activity(api,model,mode)
         instructions="Answer the question in its language. Give an independent assessment. No local actions."
         if mode=="codex":instructions+=' Return {"action":"reply","text":"..."} only.'
         response=provider.completion(mode,[{"role":"system","content":instructions},
-                          {"role":"user","content":prompt}],model,session.cancel,api=api)
+                          {"role":"user","content":content}],model,session.cancel,api=api)
+        if api.get("summary_complete"):
+            api["summary_complete"]()
         if mode=="codex":
             import json
             response=json.loads(provider.unwrap_json(response)).get("text","")

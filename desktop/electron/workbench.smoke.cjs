@@ -1,6 +1,6 @@
 const {app,BrowserWindow}=require('electron')
-const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),assert=require('node:assert/strict')
-const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'oggi-workbench-'))
+const path=require('node:path'),fs=require('node:fs'),assert=require('node:assert/strict')
+const {tmp,cleanup}=require('./smoke-profile.cjs')('workbench')
 const cfg=path.join(tmp,'config/oggi')
 Object.assign(process.env,{HOME:tmp,USERPROFILE:tmp,XDG_CONFIG_HOME:path.join(tmp,'config'),XDG_STATE_HOME:path.join(tmp,'state'),OGGI_AGENT_PROVIDER:'api'})
 delete process.env.CODEX_HOME
@@ -41,6 +41,15 @@ app.once('browser-window-created',(_,win)=>{
   await js(exp+'.click()');await delay(200)
  }
  const tab=id=>click('[data-view="'+id+'"]')
+ // Git and Files can contain identically named rows while a dock is switching.
+ // A hidden or stale row must never satisfy navigation or expansion assertions.
+ const treeRow=async (panel,name,expanded)=>{
+  const find=`Array.from(document.querySelectorAll('[data-panel="${panel}"] [role=treeitem]')).find(el=>
+    el.getClientRects().length&&getComputedStyle(el).visibility==='visible'&&el.innerText.trim()===${JSON.stringify(name)})`
+  await wait('!!'+find)
+  if(expanded!==undefined)assert.equal(await js(find+'.getAttribute("aria-expanded")'),String(expanded),panel+' / '+name)
+  else await js(find+'.click()')
+ }
  const menu=async(id,action)=>{
   await js('document.querySelector(\'[data-view="'+id+'"]\').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,clientX:120,clientY:60}))')
   await text(action)
@@ -126,7 +135,7 @@ app.once('browser-window-created',(_,win)=>{
    }
    for(const id of ['plan','tasks','results','files','git','sessions']){await tab(id);await audit(id)}
    await tab('git')
-   await text('data');await text('reads');await click('[data-panel=git] [role=treeitem][title$="sample.txt"]')
+   await treeRow('git','data');await treeRow('git','reads');await click('[data-panel=git] [role=treeitem][title$="sample.txt"]')
    await text('Stage')
    assert(git('diff','--cached','--name-only').includes('sample.txt'))
    await click('[data-panel=git] [role=treeitem][title$="sample.txt"]');await text('Unstage')
@@ -137,7 +146,12 @@ app.once('browser-window-created',(_,win)=>{
    await text('Reset layout')
    await text('Settings');await text('Simplified Chinese')
    await click('.settings [aria-label=关闭]')
-   await tab('files');await text('data');await text('reads');await text('sample.txt')
+   await tab('files')
+   for(const folder of ['data','reads']){
+    await treeRow('files',folder)
+    await treeRow('files',folder,true)
+   }
+   await treeRow('files','sample.txt')
    await wait('document.body.innerText.includes("example preview")')
    await click('[aria-label="显示右侧栏"]')
    await click('[aria-label="显示底栏"]')
@@ -207,7 +221,10 @@ app.once('browser-window-created',(_,win)=>{
    await delay(400)
    assert.equal(JSON.parse(fs.readFileSync(path.join(cfg,'desktop.json'))).layout.version,1)
    await tab('files')
-   await text('sample.txt')
+   await treeRow('files','data',true)
+   await treeRow('files','reads',true)
+   await treeRow('files','sample.txt')
+   await wait('document.body.innerText.includes("example preview")')
    await click('.wbSearch')
    await wait('!!document.querySelector(".finder .result")')
    await js(`Array.from(document.querySelectorAll('.finder .result')).find(x=>x.innerText.includes('second-project')).click()`)
@@ -222,12 +239,14 @@ app.once('browser-window-created',(_,win)=>{
    await wait('document.querySelector(".wbTerminal [data-terminal]")?.dataset.terminal==='+JSON.stringify(pid))
    assert.deepEqual(failures,[])
    console.log('Workbench passed')
-   app.exit(0)
+   app.once('quit',cleanup)
+   app.quit()
   }catch(e){
    console.error(e)
    console.log(await js('document.body.innerText.slice(0,500)'))
    await capture('failure')
-   app.exit(1)
+   app.once('quit',()=>process.exit(1))
+   app.quit()
   }
  })
 })

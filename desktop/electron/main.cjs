@@ -1,4 +1,4 @@
-const {app,BrowserWindow,ipcMain,shell,Menu,nativeTheme,session,clipboard}=require('electron')
+const {app,BrowserWindow,ipcMain,shell,dialog,Menu,nativeTheme,session,clipboard}=require('electron')
 const fs=require('node:fs'),p=require('node:path'),os=require('node:os')
 const {spawn,execFile}=require('node:child_process')
 const exec=require('node:util').promisify(execFile)
@@ -25,12 +25,29 @@ function exists(folder){try{return fs.statSync(folder).isDirectory()}catch{retur
 let cwd=exists(prefs.folder)?prefs.folder:p.join(home,'oggi')
 const at=process.argv.indexOf('--workspace')
 if(at>=0&&exists(process.argv[at+1]))cwd=p.resolve(process.argv[at+1])
-let window,bridge,closing=false
+let window,bridge,closing=false,quitting=false,drained=false
 const terminals=require('./services/terminals.cjs')({event,python,env})
-function event(event_type,payload){if(window&&!window.isDestroyed())window.webContents.send('event',{event_type,payload})}
-const allowed=new Set('refresh_state desktop_profiles desktop_default_model desktop_save_profile desktop_profile_preview desktop_switch_profile desktop_delete_profile desktop_restore_profiles desktop_remove_model desktop_profile_models desktop_effort desktop_fast desktop_chat_profile desktop_threshold desktop_compact desktop_jobs desktop_genomes desktop_skills desktop_info desktop_settings desktop_plan_mode list_instructions desktop_auto_title desktop_suggestions desktop_poll desktop_history desktop_design_turn desktop_workflows desktop_tool_status desktop_tool_prepare desktop_environment desktop_chat_action list_chats switch_chat desktop_agents desktop_research desktop_research_pipeline desktop_runtime submit_user_turn cancel_current_turn'.split(' '))
-function send(command_type,payload={}){
- if(bridge?.stdin.writable)bridge.stdin.write(JSON.stringify({command_type,payload})+'\n')
+function event(event_type,payload){if(!closing&&window&&!window.isDestroyed())window.webContents.send('event',{event_type,payload})}
+const chatState=require('./services/chat-state.cjs')({
+ root:p.join(process.env.XDG_STATE_HOME||p.join(home,'.local','state'),'oggi'),event,
+ english:()=>prefs.language==='en',show:showMain
+})
+const computer=require('./services/computer-use.cjs')({
+ helper:bundled?p.join(paths,'../MacOS/oggi-computer-use'):p.join(__dirname,'build','oggi-computer-use'),
+ prefs,post,event
+})
+const popouts=new Set()
+const allowed=new Set('desktop_queue desktop_changes desktop_fork refresh_state desktop_profiles desktop_default_model desktop_save_profile desktop_profile_preview desktop_switch_profile desktop_delete_profile desktop_restore_profiles desktop_remove_model desktop_profile_models desktop_effort desktop_fast desktop_chat_profile desktop_threshold desktop_compact desktop_jobs desktop_genomes desktop_skills desktop_info desktop_settings desktop_plan_mode list_instructions desktop_auto_title desktop_suggestions desktop_poll desktop_history desktop_design_turn desktop_workflows desktop_tool_status desktop_tool_prepare desktop_environment desktop_chat_action list_chats switch_chat desktop_agents desktop_research desktop_research_pipeline desktop_runtime submit_user_turn cancel_current_turn'.split(' '))
+// A conversation can be moved with /cd and keep its id across workspaces.
+const chatKey=(path,id)=>JSON.stringify([path,id])
+const background=new Map()
+let navigation=null
+function post(child,command_type,payload={}){
+ if(child?.stdin.writable)child.stdin.write(JSON.stringify({command_type,payload})+'\n')
+}
+function send(command_type,payload={}){post(bridge,command_type,payload)}
+function shutdown(child){
+ if(child?.stdin.writable)child.stdin.end('{"command_type":"shutdown"}\n')
 }
 function start(){
  if(bridge)return
@@ -38,33 +55,137 @@ function start(){
  cwd=fs.realpathSync(cwd)
  prefs.projects=Array.from(new Set((prefs.projects||[]).filter(exists).map(x=>fs.realpathSync(x))))
  if(Array.isArray(prefs.collapsedProjects))prefs.collapsedProjects=prefs.projects.filter(x=>prefs.collapsedProjects.includes(x))
- const child=spawn(python,['-B','-P','-m','oggi.agents.tui_bridge','--startup-config',JSON.stringify({workspace:cwd,desktop:true})],{cwd,env,windowsHide:true})
- bridge=child
+ bridge=launchBridge(cwd)
+ send('refresh_state');send('desktop_profiles');send('desktop_tool_status')
+}
+function launchBridge(workspace,secondary=false){
+ const config={workspace,desktop:true,secondary,computer_use:prefs.computerUse!==false}
+ const child=spawn(python,['-B','-P','-m','oggi.agents.tui_bridge','--startup-config',JSON.stringify(config)],{cwd:workspace,env,windowsHide:true})
  child.stdin.on('error',()=>{})
  child.on('error',e=>event('desktop_error',{message:e.message}))
  child.stderr.resume()
  require('node:readline').createInterface({input:child.stdout}).on('line',line=>{
-  try{
-   const row=JSON.parse(line)
-   if(row.event_type==='state_snapshot')cwd=row.payload.session.workspace
-   event(row.event_type,row.payload)
-  }catch{}
+  let row
+  try{row=JSON.parse(line)}catch{return}
+  routeEvent(child,row)
  })
- child.on('exit',()=>{if(bridge===child){bridge=null;if(!closing)event('offline',{})}})
- send('desktop_auto_title',{enabled:!!prefs.auto_title})
- send('desktop_suggestions',{enabled:prefs.suggestions!==false})
- send('refresh_state');send('desktop_profiles');send('desktop_tool_status')
+ child.on('close',()=>{
+  computer.finishTurn(child)
+  if(closing)return
+  if(child===navigation?.starting)endSwitch('Could not start the conversation.')
+  if(child===bridge){chatState.observe(child,'offline',{},true);bridge=null;endSwitch();event('offline',{})}
+  if(background.get(child.slot)===child)finishBackground(child,true)
+ })
+ post(child,'desktop_auto_title',{enabled:!!prefs.auto_title})
+ post(child,'desktop_suggestions',{enabled:prefs.suggestions!==false})
+ return child
+}
+function endSwitch(message,navigationCompleted=false){
+ if(navigation?.starting)shutdown(navigation.starting)
+ navigation=null
+ event('desktop_switched',{failed:!!message||!navigationCompleted})
+ if(message)event('desktop_error',{message})
+}
+function activate(next){
+ const {current}=navigation
+ if(current.busy){
+  bridge.sid=current.session
+  bridge.workspace=current.workspace
+  bridge.slot=chatKey(bridge.workspace,bridge.sid)
+  background.set(bridge.slot,bridge)
+  event('desktop_park',current)
+ }else shutdown(bridge)
+ bridge=next
+ navigation.starting=null
+}
+function finishBackground(child,failed=false){
+ if(failed)chatState.observe(child,'offline',{},true)
+ background.delete(child.slot)
+ event('desktop_finished',{session:child.sid,workspace:child.workspace,failed})
+ shutdown(child)
+}
+function routeEvent(child,row){
+ const {event_type:k,payload:data}=row
+ if(closing)return
+ if(computer.onEvent(child,k,data))return
+ chatState.observe(child,k,data,child!==bridge||!window?.isFocused())
+ if(child===navigation?.starting){
+  // Wait for a validated checkpoint. Ignore the temporary startup session.
+  if(k==='error'||k==='desktop_error')return endSwitch(data.message)
+  if(k!=='transcript_reset')return
+  activate(child)
+ }
+ if(child!==bridge){
+  if(background.get(child.slot)!==child)return
+  if(k==='turn_completed'||k==='desktop_design_done')return finishBackground(child)
+  event('desktop_background',{session:child.sid,workspace:child.workspace,row})
+  return
+ }
+ if(k==='desktop_route'&&navigation){
+  navigation.current=data
+  const target=navigation.target
+  const parked=background.get(chatKey(target.path,target.id))
+  if(parked&&parked.workspace===target.path){
+   background.delete(parked.slot)
+   activate(parked)
+   cwd=target.path
+   event('desktop_resume',{session:target.id,workspace:target.path})
+   navigation=null
+   send('desktop_profiles');send('refresh_state')
+   return
+  }
+  if(data.busy){
+   const next=navigation.starting=launchBridge(target.path,true)
+   post(next,'switch_chat',target)
+   post(next,'desktop_profiles')
+   return
+  }
+  send('switch_chat',target)
+  return
+ }
+ if(navigation?.starting&&(k==='turn_completed'||k==='desktop_design_done'))navigation.current.busy=false
+ if(k==='transcript_reset'&&navigation)navigation.reset=true
+ if(k==='state_snapshot')cwd=data.session.workspace
+ event(k,data)
+ if(navigation&&!navigation.starting&&((navigation.reset&&k==='state_snapshot')||k==='error'))endSwitch('',k==='state_snapshot')
 }
 function dirPath(file){
  return p.resolve(cwd,file==='~'?home:file.startsWith('~/')?p.join(home,file.slice(2)):file)
 }
-function trusted(e){return window && e.senderFrame===window.webContents.mainFrame}
-ipcMain.on('chat',(e,m)=>{if(trusted(e)&&allowed.has(m.command_type))send(m.command_type,m.payload)})
+function trusted(e){return window && !window.isDestroyed() && e.senderFrame===window.webContents.mainFrame}
+ipcMain.on('chat',(e,{command_type:kind,payload})=>{
+ if(!trusted(e)||!allowed.has(kind))return
+ if(payload?.input_id&&(!bridge?.stdin.writable||navigation&&!navigation.reset)){
+  event('desktop_input_status',{id:payload.input_id,accepted:false})
+  return event('desktop_error',{message:'当前会话暂时不可用，已保留草稿。'})
+ }
+ if(kind==='cancel_current_turn')computer.cancel(bridge)
+ if(kind==='desktop_design_turn'&&bridge&&!navigation)chatState.observe(bridge,'design_started',{},false)
+ if(kind==='switch_chat'){
+  if(navigation)return
+  if(!bridge||!exists(payload.path))return endSwitch('项目目录不可用。')
+  navigation={target:{path:fs.realpathSync(payload.path),id:payload.id}}
+  send('desktop_route')
+  return
+ }
+ if(kind==='desktop_chat_action'&&background.has(chatKey(payload.path,payload.id)))return event('desktop_error',{message:'运行中的会话暂时无法移动。'})
+ if(navigation&&!navigation.reset&&!['desktop_history','desktop_info','refresh_state','desktop_profiles'].includes(kind))return
+ send(kind,payload)
+})
 ipcMain.handle('request',async(e,name,a,b)=>{
+ if(closing||window?.isDestroyed())return
  if(!trusted(e))throw Error('Invalid frame')
  const io=fs.promises
  switch(name){
- case 'start':start();send('refresh_state');return {home,cwd,prefs:{...prefs,dark:prefs.dark??'auto'},catalog:JSON.parse(fs.readFileSync(p.join(__dirname,'build/catalog.json')))}
+ case 'start':start();send('refresh_state');return {home,cwd,inputState:chatState.snapshot(),prefs:{...prefs,dark:prefs.dark??'auto'},catalog:JSON.parse(fs.readFileSync(p.join(__dirname,'build/catalog.json')))}
+ case 'computerSystem':return computer.system(a)
+ case 'computerControl':return computer.control(a)
+ case 'draft':return chatState.saveDraft(a)
+ case 'taskRead':return chatState.acknowledge(a,b)
+ case 'screenshot':return chatState.screenshot(a)
+ case 'imageReferences':return chatState.images(a,b)
+ case 'imagePreview':return chatState.preview(a)
+ case 'matches':return a===cwd&&typeof b==='string'?chatState.matches(cwd,b):{items:[]}
  case 'copyText':{
   // Write-only IPC for the trusted app frame. Never expose clipboard reads.
   if(typeof a!=='string'||!a.length||a.includes('\0'))throw Error('Invalid clipboard text')
@@ -77,8 +198,42 @@ ipcMain.handle('request',async(e,name,a,b)=>{
   await shell.openExternal(url.href);return
  }
  case 'save':
-  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','compactPercent','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','layout','shortcuts','collapsedProjects','chatDelivery','researchDelivery'])if(key in a)prefs[key]=a[key]
+  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','compactPercent','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','layout','shortcuts','collapsedProjects','chatDelivery','researchDelivery','computerUse','computerPreview','computerVision','computerShow'])if(key in a)prefs[key]=a[key]
+  if('computerUse' in a||'computerPreview' in a||'computerShow' in a){
+   for(const child of [bridge,navigation?.starting,...background.values()])
+    post(child,'computer_config',{enabled:prefs.computerUse!==false})
+   computer.update()
+  }
   fs.mkdirSync(p.dirname(cfg),{recursive:true,mode:0o700});fs.writeFileSync(cfg+'.next',JSON.stringify(prefs),{mode:0o600});fs.renameSync(cfg+'.next',cfg);return
+ case 'pickReferences':{
+  const focused=BrowserWindow.getFocusedWindow()
+  const owner=popouts.has(focused)?focused:window
+  const {canceled,filePaths}=await dialog.showOpenDialog(owner,{defaultPath:cwd,
+   filters:a==='image'?[{name:'PNG / JPEG',extensions:['png','jpg','jpeg']}]:undefined,
+   properties:[a==='folder'?'openDirectory':'openFile','multiSelections']})
+  if(canceled)return []
+  if(a==='image')return chatState.images(filePaths,b)
+  a=filePaths
+ }
+ // fall through
+ case 'references':{
+  if(!Array.isArray(a)||a.some(x=>typeof x!=='string'||!p.isAbsolute(x)))throw Error('Invalid local path')
+  const entries=[],missing=[],seen=new Set()
+  for(const path of new Set(a)){
+   try{
+    const real=await io.realpath(path),stat=await io.stat(real)
+    if(!stat.isDirectory()&&!stat.isFile())throw Error('Invalid reference')
+    if(!seen.has(real))entries.push({path:real,folder:stat.isDirectory()})
+    seen.add(real)
+   }catch{missing.push(p.basename(path))}
+  }
+  if(missing.length){
+   const message=(prefs.language==='en'?'Could not attach ':'无法添加 ')+missing.slice(0,3).join(', ')+(missing.length>3?'…':'')
+   if(!entries.length)throw Error(message)
+   event('desktop_error',{message})
+  }
+  return entries
+ }
  case 'dir':{
   const path=dirPath(a||cwd)
   const rows=await io.readdir(path,{withFileTypes:true})
@@ -180,8 +335,33 @@ ipcMain.handle('request',async(e,name,a,b)=>{
  case 'term':return terminals.request(a,b,cwd)
  }
 })
+function showMain(){
+ if(closing||quitting||!window||window.isDestroyed())return
+ if(window.isMinimized())window.restore()
+ if(!window.isVisible())window.show()
+ window.focus()
+}
+function shutdownDesktop(){
+ if(closing)return
+ closing=true
+ computer.shutdown()
+ chatState.flush()
+ shutdown(bridge)
+ shutdown(navigation?.starting)
+ background.forEach(shutdown)
+ terminals.close().finally(()=>{
+  drained=true
+  setImmediate(()=>app.quit())
+ })
+}
 if(!app.requestSingleInstanceLock())app.quit()
-app.on('second-instance',()=>{window?.show();window?.focus()})
+app.on('second-instance',showMain)
+app.on('activate',showMain)
+app.on('before-quit',()=>{quitting=true})
+app.on('window-all-closed',()=>{if(window)shutdownDesktop()})
+app.on('will-quit',e=>{
+ if(closing&&!drained)e.preventDefault()
+})
 app.whenReady().then(()=>{
  session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false))
  const chrome={backgroundColor:(typeof prefs.dark==='boolean'?prefs.dark:nativeTheme.shouldUseDarkColors)?'#191919':'#ffffff',
@@ -195,6 +375,8 @@ app.whenReady().then(()=>{
     webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}}
  }:{action:'deny'})
  window.webContents.on('did-create-window',(child,details)=>{
+  popouts.add(child)
+  child.once('closed',()=>popouts.delete(child))
   child.once('ready-to-show',()=>{
    if(child.isDestroyed())return
    const {screen}=require('electron')
@@ -211,5 +393,12 @@ app.whenReady().then(()=>{
  })
  window.webContents.on('before-input-event',(e,i)=>{if((mac?i.meta:i.control)&&i.key.toLowerCase()==='r')e.preventDefault()})
  window.loadFile(p.join(__dirname,'index.html'))
- window.on('closed',()=>{closing=true;bridge?.stdin.end('{"command_type":"shutdown"}\n');terminals.close();app.quit()})
+ // A macOS close is a view operation. Quit is the only normal shutdown path.
+ window.on('close',e=>{
+  if(!mac||quitting||closing)return
+  e.preventDefault()
+  chatState.flush()
+  window.hide()
+ })
+ window.on('closed',shutdownDesktop)
 })

@@ -62,8 +62,56 @@ class RuntimeStoreTests(unittest.TestCase):
         self.assertEqual(len(rows), 4)
         self.assertEqual(len({row["seq"] for row in rows}), 4)
 
+    def test_open_is_default_and_suspends_saved_rules_only_while_active(self):
+        policy = PermissionPolicy(self.store)
+        self.assertEqual(policy.load()["mode"], "open")
+        policy.set_mode("standard")
+        policy.add_rule("execute", "*", "deny")
+        policy.add_rule("external", "*", "review")
+        self.assertEqual(PermissionPolicy(self.store).load()["mode"], "standard")
+        policy.set_mode("open")
+        for action in ("read", "external", "delegate", "execute"):
+            result = policy.require(action, "demo")
+            self.assertEqual(result["decision"], "allow")
+            self.assertIsNone(result["rule"])
+        policy.set_mode("standard")
+        self.assertEqual(policy.decide("execute", "demo")["decision"], "deny")
+        self.assertEqual(policy.decide("external", "demo")["decision"], "review")
+
+    def test_execution_options_are_scoped_and_validated(self):
+        from types import SimpleNamespace
+        from oggi.agents.runtime.desktop import handle
+
+        policy = PermissionPolicy(self.store)
+        session = SimpleNamespace(runtime=self.store, session_id=self.session, workspace=self.root,
+                                  permission_policy=policy)
+        defaults = {"auto_execute": True, "max_auto_fix": 3, "max_tool_steps": 60}
+        self.assertEqual(policy.options(), defaults)
+        with patch.object(self.store, "inbox", side_effect=AssertionError):
+            initial = handle(session, {"action": "get_execution_options"})
+            self.assertEqual(initial["mode"], "open")
+            self.assertEqual(initial["execution_options"], defaults)
+        command = {"action": "set_execution_options", "session": self.session, "workspace": str(self.root)}
+        result = handle(session, {**command, "options": {"auto_execute": False, "max_auto_fix": 0}})
+        saved = {**defaults, "auto_execute": False, "max_auto_fix": 0}
+        self.assertEqual(result["execution_options"], saved)
+        saved["max_tool_steps"] = 20
+        handle(session, {**command, "options": {"max_tool_steps": 20}})
+        for malformed in [None, {}, {"mode": "open"}, {"auto_execute": 1}, {"max_auto_fix": True},
+                          {"max_auto_fix": -1}, {"max_auto_fix": 101}, {"max_tool_steps": 0},
+                          {"max_tool_steps": 1001}, {"max_tool_steps": "20"}]:
+            with self.subTest(options=malformed), self.assertRaises(ValueError):
+                handle(session, {**command, "options": malformed})
+        with self.assertRaises(ValueError):
+            handle(session, {**command, "workspace": "other", "options": {"auto_execute": True}})
+        self.assertEqual(PermissionPolicy(RuntimeStore(self.root)).options(), saved)
+        other = self.root / "other"
+        other.mkdir()
+        self.assertEqual(PermissionPolicy(RuntimeStore(other)).options(), defaults)
+
     def test_permissions_follow_last_matching_rule_and_read_only_mode(self):
         policy = PermissionPolicy(self.store)
+        policy.set_mode("standard")
         self.assertEqual(policy.decide("read", "notes.md")["decision"], "allow")
         self.assertEqual(policy.decide("execute", "mafft")["decision"], "review")
         policy.add_rule("execute", "*", "deny")
@@ -206,6 +254,35 @@ class RuntimeStoreTests(unittest.TestCase):
 
 
 class TextObservationTests(unittest.TestCase):
+    def test_turn_references_only_expand_explicit_text_reads(self):
+        from oggi.agents.runtime.text import reference_paths
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            project, folder = base / "project", base / "外部 数据"
+            project.mkdir()
+            folder.mkdir()
+            source, other = folder / "x.txt", folder / "y.txt"
+            secret, outside = folder / ".env", base / "outside.txt"
+            for path in (source, other, secret, outside):
+                path.write_text("example")
+            files = reference_paths([str(source)])
+            folders = reference_paths([str(folder)])
+            self.assertEqual(json.loads(read_text(project, str(source), references=files))["content"], "example")
+            self.assertEqual(json.loads(read_text(project, str(other), references=folders))["content"], "example")
+            for path, refs in ((source, ()), (other, files), (outside, folders), (secret, folders)):
+                with self.assertRaises(ValueError):
+                    read_text(project, str(path), references=refs)
+            def deny(action, path):
+                self.assertEqual((action, path), ("read", source.as_posix()))
+                raise PermissionError()
+            with self.assertRaises(PermissionError):
+                read_text(project, str(source), references=folders, permission_check=deny)
+            if os.name != "nt":
+                link = folder / "redirect"
+                link.symlink_to(outside)
+                with self.assertRaises(ValueError):
+                    read_text(project, str(link), references=folders)
+
     def test_read_text_chunks_unicode_and_blocks_binary_or_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -36,6 +36,21 @@ The desktop build uses [Electron](https://github.com/electron/electron).
 The packaged application includes Electron's license and Chromium third-party
 license notices.
 
+### Computer Use
+
+The macOS driver in [desktop/electron/native](desktop/electron/native/README.md)
+adapts the native Swift components of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/computer-use/cua-macos/native)
+and the [Cua driver](https://github.com/trycua/cua/tree/1b50c02e2d34734f64d2d22f54eb76cc97b4a663).
+Both [DeepSeek's MIT license](desktop/electron/native/LICENSE.deepseek)
+and [the Cua driver MIT license](desktop/electron/native/LICENSE.cua-driver)
+are distributed with the macOS app.
+
+The browser backend adapts the element, text, input and download implementations
+from [Kimi Code](https://github.com/MoonshotAI/kimi-code/tree/52368f07ef1dd2884412680e384b24b0e4941543/apps/desktop/src/main/browser).
+The MIT license and copyright notice (2026 Moonshot AI) are included in
+[computer-browser.cjs](desktop/electron/services/computer-browser.cjs)
+and [computer-dom.cjs](desktop/electron/services/computer-dom.cjs), which are shipped as source.
+
 ### Gene Ontology plant slim
 
 `tbtools_rs/src/goslim_plant.tsv` is an unchanged [plant GO slim](https://current.geneontology.org/ontology/subsets/goslim_plant.tsv) from the Gene Ontology Consortium, retrieved 2026-12-26. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [GO citation policy](https://geneontology.org/docs/go-citation-policy/).

@@ -75,6 +75,8 @@ def save(session, *, automatic=False):
               "plan_mode": session.plan_mode, "last_reply": session.last_reply, "session_id": key,
               "review_id": getattr(session, "review_id", None), "review_number": getattr(session, "review_number", 0),
               "title": title(session.history), "messages": len(session.history), "draft": len(session.steps)}
+    if automatic and getattr(session, "input_references", None):
+        record["input_references"] = session.input_references
     if automatic and getattr(session,"local_checks",None):
         record["local_checks"]=session.local_checks[-100:]
         if not session.history:
@@ -224,6 +226,14 @@ def switch(session, workspace, key):
     session.draft_requests = data.get("draft_requests", [])[-4:]
     session.steps = data.get("steps", [])
     session.history = data.get("history", [])
+    refs = data.get("input_references", {}) if key != "saved" else {}
+    session.input_references = {}
+    if isinstance(refs, dict):
+        for index, item in refs.items():
+            if isinstance(item, dict) and all(isinstance(item.get(k), list) and all(
+                    isinstance(x, str) and Path(x).is_absolute() for x in item[k]) for k in ("images", "references")):
+                folders = item.get("folders", [])
+                session.input_references[index] = {**item, "folders":folders if isinstance(folders,list) else []}
     session.review_id = None
     saved_review = data.get("review_id")
     if saved_review and session.steps and session.plan_mode:
@@ -248,10 +258,11 @@ def switch(session, workspace, key):
         for row in records[-250:]:
             if (isinstance(row, dict) and type(row.get("after")) is int
                     and 0 < row["after"] <= len(session.history)
-                    and isinstance(row.get("text"), str) and 0 < len(row["text"]) <= 131072
+                    and isinstance(row.get("text"), str) and len(row["text"]) <= 131072
                     and isinstance(row.get("id"), str) and re.fullmatch("thought-[0-9a-f]{32}",row["id"])
                     and isinstance(row.get("model"),str) and type(row.get("elapsed_ms")) is int
-                    and row.get("status") in ("completed","failed","cancelled")):
+                    and ((row["text"] and row.get("status") in ("completed","failed","cancelled"))
+                         or (not row["text"] and row.get("status")=="unavailable" and row.get("summary") is True))):
                 session.thinking_records.append(row)
                 by_position.setdefault(row["after"],[]).append(row)
     checks={}
@@ -272,7 +283,9 @@ def switch(session, workspace, key):
         text=msg["content"]
         if msg["role"]=="assistant":
             text,_=split_suggestions(text)
-        session.emit("transcript_delta", {"restored": True, "item": {
+        session.emit("transcript_delta", {"restored": True, "history_index":index-1,
+            "attachments":session.input_references.get(str(index-1), {}),
+            "image_count": len(session.input_references.get(str(index-1), {}).get("images", [])), "item": {
             "role": "user" if msg["role"] == "user" else "agent", "text": text,
             "item_type": "message" if msg["role"] == "user" else "markdown"}})
         restore_checks(index)

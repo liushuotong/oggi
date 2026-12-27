@@ -222,6 +222,7 @@ class RuntimeIntegrationTests(unittest.TestCase):
         (self.root / "alias.txt").symlink_to("notes.txt")
         outside = self.root.parent / "outside.txt"
         outside.write_text(text)
+        session.permission_policy.set_mode("standard")
         session.permission_policy.add_rule("read", "notes.txt", "deny")
 
         def reply(message):
@@ -305,7 +306,7 @@ class RuntimeIntegrationTests(unittest.TestCase):
             self.fail("Bridge stopped before " + expected)
         try:
             initial = request("desktop_runtime", {"action": "get"}, "desktop_runtime")
-            self.assertEqual(initial["permissions"]["mode"], "standard")
+            self.assertEqual(initial["permissions"]["mode"], "open")
             rule = request("desktop_runtime", {"action": "add_permission_rule", "action_kind": "execute",
                                                 "target": "mafft", "effect": "deny"}, "desktop_runtime")
             self.assertEqual(rule["permissions"]["rules"][0]["target"], "mafft")

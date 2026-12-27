@@ -349,3 +349,11 @@
 @media(max-height:360px){
  .ppEditorModal .ppEditorFoot{max-height:31vh;overflow:auto}
 }
+.researchMaterials{min-width:0;border:1px solid var(--edge);border-radius:12px;padding:12px;gap:8px}
+.researchMaterials.activeDrop b{color:var(--drop-accent)}
+.researchMaterials button{font-size:.93em;gap:5px;padding:6px 8px}
+.researchMaterials .materialRows{max-height:205px}
+.researchMaterials .materialRows label{display:flex;align-items:center;gap:6px;padding:5px 2px;cursor:pointer;min-width:0;border-radius:6px}
+.researchMaterials .materialRows label:hover{background:var(--soft)}
+.researchMaterials .materialRows label small{white-space:nowrap}
+.researchMaterials .materialRows .clip{display:block;direction:rtl;text-align:left}

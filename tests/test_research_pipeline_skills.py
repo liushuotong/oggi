@@ -281,6 +281,36 @@ class PipelineRuntimeTests(unittest.TestCase):
         self.assertEqual(len(audit_prompts), 1)
         self.assertIn("Check local provenance carefully.", audit_prompts[0])
 
+    def test_desktop_workflow_runs_directly_only_in_full_access(self):
+        from oggi.agents.agents.desktop_workflow import templates
+        from oggi.agents.analysis_dag.plan import step
+        self.s.desktop_activity = True
+        (self.root / "example.fa").write_text(">a\nAAACGT\n", encoding="utf-8")
+        self.s.steps = [step("fasta-stats", ["--input", "example.fa", "-o", "counts.tsv"])]
+        board=templates(dict(action="from_plan",session=self.s.session_id,workspace=str(self.root)),self.s)["board"]
+        workflow=templates(dict(action="save",name="Sequence stats",**board))["saved_id"]
+        self.s.steps=[]
+        def run():
+            cycle.handle(self.s,"/research Example", {"workflow_id":workflow})
+        with patch.object(cycle.Cycle,"run",return_value=("completed","ok")) as study:
+            self.s.plan_mode=True
+            run()
+            self.s.plan_mode=False
+            self.s.permission_policy.set_mode("standard")
+            run()
+            self.s.permission_policy.set_mode("open")
+            self.s.permission_policy.set_options({"auto_execute":False})
+            run()
+            self.assertFalse((self.root/"counts.tsv").exists())
+            study.assert_not_called()
+            self.assertEqual([k for k,v in self.events].count("research_plan_draft"),3)
+            self.s.permission_policy.set_options({"auto_execute":True})
+            run()
+            study.assert_called_once()
+            self.assertEqual([k for k,v in self.events].count("research_plan_draft"),3)
+            self.assertTrue((self.root/"counts.tsv").is_file())
+            self.assertEqual(cycle.history(self.root)[0]["state"],"completed")
+
     def test_plan_becomes_editable_workflow_and_runs_only_after_research_approval(self):
         from oggi.agents.agents.desktop_workflow import templates
         from oggi.agents.analysis_dag.plan import step

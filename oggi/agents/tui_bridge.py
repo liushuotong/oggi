@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from .agents import checkpoint
+from .agents import checkpoint, chat_input
 from .agents.conversation import Session, command_candidates
 from .llm import model_selection, settings
 
@@ -32,22 +32,36 @@ def main():
             print(json.dumps({"event_type": event, "payload": payload}, ensure_ascii=False), flush=True)
 
     def session_event(event, payload):
+        # Research form validation runs on the worker before the first progress event.
+        if event in ("research_progress","progress_delta","research_plan_draft") and getattr(owner, "research_input", None):
+            acknowledge(owner.research_input)
+            owner.research_input = None
         if getattr(owner, "settings", False) and event == "transcript_delta":
             if payload["item"]["role"] != "user":
                 emit("settings_notice", {"text": payload["item"]["text"]})
             return
         if event == "transcript_delta" and payload["item"]["role"] == "user" and not payload.get("restored"):
-            return  # Input is displayed immediately on receipt, including queued turns.
+            if config.get("desktop") and "history_index" in payload:
+                index = payload["history_index"]
+                attachments = getattr(session, "next_references", None)
+                if attachments:
+                    session.input_references[str(index)] = attachments
+                    session.next_references = None
+                emit("desktop_anchor", {"index":index,"attachments":attachments or {},
+                                        "image_count":len((attachments or {}).get("images", []))})
+            return  # The admitted input is already visible.
         emit(event, payload)
 
     session = Session(workspace, session_event, mode=config.get("provider"))
     try:
         session.runtime.recover_agents()
-        session.runtime.recover_goals()
+        # A second desktop worker may share a project with a live goal review.
+        if not config.get("secondary"):
+            session.runtime.recover_goals()
     except Exception as exc:
         session.runtime_recovery_error = str(exc)
     pending = deque()
-    turns = threading.Lock()
+    turns = threading.Condition()
     worker = None
     active_input = None
     discoveries = {}
@@ -84,6 +98,9 @@ def main():
     titles = AutoTitles(emit)
     gui = bool(config.get("desktop"))
     session.desktop_activity = gui
+    if gui and "computer_use" in config:
+        from .tools.computer_use import DesktopConnection
+        session.computer_use = DesktopConnection(emit, config["computer_use"] is True)
     if gui:
         from ..plugins import skills, skill_actions
         session.model_compaction=True
@@ -172,12 +189,54 @@ def main():
                 emit("desktop_design_done", {})
                 emit("chats_open", checkpoint.choices(session.workspace, session.session_id))
 
-    def handle(message, turn_id, assignments=None):
+    def acknowledge(data, accepted=True, error=None):
+        # The renderer retains the draft until this exact submission is admitted.
+        if gui and data.get("input_id"):
+            emit("desktop_input_status", {"id":data["input_id"], "accepted":accepted})
+        if error:
+            emit("desktop_error", {"message":error})
+
+    def queue_update(*, preview=False):
+        items = [x.public() if gui else {"id":x.id, "priority":x.priority} for x in pending]
+        emit("queued_input_update", {"count":len(items), "items":items, "session":session.session_id,
+                                     "preview":preview})
+        turns.notify_all()
+
+    def steer_pending():
+        with turns:
+            return bool(pending and pending[0].steer and pending[0].editing is None)
+
+    def drain_steers():
+        extra = []
+        with turns:
+            while pending and pending[0].steer and pending[0].editing is None and not session.cancel.is_set():
+                item = pending.popleft()
+                extra.append(item.message)
+                emit("transcript_delta", {"item":{"role":"user","text":item.message}, "steer":True})
+                session.say(item.message, "user")
+            if extra:
+                queue_update()
+        return extra
+
+    def handle(message, turn_id, assignments=None, references=(), images=()):
         nonlocal worker,active_input
         allow_run = True
         while True:
             owner.turn_id = turn_id
+            session.turn_references = ()
+            session.turn_images = images or []
+            session.next_references = ({"references":references or [],"images":images or []}
+                                       if gui and (references or images) else None)
+            session.steer_pending = steer_pending if gui else None
+            session.drain_steers = drain_steers if gui else None
+            session.waiting_reply = False
+            failed = False
+            owner.research_input = assignments.get("research") if isinstance(assignments, dict) else None
             try:
+                if gui and references:
+                    from .runtime.text import reference_paths
+                    session.turn_references = reference_paths(references)
+                    session.next_references["folders"] = [str(path) for path, folder in session.turn_references if folder]
                 link.before_turn(session)
                 session.cancel.oggi_session_id=session.session_id
                 multi=isinstance(assignments,dict)
@@ -185,7 +244,7 @@ def main():
                 if direct and skill_actions.invocation(session,message):
                     multi=True
                     assignments=None
-                    session.turn(message,allow_run=False)
+                    session.turn(message, allow_run=allow_run)
                 elif assignments is not None:
                     from .agents.desktop_workflow import investigations,panel_question
                     tasks, assignments = assignments, None
@@ -229,22 +288,50 @@ def main():
                     session.turn(message, allow_run=allow_run)
                 if not multi and (not message.startswith("/") or message.startswith(("/plan ","/workflow "))):
                     titles.update(session)
+            except InterruptedError as exc:
+                failed = not session.cancel.is_set()
+                if failed:
+                    emit("error", {"message":str(exc)})
             except (Exception, SystemExit) as exc:
+                failed = True
                 # A CLI parser must not kill the worker and strand queued turns.
                 emit("error", {"message": str(exc)})
+            finally:
+                session.turn_references = ()
+                session.turn_images = []
+                session.next_references = None
+                session.steer_pending = None
+                session.drain_steers = None
+                if owner.research_input:
+                    acknowledge(owner.research_input, not failed and not session.cancel.is_set())
+                    owner.research_input = None
             with turns:
                 link.publish(session,gui)
+                status = ("cancelled" if session.cancel.is_set() else "failed" if failed else
+                          "waiting" if (session.review_id and not session.desktop_auto) or session.waiting_reply else "completed")
+                if pending and gui:
+                    emit("turn_settled", {"status":status})
+                # While editing, an old copy may not run. Release the lock so the
+                # renderer can save, withdraw, cancel, or switch to another chat.
+                active_input = None
+                if pending and pending[0].editing is not None:
+                    emit("progress_delta", {"phase":"queue_edit","message":"等待保存排队消息"})
+                    turns.wait_for(lambda: not pending or pending[0].editing is None)
                 if not pending:
                     worker = None
-                    active_input = None
-                    emit("turn_completed", {})
+                    emit("turn_completed", {"status":status} if gui else {})
                     return
-                message, review, turn_id, _ = pending.popleft()
-                active_input=message.strip()
-                allow_run = review is not None and review == session.review_id
+                item = pending.popleft()
+                message, review, turn_id = item.message, item.review, item.id
+                references, images = item.references, item.images
+                active_input = item.key
+                allow_run = (review == session.review_id and
+                             (review is not None or (not session.steps and not message.startswith("/"))))
                 session.cancel.clear()
-                emit("queued_input_update", {"count": len(pending), "items": [{"id": item[2], "priority": item[3]} for item in pending]})
-                emit("turn_started", {"turn_id": turn_id})
+                queue_update()
+                if gui:
+                    emit("transcript_delta", {"turn_id":turn_id, "item":{"role":"user","text":message}})
+                emit("turn_started", {"turn_id": turn_id, **({"images":images, "references":references} if gui else {})})
 
     try:
         for line in sys.stdin:
@@ -252,6 +339,12 @@ def main():
             kind, data = obj["command_type"], obj.get("payload", {})
             if kind == "shutdown":
                 break
+            if gui and kind=="computer_result" and session.computer_use is not None:
+                session.computer_use.accept(data)
+                continue
+            if gui and kind=="computer_config" and session.computer_use is not None:
+                session.computer_use.enabled=data.get("enabled") is True
+                continue
             if kind == "refresh_state":
                 session.snapshot()
             elif kind in {"desktop_default_model","desktop_profile_preview","desktop_chat_profile","desktop_profiles", "desktop_save_profile", "desktop_switch_profile",
@@ -430,7 +523,12 @@ def main():
                     if data.get("workspace") and data["workspace"]!=str(session.workspace):
                         raise ValueError("项目已切换，请重新打开流程与 Skills 配置。")
                     action=data.get("action","get")
-                    if action in ("get","list"):
+                    if action == "sources":
+                        from .research.desktop import material_catalog
+                        if data.get("session") != session.session_id or data.get("workspace") != str(session.workspace):
+                            raise ValueError("会话已切换，请重新选择材料。")
+                        payload = material_catalog(session.workspace, data["paths"])
+                    elif action in ("get","list"):
                         payload=pipeline.catalog_payload(session.workspace)
                         if data.get("draft_id"):
                             payload["active_draft"]=pipeline.public_draft(
@@ -497,6 +595,26 @@ def main():
                         emit("chats_open", checkpoint.choices(session.workspace, session.session_id))
                     except (OSError, ValueError, KeyError, TypeError) as exc:
                         emit("error", {"message": str(exc)})
+            elif gui and kind in ("desktop_changes", "desktop_queue", "desktop_fork"):
+                with turns:
+                    try:
+                        if data.get("session") != session.session_id or data.get("workspace") != str(session.workspace):
+                            raise ValueError("会话已切换，请重试。")
+                        if kind == "desktop_changes":
+                            from .runtime import changes
+                            emit(kind, changes.handle(session, data, busy=worker is not None))
+                        elif kind == "desktop_fork":
+                            emit(kind, chat_input.fork(session, data))
+                        else:
+                            chat_input.edit_queue(pending, data, active_input)
+                            queue_update(preview=data.get("action")=="preview")
+                    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                        emit("desktop_error", {"message": str(exc)})
+            elif kind == "desktop_route" and gui:
+                # An ordered barrier also covers a send immediately followed by a switch.
+                with turns:
+                    emit("desktop_route", {"busy": worker is not None,
+                                           "session": session.session_id, "workspace": str(session.workspace)})
             elif kind in {"list_chats", "switch_chat"}:
                 with turns:
                     if worker is not None:
@@ -574,12 +692,14 @@ def main():
                     try:
                         from .runtime.desktop import handle as runtime_action
                         emit("desktop_runtime",runtime_action(session,data))
+                        if action in ("set_permission_mode", "set_execution_options"):
+                            session.snapshot()
                     except Exception as exc:
                         emit("desktop_runtime",{"session":session.session_id,"error":str(exc)[:1000]})
             elif kind=="desktop_research" and gui:
                 with turns:
                     if worker is not None or data.get("session")!=session.session_id or data.get("workspace")!=str(session.workspace):
-                        emit("desktop_error",{"message":"当前项目已切换或正在运行 / Workspace changed or busy"})
+                        acknowledge(data, False, "当前项目已切换或正在运行 / Workspace changed or busy")
                         continue
                     message=str(data.get("message") or data.get("question") or "Research")[:4200]
                     session.cancel.clear()
@@ -590,72 +710,93 @@ def main():
                     worker.start()
             elif kind == "desktop_agents":
                 with turns:
-                    if worker is not None:
-                        emit("desktop_error", {"message":"Finish the current turn first."})
+                    if worker is not None or data.get("session",session.session_id) != session.session_id:
+                        acknowledge(data, False, "当前会话已切换或正在运行。")
                         continue
                     tasks = data if "models" in data or "research" in data else data["tasks"]
                     message = data["message"] if isinstance(tasks,dict) else "\n".join(tasks)
                     session.cancel.clear()
                     next_turn += 1
                     emit("transcript_delta", {"turn_id":next_turn,"item":{"role":"user","text":message}})
-                    emit("turn_started", {"turn_id":next_turn})
-                    worker = threading.Thread(target=handle,args=(message,next_turn,tasks),daemon=True)
+                    emit("turn_started", {"turn_id":next_turn,"images":data.get("images") or [],
+                                           "references":data.get("references") or []})
+                    acknowledge(data)
+                    active_input=chat_input.identity(message,data.get("references"),data.get("images"))
+                    worker = threading.Thread(target=handle,args=(message,next_turn,tasks,data.get("references"),
+                                                                 data.get("images")),daemon=True)
                     worker.start()
             elif kind == "submit_user_turn":
                 message = data["message"]
                 with turns:
+                    if gui and (data.get("session",session.session_id) != session.session_id or
+                                data.get("workspace",str(session.workspace)) != str(session.workspace)):
+                        acknowledge(data, False, "会话已切换，请重新发送。")
+                        continue
                     if worker is not None and worker.name == "family-design":
-                        emit("desktop_error", {"message":"Wait for the design to finish first."})
+                        acknowledge(data, False, "请等待工作流设计完成。")
                         continue
                     if worker is not None and message.split(maxsplit=1)[:1] in (["/cd"], ["/workspace"], ["/new"], ["/resume"]):
+                        acknowledge(data, False)
                         emit("error", {"message": "Finish the active turn before switching workspaces."})
                         continue
-                    if worker is not None and (message.strip()==active_input or any(q[0].strip()==message.strip() for q in pending)):
-                        emit("desktop_error",{"message":"相同的消息正在处理或已排队。"})
+                    signature=chat_input.identity(message, data.get("references"), data.get("images"))
+                    if worker is not None and (signature==active_input or any(q.key==signature for q in pending)):
+                        acknowledge(data, False, "相同的消息和附件正在处理或已排队。")
                         continue
                     next_turn += 1
                     turn_id = next_turn
                     display = "/api" if message.split(maxsplit=1)[:1] == ["/api"] else message
-                    emit("transcript_delta", {"turn_id": turn_id, "item": {"role": "user", "text": display}})
+                    job=getattr(session,"research_job",None)
+                    event = {"turn_id":turn_id,"item":{"role":"user","text":display}}
+                    if worker is None or not gui:
+                        emit("transcript_delta", event)
                     if worker is not None:
-                        job=getattr(session,"research_job",None)
-                        if gui and job and job["state"]=="running" and data.get("delivery") not in ("queue","next"):
+                        if gui and job and job["state"]=="running":
                             action=cycle.intent(message)
                             if action in ("pause","stop"):
                                 session.cancel.set()
                             elif action=="status":
+                                emit("transcript_delta",event)
+                                acknowledge(data)
                                 emit("research_progress",cycle._public(job))
                                 session.notice(f"第 {job['round']} 轮 · {job['stage']}")
                                 continue
-                            elif not message.startswith("/") and not action:
+                            elif not data.get("images") and data.get("delivery") not in ("queue","next") and not message.startswith("/") and not action:
                                 try:
                                     local_request=skill_actions.invocation(session,message)
                                 except (ValueError,OSError) as exc:
-                                    emit("desktop_error",{"message":str(exc)})
+                                    acknowledge(data, False, str(exc))
                                     continue
                                 if not local_request:
+                                    emit("transcript_delta",event)
                                     cycle.add_instruction(session,job,message)
+                                    acknowledge(data)
                                     continue
-                                emit("desktop_error",{"message":"研究正在运行，未执行技能。请暂停研究后再发送。"})
+                                acknowledge(data, False, "研究正在运行，未执行技能。请暂停研究后再发送。")
                                 continue
-                        priority = data.get("delivery")=="next"
-                        item = (message, session.review_id, turn_id, priority)
-                        if priority:
-                            index = next((i for i, entry in enumerate(pending) if not entry[3]), len(pending))
-                            pending.insert(index, item)
-                        else:
-                            pending.append(item)
-                        emit("queued_input_update", {"count": len(pending), "items": [{"id": item[2], "priority": item[3]} for item in pending]})
+                        if gui and display == "/api":
+                            acknowledge(data, False, "请在设置中配置连接。")
+                            continue
+                        steer = (gui and data.get("delivery")=="steer" and not data.get("references")
+                                 and not data.get("images") and not message.lstrip().startswith(("/", "@", "$")))
+                        chat_input.enqueue(pending, chat_input.Input(
+                            message, session.review_id, turn_id, steer or data.get("delivery")=="next",
+                            data.get("references") or [], data.get("images") or [], steer))
+                        queue_update()
+                        acknowledge(data)
                     else:
                         session.cancel.clear()
-                        emit("turn_started", {"turn_id": turn_id})
-                        active_input=message.strip()
-                        worker = threading.Thread(target=handle, args=(message, turn_id), daemon=True)
+                        emit("turn_started", {"turn_id": turn_id, **({"images":data.get("images") or [],
+                              "references":data.get("references") or []} if gui else {})})
+                        active_input=signature
+                        acknowledge(data)
+                        worker = threading.Thread(target=handle, args=(message, turn_id, None, data.get("references"), data.get("images") if gui else None), daemon=True)
                         worker.start()
     finally:
         with turns:
             titles.enable(False)
             pending.clear()
+            turns.notify_all()
             session.cancel.set()
             active = worker
         if active:

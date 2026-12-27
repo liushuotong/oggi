@@ -17,9 +17,11 @@ class AnswerStream:
     Never pass through model JSON. Decode one JSON string, retaining partial
     escapes between chunks. The planner still validates the complete response.
     """
-    def __init__(self, emit, actions):
+    def __init__(self, emit, actions, *, allow_prose=False):
         self.emit = emit
         self.actions = actions
+        self.allow_prose = allow_prose
+        self.prose = False
         self.prefix = ""
         self.escape = ""
         self.high = ""
@@ -29,8 +31,19 @@ class AnswerStream:
     def feed(self, chunk):
         if self.done or not chunk:
             return
+        if self.prose:
+            self.emit(plain_prose(chunk))
+            return
         if not self.started:
             self.prefix += chunk
+            # In native tool mode ordinary replies can be plain Markdown.
+            # Keep potential JSON and fenced actions hidden until decoded.
+            lead = self.prefix.lstrip()
+            if self.allow_prose and lead and lead[0] not in "{[`":
+                self.prose = True
+                self.emit(plain_prose(self.prefix))
+                self.prefix = ""
+                return
             match = _PREFIX.match(self.prefix)
             if not match:
                 self.done = len(self.prefix) > 512

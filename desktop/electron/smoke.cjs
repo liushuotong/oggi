@@ -1,14 +1,14 @@
 // Run against a built dev desktop with Electron and an isolated HOME.
 const { app, BrowserWindow, clipboard, ClipboardItem } = require('electron')
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
 const assert = require('node:assert/strict')
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oggi-render-'))
+const {tmp,cleanup}=require('./smoke-profile.cjs')('render')
 const pause = ms => new Promise(resolve=>setTimeout(resolve,ms))
 if(process.env.OGGI_TEST_TEX_CACHE){
     fs.cpSync(process.env.OGGI_TEST_TEX_CACHE,path.join(tmp,'Library','Caches','TectonicProject.Tectonic'),{recursive:true})
 }
+process.env.OGGI_TEST_NO_NOTIFICATIONS='1'
 process.env.HOME = tmp
 process.env.USERPROFILE = tmp
 process.env.XDG_CONFIG_HOME = path.join(tmp,'config')
@@ -32,7 +32,7 @@ fs.writeFileSync(path.join(anotherProject,'.oggi','session.json'),JSON.stringify
     version:1,workspace:fs.realpathSync(anotherProject),history:[{role:'user',content:'Other project chat'}],steps:[]
 }))
 fs.writeFileSync(path.join(config,'desktop.json'), JSON.stringify({language:'zh',dark:true,folder:tmp,projects:[anotherProject]}))
-let summaryCount=0,retained=false,failed=false
+let summaryCount=0,retained=false,failed=false,completeBackground
 const server=require('node:http').createServer((req,res)=>{
     let data=''
     req.on('data',chunk=>data+=chunk)
@@ -50,6 +50,13 @@ const server=require('node:http').createServer((req,res)=>{
             res.writeHead(200,{'Content-Type':'application/json'})
             const verdict=JSON.stringify({complete:true,evidence:'The bridge and GUI completed the requested workflow.',checks:[{criterion:'GUI verification runs through the independent referee',passed:true,evidence:'Goal completion is visible in the runtime panel.'}]})
             setTimeout(()=>res.end(JSON.stringify({choices:[{message:{content:verdict}}],usage:{prompt_tokens:135,completion_tokens:42}})),500)
+            return
+        }
+        if(packet.messages.at(-1).content.includes('background-test')){
+            res.writeHead(200,{'Content-Type':'text/event-stream'})
+            const part=(delta,finish_reason=null)=>res.write('data: '+JSON.stringify({choices:[{delta,finish_reason}]})+'\n\n')
+            part({reasoning_content:'Started background test.'})
+            completeBackground=()=>{part({content:JSON.stringify({action:'reply',text:'Background result.'})},'stop');res.end('data: [DONE]\n\n')}
             return
         }
         if(packet.messages.at(-1).content.includes('stream-demo')){
@@ -205,6 +212,68 @@ app.on('browser-window-created',async (_,win)=>{
                 }
                 throw Error('Control not ready: '+label)
             }
+            await js("document.querySelector('.projectButton').click()")
+            await waitFor('.finder [role=treeitem][title$="/another-project"]')
+            await js("document.querySelector('.finder [role=treeitem][title$=\"/another-project\"]').click()")
+            await pause(60)
+            assert.equal(await js("document.querySelector('.finder input[aria-label=目录路径]').value"),fs.realpathSync(anotherProject))
+            await click('取消')
+            const dialog=require('electron').dialog,originalDialog=dialog.showOpenDialog
+            dialog.showOpenDialog=async (_window,options)=>{
+                assert(options.properties.includes('openDirectory')&&options.properties.includes('multiSelections'))
+                return {filePaths:[anotherProject]}
+            }
+            try{
+                await click('添加')
+                await waitFor('.composerActions')
+                await js("Array.from(document.querySelectorAll('.composerActions button')).find(x=>x.innerText==='添加文件夹').click()")
+                await waitFor('.chatRef')
+            }finally{dialog.showOpenDialog=originalDialog}
+            // Use disk-backed Chromium File objects to exercise Electron's isolated preload.
+            await js("document.body.appendChild(Object.assign(document.createElement('input'),{type:'file',multiple:true,id:'qaDisk'}));true")
+            const debug=win.webContents.debugger
+            debug.attach()
+            try{
+                const {root}=await debug.sendCommand('DOM.getDocument')
+                const {nodeId}=await debug.sendCommand('DOM.querySelector',{nodeId:root.nodeId,selector:'#qaDisk'})
+                await debug.sendCommand('DOM.setFileInputFiles',{nodeId,files:[anotherProject,path.join(tmp,'sample.txt')]})
+                await js(`(()=>{
+                    const input=document.querySelector('#qaDisk'),dataTransfer=new DataTransfer()
+                    for(const file of input.files)dataTransfer.items.add(file)
+                    document.querySelector('.composer textarea').dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}))
+                    input.remove()
+                })()`)
+            }finally{debug.detach()}
+            await waitFor('.chatRef:nth-child(2)')
+            assert.deepEqual(await js("Array.from(document.querySelectorAll('.chatRef'),r=>r.title)"),[fs.realpathSync(anotherProject),fs.realpathSync(path.join(tmp,'sample.txt'))])
+            await click('移除引用 · sample.txt')
+            await click('移除引用 · another-project')
+            await js("document.querySelector('.composer textarea').focus();document.execCommand('insertText',false,'background-test')")
+            await click('发送')
+            await waitFor('.thought pre')
+            await projectButton('.project:last-child .projectName')
+            await waitFor('.runningChat')
+            await waitFor('.chat .msg.user')
+            assert.equal(await js("document.querySelector('.projectButton').title"),fs.realpathSync(anotherProject))
+            assert(!await js("document.querySelector('.chat').innerText.includes('background-test')"))
+            await js("document.querySelector('.runningChat + button').click()")
+            await waitFor('.chat .toolbar [aria-label=停止]')
+            assert(await js("document.querySelector('.chat').innerText.includes('background-test')"))
+            await click('新建对话')
+            await waitFor('.runningChat')
+            await waitFor('.welcome')
+            assert.equal(await js("document.querySelector('.projectButton').title"),currentPath)
+            assert(completeBackground)
+            completeBackground()
+            for(let i=0;i<100&&await js("!!document.querySelector('.runningChat')");i++)await pause(50)
+            assert(!await js("!!document.querySelector('.runningChat')"))
+            assert(!await js("document.querySelector('.chat').innerText.includes('Background result.')"))
+            await click('background-test')
+            await waitFor('.chat .msg.agent')
+            assert(await js("document.querySelector('.chat').innerText.includes('Background result.')"))
+            await click('新建对话')
+            await waitFor('.welcome')
+            console.log('Folder selection, disk drag, running chat switch, resume and background completion OK')
             await js("document.querySelector('.composer textarea').focus();document.execCommand('insertText',false,'Test question')")
             await click('添加')
             await pause(100)
@@ -215,7 +284,7 @@ app.on('browser-window-created',async (_,win)=>{
             assert.equal(await js("document.querySelector('.research textarea').value"),'Test question')
             await click('论文草稿')
             await click('English')
-            await click('添加文件')
+            await click('项目文件')
             await pause(400)
             await click('sample.txt')
             await pause(200)
@@ -604,8 +673,12 @@ app.on('browser-window-created',async (_,win)=>{
             await pause(180)
             assert(await js("document.querySelector('.thought button').innerText.includes('思考摘要')"))
             assert(!await js("!!document.querySelector('.thought pre')"))
-            await js("document.querySelector('.thought button').click()")
+            assert.equal(await js("document.querySelector('.summaryPreview').innerText"),'正在核对示例材料。')
+            await js("document.querySelector('.summaryPreview').click()")
             await waitFor('.thought pre')
+            emit('thinking_end',{...summary,id:'empty-note',text:'',status:'unavailable'})
+            await waitFor('.summaryMissing')
+            assert(await js("document.querySelector('.summaryMissing').innerText.includes('本轮接口未返回思考摘要')"))
             emit('transcript_reset')
             emit('transcript_delta',{restored:true,item:{role:'agent',text:sample}})
             await pause(450)
@@ -698,6 +771,16 @@ app.on('browser-window-created',async (_,win)=>{
             await click('设置')
             await waitFor('.settings')
             assert.equal(await js("Array.from(document.querySelectorAll('aside button')).some(b=>b.textContent.trim()==='收件箱')"),false)
+            const automatic='input[aria-label="自动执行分析计划"]'
+            await waitFor(automatic)
+            const setting=field=>js(`document.querySelector('${automatic}').${field}`)
+            assert.equal(await setting('checked'),true)
+            for(const enabled of [false,true]){
+                await setting('click()')
+                for(let i=0;i<50&&await setting('checked')!==enabled;i++)await pause(50)
+                assert.equal(await setting('checked'),enabled)
+                assert.equal(await js(`document.querySelector('input[aria-label="每轮自动修复次数上限"]').disabled`),!enabled)
+            }
             const light="Array.from(document.querySelectorAll('.settings .tabs button')).find(b=>b.textContent.trim()==='浅色')"
             const dark="Array.from(document.querySelectorAll('.settings .tabs button')).find(b=>b.textContent.trim()==='深色')"
             await js(light+'.click()')
@@ -800,6 +883,12 @@ app.on('browser-window-created',async (_,win)=>{
             await click('设置')
             await click('多智能体')
             await click('权限')
+            await waitFor('.runtimePanel select[aria-label="权限模式"]')
+            assert.equal(await js(`document.querySelector('.runtimePanel select[aria-label="权限模式"]').value`), 'open')
+            await js(`(()=>{
+                const mode=document.querySelector('.runtimePanel select[aria-label="权限模式"]')
+                mode.value='standard';mode.dispatchEvent(new Event('change',{bubbles:true}))
+            })()`)
             await waitFor('.runtimeRule')
             await js(`(()=>{
                 const form=document.querySelector('.runtimeRule')
@@ -824,14 +913,14 @@ app.on('browser-window-created',async (_,win)=>{
             console.log('Electron navigation OK')
         }catch(e){console.error(e);if(failures.length)console.error('Renderer errors:',failures);failed=true;console.error('Test data:',tmp)}
         finally{
-            try{win.close()}catch{}
+            try{app.quit()}catch{}
             try{server.close();server.closeAllConnections?.()}catch{}
             setTimeout(()=>{
-                if(!failed){try{fs.rmSync(tmp,{recursive:true,force:true})}catch{}}
+                if(!failed)cleanup()
                 process.exit(failed?1:0)
             },1500)
         }
     })
 })
-app.on('quit',()=>{if(!failed){try{fs.rmSync(tmp,{recursive:true,force:true})}catch{}}process.exit(failed?1:0)})
+app.on('quit',()=>{if(!failed)cleanup();process.exit(failed?1:0)})
 require('./main.cjs')
