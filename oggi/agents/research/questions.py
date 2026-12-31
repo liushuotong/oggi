@@ -61,6 +61,10 @@ def _rows(rows,fields):
             and {r['id'] for r in rows}=={'Q1','Q2','Q3'})
 
 
+def _unresolved(review):
+    return str(review.get("fatal_flaw","missing")).strip().lower() not in ("","none","null","无")
+
+
 def select(proposals,decision):
     ideas=proposals.get('ideas')
     reviews=decision.get('reviews')
@@ -74,8 +78,7 @@ def select(proposals,decision):
     if not isinstance(decision.get('reason'),str) or not decision['reason'].strip():
         return None
     for r in reviews:
-        if (r["id"]==selected and r["decision"]=="pass" and
-                str(r.get("fatal_flaw","missing")).strip().lower() in ("","none","null","无")):
+        if r["id"]==selected and r["decision"]=="pass" and not _unresolved(r):
             return next(p for p in ideas if p['id']==selected)
     return None
 
@@ -112,7 +115,8 @@ def audit(cycle,context):
         if accepted:
             for other in decisions[1:]:
                 for review in other.get('reviews',[]) if isinstance(other.get('reviews'),list) else []:
-                    if isinstance(review,dict) and review.get('id')==accepted['id'] and review.get('decision')=='reject':
+                    if (isinstance(review,dict) and review.get('id')==accepted['id']
+                            and (review.get('decision')=='reject' or _unresolved(review))):
                         accepted=None
                         break
                 if accepted is None:

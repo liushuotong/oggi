@@ -43,12 +43,13 @@ def _package(name, module):
     return result
 
 
-def _probe(active_root):
+def _probe(active_root, commands_only=False):
     # -I intentionally ignores PYTHONPATH. Restore only the known application
     # root, not the workspace, for an app using a shared Conda interpreter.
     if active_root:
         sys.path.insert(0, active_root)
-    packages = [_package(name, module) for name, module in {**CORE, **OPTIONAL}.items()]
+    modules = {"oggi": "oggi"} if commands_only else {**CORE, **OPTIONAL}
+    packages = [_package(name, module) for name, module in modules.items()]
     module = sys.modules.get("oggi")
     commands = set(getattr(module, "NATIVE_PARSERS", {})) | set(getattr(module, "TOOL_CLIS", {}))
     return dict(version=platform.python_version(), oggi=packages[0]["version"],
@@ -91,7 +92,7 @@ def tool_path(python):
     return os.pathsep.join(map(str, folders))
 
 
-def _inspect(python, active):
+def _inspect(python, active, *, commands_only=False):
     # For a named Conda environment, do not credit the app's own bundled tools.
     search = os.environ.get("PATH", "") if active else tool_path(python)
     tools = [dict(name=name, path=shutil.which(name, path=search) or "") for name in TOOLS]
@@ -103,8 +104,10 @@ def _inspect(python, active):
     env.update(PATH=search, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
     script = Path(__file__).resolve()
     try:
-        proc = subprocess.run([str(python), "-I", "-B", str(script),
-                               str(script.parents[3]) if active else ""],
+        argv = [str(python), "-I", "-B", str(script), str(script.parents[3]) if active else ""]
+        if commands_only:
+            argv.append("--commands-only")
+        proc = subprocess.run(argv,
                               env=env, cwd=python.parent, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               timeout=25, check=True,
@@ -157,4 +160,4 @@ def report(workspace):
 
 
 if __name__ == "__main__":
-    print(json.dumps(_probe(sys.argv[1])))
+    print(json.dumps(_probe(sys.argv[1], "--commands-only" in sys.argv[2:])))

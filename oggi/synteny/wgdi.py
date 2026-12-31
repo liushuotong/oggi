@@ -1,10 +1,12 @@
 import argparse
 import configparser
+from contextlib import nullcontext
 import glob
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import pandas as pd
 
 BLAST6_COLS = ["qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
@@ -43,7 +45,7 @@ def run_pair_diamond(pep1, pep2, out_blast, threads=8, evalue=1e-5,
                      max_target_seqs=0, verbose=True):
     if shutil.which("diamond") is None:
         raise FileNotFoundError("diamond not in PATH")
-    db = pep1 + ".dmnd"
+    db = out_blast + ".dmnd"
     cmd_db = ["diamond", "makedb", "--in", pep1, "--db", db,
               "--threads", str(threads)]
     cmd_bp = ["diamond", "blastp", "--db", db, "--query", pep2,
@@ -132,6 +134,18 @@ def parse_wgdi_collinearity(savefile):
                  "orientation", "gene_1", "gene_2", "strand"])
     return anchors
 
+def _pair_workspace(out_dir, name, keep):
+    if not keep:
+        return tempfile.TemporaryDirectory(prefix=".oggi-wgdi-", dir=out_dir)
+    # Retain the conventional path where available, never reuse previous files.
+    path = os.path.join(out_dir, name)
+    try:
+        os.mkdir(path)
+    except FileExistsError:
+        path = tempfile.mkdtemp(prefix=name + "-", dir=out_dir)
+    return nullcontext(path)
+
+
 def run_all_vs_all(pep_dir, bed_dir, out_dir, threads=8, process=8,
                    evalue=1e-5, score=100, include_self=False,
                    keep_tmp=False, verbose=True):
@@ -143,41 +157,36 @@ def run_all_vs_all(pep_dir, bed_dir, out_dir, threads=8, process=8,
     bed_stem = {os.path.splitext(os.path.basename(f))[0]: f for f in bed_files}
 
     names = sorted(set(pep_stem) & set(bed_stem))
-    if len(names) < 2:
-        raise ValueError("need >= 2 assemblies with both pep and bed files")
+    minimum = 1 if include_self else 2
+    if len(names) < minimum:
+        raise ValueError(f"need >= {minimum} assemblies with both pep and bed files")
     os.makedirs(out_dir, exist_ok=True)
 
     all_anchors = []
     for ia in range(len(names)):
-        for ib in range(ia + 1, len(names)):
+        for ib in range(ia if include_self else ia + 1, len(names)):
             n1, n2 = names[ia], names[ib]
-            if not include_self and n1 == n2:
-                continue
-            pair_dir = os.path.join(out_dir, "%s__%s" % (n1, n2))
-            os.makedirs(pair_dir, exist_ok=True)
-            base = os.path.join(pair_dir, "%s__%s" % (n1, n2))
-            gff1 = bed_to_wgdi_gff(bed_stem[n1], base + ".gff1")
-            gff2 = bed_to_wgdi_gff(bed_stem[n2], base + ".gff2")
-            lens1 = bed_to_wgdi_lens(bed_stem[n1], base + ".lens1")
-            lens2 = bed_to_wgdi_lens(bed_stem[n2], base + ".lens2")
-            blast = base + ".blast"
-            run_pair_diamond(pep_stem[n1], pep_stem[n2], blast,
-                             threads=threads, evalue=evalue)
-            savefile = base + ".collinearity"
-            conf = write_wgdi_conf(base + ".conf", gff1, gff2, lens1, lens2,
-                                   blast, savefile, evalue=evalue,
-                                   # DIAMOND query=n2, subject=n1; WGDI expects gff1 then gff2.
-                                   score=score, process=process, blast_reverse="true")
-            run_wgdi_icl(conf, verbose=verbose)
-
-            anchors = parse_wgdi_collinearity(savefile)
+            name = f"{n1}__{n2}"
+            with _pair_workspace(out_dir, name, keep_tmp) as pair_dir:
+                base = os.path.join(pair_dir, name)
+                gff1 = bed_to_wgdi_gff(bed_stem[n1], base + ".gff1")
+                gff2 = bed_to_wgdi_gff(bed_stem[n2], base + ".gff2")
+                lens1 = bed_to_wgdi_lens(bed_stem[n1], base + ".lens1")
+                lens2 = bed_to_wgdi_lens(bed_stem[n2], base + ".lens2")
+                blast = base + ".blast"
+                run_pair_diamond(pep_stem[n1], pep_stem[n2], blast,
+                                 threads=threads, evalue=evalue, verbose=verbose)
+                savefile = base + ".collinearity"
+                conf = write_wgdi_conf(base + ".conf", gff1, gff2, lens1, lens2,
+                                       blast, savefile, evalue=evalue,
+                                       # DIAMOND query=n2, subject=n1; WGDI expects gff1 then gff2.
+                                       score=score, process=process, blast_reverse="true")
+                run_wgdi_icl(conf, verbose=verbose)
+                anchors = parse_wgdi_collinearity(savefile)
             if len(anchors):
                 anchors.insert(0, "assembly_1", n1)
                 anchors.insert(1, "assembly_2", n2)
                 all_anchors.append(anchors)
-            if not keep_tmp:
-                for f in glob.glob(base + ".*"):
-                    os.remove(f)
             if verbose:
                 print("wgdi -icl %s vs %s: %d anchor rows"
                       % (n1, n2, len(anchors)))

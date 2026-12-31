@@ -2,6 +2,7 @@
 import importlib.util
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import oggi
@@ -68,8 +69,23 @@ def inspect_plan(steps, workspace):
                 args = parse(oggi.command_parser(item["tool"]), item["args"])
                 native_reports.check_output(item["tool"], workspace / args.output)
             elif item["tool"] == "tbtools-plugin":
-                from oggi.plugins.tbtools_plugins import prepare
-                prepare(parse(oggi.command_parser("tbtools-plugin"), item["args"]), workspace)
+                from ..agents import environment
+                if item["tool"] in environment.legacy_commands():
+                    # Validate in the same interpreter that will execute the
+                    # adapter. The native desktop never imports its Java host.
+                    code = ("import sys, oggi; from pathlib import Path; "
+                            "from oggi.plugins.tbtools_plugins import prepare; "
+                            "prepare(oggi.command_parser('tbtools-plugin').parse_args(sys.argv[1:]), Path.cwd())")
+                    try:
+                        result = subprocess.run([environment.current()["python"], "-I", "-B", "-c", code, *item["args"]],
+                                                cwd=workspace, capture_output=True, timeout=30)
+                    except subprocess.TimeoutExpired as exc:
+                        raise ValueError("Conda TBtools validation timed out") from exc
+                    if result.returncode:
+                        raise ValueError("Check the selected Conda TBtools plugin, JDK, input files and output path")
+                else:
+                    from oggi.plugins.tbtools_plugins import prepare
+                    prepare(parse(oggi.command_parser("tbtools-plugin"), item["args"]), workspace)
             elif item["tool"] in ("identify", "subcoli"):
                 _check_family(item, workspace, produced, upstream, errors)
             elif item["tool"] == "busco":

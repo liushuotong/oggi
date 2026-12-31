@@ -25,8 +25,7 @@
 .nextSteps{display:flex;align-items:center;gap:8px;width:min(760px,calc(100% - 60px));margin:8px auto 0;color:var(--muted);font-size:13px}
 .nextSteps small{white-space:nowrap;font-size:inherit}
 .nextChips{display:flex;align-items:stretch;gap:7px;flex:1;min-width:0}
-.nextSteps .nextChips button,.nextSteps .resumeChip{border:1px solid var(--edge);border-radius:13px;line-height:1.45;color:var(--text);padding:6px 10px;overflow-wrap:anywhere;max-width:100%}
-.nextSteps .resumeChip{max-width:calc(100% - 48px);color:var(--muted)}
+.nextSteps .nextChips button{border:1px solid var(--edge);border-radius:13px;line-height:1.45;color:var(--text);padding:6px 10px;overflow-wrap:anywhere;max-width:100%}
 .nextChips button svg{color:var(--muted);width:12px}
 .nextSteps>button:last-child{padding:6px}
 @media(max-width:960px){.nextSteps{width:calc(100% - 32px)}.nextSteps small,.nextSteps>svg{display:none}}

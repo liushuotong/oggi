@@ -1,0 +1,49 @@
+/* Keep a single wash on each row. Lists reveal in place, never over adjacent rows. */
+@media (prefers-reduced-motion:no-preference){
+ .shell:not(.still){
+  --glide:cubic-bezier(.2,.78,.22,1);
+  --reveal:cubic-bezier(.18,.74,.28,1);
+ }
+ .shell:not(.still) aside .tabs::before{transition:transform .22s var(--glide)}
+ .shell:not(.still) .projectArrow{transition:transform .2s var(--glide)}
+ .shell:not(.still) .projectChats{transition:grid-template-rows .26s var(--glide),opacity .18s ease}
+ .shell:not(.still) .projectChats>div{transition:translate .22s var(--glide)}
+ .shell:not(.still) .projectChats[aria-hidden=true]>div{translate:0 -4px}
+ .shell:not(.still) :is(.projectRow,.thread){transition:background-color .15s ease,color .15s ease}
+ .shell:not(.still) :is(.projectRow,.thread)>.icon{transition:color .14s ease,background-color .14s ease,opacity .14s ease,translate .16s var(--glide)}
+ .shell:not(.still) .flexlayout__tab_button--selected:after{animation:tabMark .18s var(--glide)}
+ .shell:not(.still) :is(.sidebarList,.settingsbody,.chatMenu,.options,.activitySteps,.stepBody){animation:revealRows .18s var(--reveal)}
+ .shell:not(.still) .veil{animation:appear .15s ease}
+ .shell:not(.still) .modal{animation:openSheet .21s var(--glide)}
+ .shell:not(.still) .toolbarPopup{transition:opacity .14s ease}
+ .shell:not(.still) .chatIntro{transition:opacity .16s ease,display .16s allow-discrete}
+ .shell:not(.still) .resumeLine{transition:opacity .15s ease}
+ .shell:not(.still) .wbView[data-visible=true] .chatStage>.scroll,
+ .shell:not(.still) .wbView[data-visible=true]>:not(.chat,aside,.wbTerminal){
+  transition:opacity .17s ease;
+ }
+ @starting-style{
+  .shell:not(.still) .toolbarPopup{opacity:.3}
+  .shell:not(.still) :is(.chatIntro,.resumeLine){opacity:0}
+  .shell:not(.still) .wbView[data-visible=true] .chatStage>.scroll,
+  .shell:not(.still) .wbView[data-visible=true]>:not(.chat,aside,.wbTerminal){opacity:.45}
+ }
+}
+@keyframes tabMark{from{transform:scaleX(.45);opacity:.25}}
+@keyframes revealRows{from{opacity:.35;translate:0 -3px}}
+@keyframes openSheet{from{opacity:.4;transform:translateY(5px) scale(.987)}}
+
+/* A pane changes the available space for its neighbours. Never scale live text. */
+@media (prefers-reduced-motion:no-preference){
+ :root:active-view-transition-type(dock){view-transition-name:none}
+ :root:active-view-transition-type(dock) .wbLayout{view-transition-name:panes}
+ :root:active-view-transition-type(show-left,hide-right){--panel-x:-7px}
+ :root:active-view-transition-type(hide-left,show-right){--panel-x:7px}
+ :root:active-view-transition-type(show-bottom){--panel-y:6px}
+ :root:active-view-transition-type(hide-bottom){--panel-y:-6px}
+ ::view-transition-group(panes){animation-duration:.18s;pointer-events:none}
+ ::view-transition-old(panes){animation:paneOut .14s ease-out both}
+ ::view-transition-new(panes){animation:paneIn .19s cubic-bezier(.2,.78,.22,1) both}
+ @keyframes paneIn{from{opacity:0;translate:var(--panel-x,0) var(--panel-y,0)}}
+ @keyframes paneOut{to{opacity:0;translate:calc(-1 * var(--panel-x,0px)) calc(-1 * var(--panel-y,0px))}}
+}

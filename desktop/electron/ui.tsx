@@ -1,4 +1,6 @@
-import {computerAction,ComputerStrip,ComputerPanel,ComputerSettings} from './components/ComputerUse'
+import {ActivityGroup,Duration} from './components/Activity'
+import {activityMode,groupActivity,settleActivity} from './components/activityModel.mjs'
+import {ComputerStrip,ComputerPanel,ComputerSettings} from './components/ComputerUse'
 import {InputQueue,Mentions,useMentions,useInputHistory,TaskInbox} from './components/ChatTools'
 import {TurnChanges} from './components/TurnChanges'
 import {Bell,Image as ImageIcon} from 'lucide-react'
@@ -13,7 +15,7 @@ import {ArrowUpRight,FlaskConical,Zap,RotateCcw,ChevronsUpDown,ChevronsDownUp,Ha
 import React,{useEffect as effect,useState as state,useRef as ref,useMemo as memo} from 'react'
 import {createRoot} from 'react-dom/client'
 import {RichText,NextSteps,copyText} from './RichText'
-import {PanelLeft,SquarePen,Search,History,FolderPlus,Settings,Settings2,Folder,FolderOpen,ChevronLeft,ChevronDown,ChevronRight,ChevronUp,Check,Circle,CircleCheck,Ellipsis,Copy,Trash2,Archive,Plus,ArrowUp,Square,X,Sun,Moon,Monitor,ChartColumn,Server,Box,Database,FileText,GitBranch,Terminal as TerminalIcon,Workflow,Users,Target,Clock,Plug,File,FilePlus2,Undo2,Upload,Download,RefreshCw,AlignLeft,Save,PanelRight,FolderTree,Info,Globe,BookOpen,Play,ArrowRight,Pencil,Braces,SlidersHorizontal,MessageSquare,Command} from 'lucide-react'
+import {PanelLeft,SquarePen,Search,History,FolderPlus,Settings,Settings2,Folder,FolderOpen,ChevronLeft,ChevronDown,ChevronRight,ChevronUp,Check,Circle,CircleCheck,Ellipsis,Copy,Trash2,Archive,Plus,ArrowUp,Square,X,Sun,Moon,Monitor,ChartColumn,Server,Box,Database,FileText,GitBranch,Terminal as TerminalIcon,Workflow,Users,Clock,Plug,File,FilePlus2,Undo2,Upload,Download,RefreshCw,AlignLeft,Save,PanelRight,FolderTree,Globe,BookOpen,Play,ArrowRight,Pencil,Braces,SlidersHorizontal,MessageSquare,Command} from 'lucide-react'
 import {ReactFlow,Controls,Background,MarkerType,ReactFlowProvider,useReactFlow,useNodesInitialized,useViewportStore,Handle,Position} from '@xyflow/react'
 import * as dagre from '@dagrejs/dagre'
 import {createPortal} from 'react-dom'
@@ -28,7 +30,7 @@ import '@xyflow/react/dist/style.css'
 import '@xterm/xterm/css/xterm.css'
 import './ui.css'
 import {flowLabels,statusText} from './workbench/language'
-import {Workbench} from './workbench/Workbench'
+import {Workbench,togglePane} from './workbench/Workbench'
 const api=window.oggi,send=api.send,call=api.call,mac=api.platform==='darwin'
 const file=(s='')=>s.split(/[\\/]/).pop()||s
 const num=(n)=>n==null?'—':n.toLocaleString('en-US')
@@ -227,7 +229,7 @@ function ask(message,delivery='',references=[],images=[],fromComposer=false){
  if(['/api','/model','/effort'].includes(message))return nav('models')
  if(message==='/computer')return nav('computer')
  if(message==='/usage')return nav('usage')
- if(message==='/tools'){set({toolsTab:'catalog'});nav('tools');return}
+ if(message==='/tools'){dock.open('catalog');return}
  if(message==='/init'||message==='/instructions')return nav('instructions')
  if(message==='/workspace')return browse(store.cwd,p=>openChat(p),'folder')
  set({page:'chat',panel:'',popup:'',menu:''})
@@ -348,9 +350,9 @@ function updateBackground({session,workspace,row:{event_type:k,payload:p}}){
  if(k==='state_snapshot')chat.s=p
  if(k==='progress_delta')chat.stage={...p,start:Date.now()}
  if(k==='queued_input_update')Object.assign(chat,{queued:p.count,queue:p.items})
- if(k==='turn_started')Object.assign(chat,{begin:Date.now(),stage:null,checkChoices:[],nextSteps:[]})
+ if(k==='turn_started')Object.assign(chat,{activeTurn:p.turn_id,begin:Date.now(),stage:null,checkChoices:[],nextSteps:[]})
  if(k==='research_progress')chat.liveResearch=p
- if(k==='turn_settled')chat.stream=chat.stream.map(x=>x.turn===p.turn_id&&x.streaming?{...x,streaming:false}:x)
+ if(k==='turn_settled')chat.stream=settleActivity(chat.stream,p.turn_id,p.status)
  if(k==='context_compacting')chat.compacting=p.active
  if(k==='context_compacted')chat.stream.push({role:'compacted',summary:p.summary,automatic:p.automatic,method:p.method||'local'})
  if(k==='next_steps')chat.nextSteps=p.items
@@ -392,8 +394,8 @@ function receive({event_type:k,payload:p}){
  }
  if(k==='desktop_switched'){set({switching:false});if(!p.failed)restoreInput();recovering=null;return}
  if(k==='desktop_park'){
-  const {s,cwd,sid,stream,busy,designBusy,design,begin,stage,queued,queue,compacting,liveResearch,checkChoices,nextSteps}=a
-  parkedChats.set(chatKey(p.workspace,p.session),{s,cwd,sid,stream,busy,designBusy,design,begin,stage,queued,queue,compacting,liveResearch,checkChoices,nextSteps})
+  const {s,cwd,sid,stream,busy,designBusy,design,begin,activeTurn,stage,queued,queue,compacting,liveResearch,checkChoices,nextSteps}=a
+  parkedChats.set(chatKey(p.workspace,p.session),{s,cwd,sid,stream,busy,designBusy,design,begin,activeTurn,stage,queued,queue,compacting,liveResearch,checkChoices,nextSteps})
   return
  }
  if(k==='desktop_background')return updateBackground(p)
@@ -424,7 +426,7 @@ function receive({event_type:k,payload:p}){
   const cwd=p.session.workspace,sid=p.session.session_id,projects=[cwd,...a.projects.filter(x=>x!==cwd)].slice(0,20)
   p.commands=p.commands?.map(c=>c.name==='discover'?{...c,description:t('独立选题与查新 · 可用 --through 限定年份','Discover questions · use --through for a year cutoff')}:c.name==='web'?{...c,description:t('联网检索公开网页和论文','Search the web and literature')}:c.name==='compact'?{...c,description:t('压缩上下文，保留原始聊天记录','Compact context locally')}:c.name==='login'?{...c,description:t('登录 ChatGPT','Sign in to ChatGPT')}:c)
   if(cwd!==a.cwd||sid!==a.sid){
-   set({picker:null,text:null,contextMenu:null,menu:'',popup:'',report:null,liveResearch:null,computer:null})
+   set({picker:null,text:null,contextMenu:null,menu:'',popup:'',report:null,liveResearch:null,researchViewMode:null,researchDraftOpen:'',computer:null})
    call('computerControl',{command:'get',workspace:cwd,session:sid}).then(r=>{
     if(r&&store.cwd===cwd&&store.sid===sid&&(!store.computer||r.updated>store.computer.updated))set({computer:r})
    }).catch(err)
@@ -470,10 +472,10 @@ function receive({event_type:k,payload:p}){
  if(k==='desktop_history')set({threads:p.items||[]})
  if(['desktop_chat_records','chats_open'].includes(k))send('desktop_history',{paths:a.projects})
  if(k==='next_steps'&&p.session===a.sid)set({nextSteps:p.items})
- if(k==='turn_started')set({checkChoices:[],nextSteps:[],stage:null,busy:true,begin:Date.now()})
+ if(k==='turn_started')set({activeTurn:turn,checkChoices:[],nextSteps:[],stage:null,busy:true,begin:Date.now()})
  if(k==='progress_delta')set({stage:{...p,start:Date.now()}})
- if(k==='turn_settled')set({stage:null,stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)})
- if(k==='turn_completed'){set({busy:false,stage:null,queued:0,queue:[],stream:a.stream.map(x=>x.turn===turn&&x.streaming?{...x,streaming:false}:x)});refresh();info('context');if(dock?.model.getNodeById('trajectory')?.isVisible())info('trajectory');if(dock?.model.getNodeById('research')||a.researchChat)info('research');if(['agents','goals'].includes(a.panel))send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})}
+ if(k==='turn_settled')set({stage:null,stream:settleActivity(a.stream,turn,p.status)})
+ if(k==='turn_completed'){set({busy:false,stage:null,queued:0,queue:[],stream:settleActivity(a.stream,turn,p.status)});refresh();info('context');if(dock?.model.getNodeById('trajectory')?.isVisible())info('trajectory');if(dock?.model.getNodeById('research')||a.researchChat)info('research');if(['agents','goals'].includes(a.panel))send('desktop_runtime',{action:'get',session:a.sid,workspace:a.cwd,agent_id:a.runtime?.selected_agent||''})}
  if(k==='queued_input_update'&&p.session===a.sid)set({queued:p.count,queue:p.items})
  if(k==='planbox_update')set({steps:p.items||[]})
  if(k==='desktop_design')set({design:p,designBusy:false})
@@ -493,7 +495,12 @@ function receive({event_type:k,payload:p}){
  if(k==='desktop_tool_report'){set({report:p});if(p.appended){set({panel:''});dock?.open('plan')}}
  if(k==='desktop_info'){
   const id=Object.keys(requests).find(x=>requests[x]===p.request)
-  if(id)set({info:{...a.info,[id]:p}})
+  if(id==='tool_status'&&a.catalog&&!p.error){
+   const groups=a.catalog.groups.map(g=>g.id!=='integration'?g:{...g,tools:[
+    ...g.tools.filter(x=>!x.condaAdapter),...(p.adapters||[]).map(x=>({...x,condaAdapter:true}))
+   ]})
+   set({info:{...a.info,[id]:p},catalog:{...a.catalog,groups}})
+  }else if(id)set({info:{...a.info,[id]:p}})
   if(id==='context_summary'&&p.session===a.sid&&p.text)set({text:{markdown:p.text,title:t('上下文摘要','Context summary')},popup:''})
   if(id==='research'&&p.workspace===a.cwd){
    const job=p.cycles?.find(j=>j.session===a.sid)
@@ -542,7 +549,8 @@ function receive({event_type:k,payload:p}){
  if(patch)set(patch)
 }
 function streamEvent(a,k,p,restoredRows=null){
- const turn=p.turn_id||0
+ // Parallel tool workers can lack the bridge thread's turn_id.
+ const turn=p.turn_id??(a.busy&&!restoredRows?a.activeTurn:0)??0
  if(k==='desktop_anchor'){
   const rows=a.stream.slice(),index=rows.findLastIndex(x=>x.role==='user'&&x.turn===turn&&x.historyIndex==null)
   if(index>=0)rows[index]={...rows[index],historyIndex:p.index,imageCount:p.image_count,attachments:p.attachments}
@@ -564,14 +572,14 @@ function streamEvent(a,k,p,restoredRows=null){
    if(index>=0&&role==='agent')rows[index]=row;else rows.push(row)
   }else{
    const thinking=k==='thinking_delta'||k==='thinking_end'
-   const key=thinking?'thought:'+p.id:turn+':'+(p.id||k)
+   const key=(restoredRows?'history:'+p.after+':':'')+(thinking?'thought:'+p.id:turn+':'+(p.id||k))
    const i=rows.findIndex(x=>x.key===key),old=rows[i]
    const text=thinking?(k==='thinking_end'?p.text:(old?.text||'')+(p.text||p.delta||'')):
     [p.output,p.error].filter(Boolean).join('\n')
-   if(thinking&&!text?.trim()&&p.status!=='unavailable')return
+   if(thinking&&!text?.trim()&&!old)return
    const row={key,role:'detail',kind:thinking?'thinking':k,title:p.title||p.message,text,turn,
     model:p.model,summary:p.summary,status:k==='thinking_delta'?'running':p.status,ms:p.elapsed_ms,
-    truncated:p.truncated,start:old?.start??Date.now()}
+    truncated:p.truncated,start:old?.start??(p.restored?p.started_at:Date.now()-(p.elapsed_ms||0))}
    if(i<0)rows.push(row);else rows[i]=row
   }
   if(!restoredRows)return ({stream:rows,...(msg.role==='user'?{}:{stage:null})})
@@ -593,6 +601,13 @@ function setup(){
   send('desktop_history',{paths:projects});send('desktop_poll',{after:0});info('context')
   setInterval(()=>{if(store.ready)send('desktop_poll',{after:store.runtimeCursor||0,session:store.sid,workspace:store.cwd})},3500)
  })
+}
+function GoalIcon(){
+ return <svg className="goalIcon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+  <path d="M12 4.1a9 9 0 1 0 7.9 7.9M10 8a5 5 0 1 0 6 6"/>
+  <path d="M11 13 18 6m-1 1V4.5L20 1.5V4h2.5l-3 3Z"/>
+  <circle cx="11" cy="13" r="1" fill="currentColor"/>
+ </svg>
 }
 function Icon({i:I,label,click,disabled=false,cls=''}){
  return <button className={'icon '+cls} aria-label={label} title={label} disabled={disabled} onClick={click}><I/></button>
@@ -652,27 +667,29 @@ function Sidebar({a}){
   foldProjects(a.projects.filter(p=>folded.has(p)))
  }
  const folder=()=>browse(a.cwd,path=>openChat(path),'folder')
- const item=(k,I,name,action)=> <button className={'nav '+(a.page===k&&!a.panel?'active':'')} onClick={action}><I/>{name}</button>
+ const item=(I,name,action)=> <button className="nav" onClick={action}><I/>{name}</button>
  function row(r){
- const key=r.path+r.id,editing=key===edit
- return <div className={'thread '+(a.sid===r.id&&r.path===a.cwd?'active':'')} key={key} onContextMenu={e=>showMenu(e,[
+ const key=r.path+r.id,editing=key===edit,current=a.sid===r.id&&r.path===a.cwd
+ return <div className="threadGroup" key={key}>
+ <div className={'thread'+(current?' active':'')} data-menu={a.menu===key||undefined} onContextMenu={e=>showMenu(e,[
   chatLink(r.id),copyItem(t('复制对话标题','Copy title'),r.title),
   {label:t('重命名','Rename'),icon:Pencil,run:()=>{rename(key);write(r.title)}},
   {label:t('归档','Archive'),icon:Archive,run:()=>chatAction(r,'archive')}
  ])}>
  {editing?<form onSubmit={e=>{e.preventDefault();if(title.trim())chatAction(r,'rename',title);rename('')}}><input autoFocus value={title} onChange={e=>write(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')rename('')}}/><button><Check/></button></form>:<>
  {parkedChats.has(chatKey(r.path,r.id))?<span className="runningChat pulse" aria-label={t('后台运行中','Running in background')} title={t('后台运行中','Running in background')}><Clock/></span>:<Icon i={r.completed?CircleCheck:Circle} label={r.completed?t('重新打开','Reopen'):t('标记完成','Mark done')} click={()=>chatAction(r,r.completed?'reopen':'complete')} cls="status"/>}
- <button className="clip grow" onClick={()=>openChat(r.path,r.id)}>{r.title}</button>
+ <button className="clip grow" title={r.title} aria-current={current?'page':undefined} onClick={()=>openChat(r.path,r.id)}>{r.title}</button>
  <Icon i={Ellipsis} label={t('操作','Actions')} click={()=>set({menu:a.menu===key?'':key})}/></>}
+ </div>
  {a.menu===key&&<div className="options"><button onClick={()=>{rename(key);write(r.title);set({menu:''})}}><Pencil/>{t('重命名','Rename')}</button><button onClick={()=>chatAction(r,'archive')}><Archive/>{t('归档','Archive')}</button><button onClick={()=>chatAction(r,'trash')}><Trash2/>{t('移到回收站','Move to trash')}</button></div>}
  </div>}
  const list=threadList().filter(r=>r.area==='active')
  const unread=Object.values(a.tasks).filter((r:any)=>r.unread).length
  const pendingDraft=Object.keys(a.draftPaths).some(id=>a.drafts[id]||a.references[id]?.length)
  return <aside>
- {item('chat',SquarePen,t('新建对话','New chat'),()=>openChat())}
- {item('auto',History,t('自动化','Automations'),()=>set({page:'auto',autoTab:a.liveResearch?.state==='running'?'research':'design',popup:''}))}
- <div className="flex taskNav">{item('search',Search,t('搜索','Search'),()=>set({search:true}))}
+ {item(SquarePen,t('新建对话','New chat'),()=>openChat())}
+ {item(History,t('自动化','Automations'),()=>set({page:'auto',autoTab:a.liveResearch?.state==='running'?'research':'design',popup:''}))}
+ <div className="flex taskNav">{item(Search,t('搜索','Search'),()=>set({search:true}))}
   <button title={t('任务与草稿','Tasks and drafts')} aria-label={t('任务与草稿','Tasks and drafts')} onClick={()=>nav('taskInbox')}><Bell/>{unread||pendingDraft&&<Pencil/>||null}</button>
  </div>
  <Tabs value={a.tab} change={section=>{set({tab:section});pref({section})}} pairs={[['open',t('进行中','Active')],['done',t('已完成','Done')],['projects',t('项目','Projects')]]}/>
@@ -687,7 +704,7 @@ function Sidebar({a}){
  <div className="scroll grow sidebarList" key={a.tab}>{a.tab==='projects'?a.projects.map(path=>{
   const expanded=!folded.has(path),chats=list.filter(x=>x.path===path)
   return <div key={path} className="project">
-   <div className={'flex '+(a.cwd===path?'active':'')}>
+   <div className="flex projectRow" data-current={a.cwd===path||undefined} data-menu={a.menu===path||undefined}>
     <button className="projectToggle" aria-label={expanded?t('收起项目','Collapse project'):t('展开项目','Expand project')} aria-expanded={expanded} onClick={()=>toggleProject(path)}><ChevronRight className="projectArrow"/></button>
     <button className="projectName grow clip" title={path} draggable onDragStart={e=>dragPath(e,path)} onClick={()=>{
      if(!expanded)toggleProject(path)
@@ -699,7 +716,7 @@ function Sidebar({a}){
     <Icon i={Ellipsis} label={t('项目操作','Project actions')} click={()=>set({menu:a.menu===path?'':path})}/>
    </div>
    {a.menu===path&&<div className="options">
-    {a.cwd===path?<button onClick={()=>nav('goals')}><Target/>{t('目标模式','Goal mode')}</button>:
+    {a.cwd===path?<button onClick={()=>nav('goals')}><GoalIcon/>{t('目标模式','Goal mode')}</button>:
      <button onClick={()=>openChat(path,chats[0]?.id||'new')}>{t('打开项目','Open project')}</button>}
     <button onClick={()=>call('show',path)}>{t('在文件管理器中显示','Reveal folder')}</button>
     <button disabled={a.cwd===path||chats.some(x=>parkedChats.has(chatKey(x.path,x.id)))} onClick={()=>{
@@ -720,9 +737,9 @@ function Finder({a}){
  const hits=[...(tab==='active'?a.projects.map(path=>({path,title:file(path)})):[]),...threadList().filter(x=>x.area===tab)].filter(x=>(x.title+x.path).toLowerCase().includes(q.toLowerCase()))
  function enter(x){if(!x)return;if(tab!=='active'){chatAction(x,'restore');return}openChat(x.path,x.id||a.threads.find(r=>r.path===x.path&&r.area==='active')?.id||'new')}
  effect(()=>{(a.searchDoc||document).getElementById('hit'+index)?.scrollIntoView({block:'nearest'})},[index])
- return <Modal cls="finder" close={()=>set({search:false})}><div className="flex"><Search/><input autoFocus className="grow bare" placeholder={t('搜索会话或项目','Search chats and projects')} value={q} onChange={e=>{Q(e.target.value);I(0)}} onKeyDown={e=>{if(e.key==='ArrowDown')I(Math.max(0,Math.min(hits.length-1,index+1)));if(e.key==='ArrowUp')I(Math.max(0,index-1));if(e.key==='Enter')enter(hits[index])}}/><button onClick={()=>set({search:false})}>{t('关闭','Close')}</button></div>
+ return <Modal cls="finder chatFinder" close={()=>set({search:false})}><div className="flex"><Search/><input autoFocus className="grow bare" placeholder={t('搜索会话或项目','Search chats and projects')} value={q} onChange={e=>{Q(e.target.value);I(0)}} onKeyDown={e=>{if(e.key==='ArrowDown')I(Math.max(0,Math.min(hits.length-1,index+1)));if(e.key==='ArrowUp')I(Math.max(0,index-1));if(e.key==='Enter')enter(hits[index])}}/><button onClick={()=>set({search:false})}>{t('关闭','Close')}</button></div>
  <Tabs value={tab} change={k=>{T(k);I(0)}} pairs={[['active',t('全部','All')],['archive',t('已归档','Archived')],['trash',t('回收站','Trash')]]}/>
- <div className="scroll grow">{hits.map((x,i)=><div className="flex" key={i}><button id={'hit'+i} className={'grow result '+(index===i?'active':'')} onClick={()=>enter(x)}>{x.id?<MessageSquare/>:<Folder/>}<span className="clip grow">{x.title}</span><small className="clip">{x.path.replace(a.home,'~')}</small>{tab!=='active'?t('还原','Restore'):'↵'}</button>{tab==='archive'&&<Icon i={Trash2} label={t('删除','Delete')} click={()=>chatAction(x,'trash')}/>}</div>)}</div>
+ <div className="scroll grow">{!hits.length&&<p className="muted">{t('没有匹配的结果','No results')}</p>}{hits.map((x,i)=><div className="flex" key={i}><button id={'hit'+i} className={'grow result '+(index===i?'active':'')} onClick={()=>enter(x)}>{x.id?<MessageSquare/>:<Folder/>}<span className="clip grow">{x.title}</span><small className="clip">{x.path.replace(a.home,'~')}</small>{tab!=='active'?t('还原','Restore'):'↵'}</button>{tab==='archive'&&<Icon i={Trash2} label={t('删除','Delete')} click={()=>chatAction(x,'trash')}/>}</div>)}</div>
  <small>↑ ↓ {t('选择','Select')}　 ↵ {t('打开','Open')}　 ⎋ {t('关闭','Close')}</small></Modal>
 }
 function Picker({a}){
@@ -730,47 +747,6 @@ function Picker({a}){
  const close=()=>{if(store.picker===current)set({picker:null})}
  return <Modal cls="finder treePicker" close={close}><TreePicker key={current.id} a={a} t={t} close={close}
   select={x=>{if(store.picker!==current)return;close();current.accept?.(x)}}/></Modal>
-}
-function Duration({start,ms,running}){
- const [now,Now]=state(Date.now())
- effect(()=>{
-  if(!running)return
-  const timer=setInterval(()=>Now(Date.now()),1000)
-  return ()=>clearInterval(timer)
- },[running])
- if(!running&&ms==null)return null
- const value=Math.max(0,running?now-start:ms)
- return <span className="duration">{running?Math.floor(value/1000):(value/1000).toFixed(1)}{t(' 秒',' s')}</span>
-}
-function ActivityRow({row}){
- const [toggle,Toggle]=state<boolean|null>(null)
- const body=ref(null),follow=ref(true)
- const hasText=!!row.text?.trim(),running=row.status==='running'
- const thinking=row.kind==='thinking'
- const expanded=hasText&&(toggle??(thinking&&running))
- const status=({running:t('运行中','Running'),failed:t('失败','Failed'),cancelled:t('已取消','Cancelled'),blocked:t('受阻','Blocked'),completed:t('完成','Done')})[row.status]||row.status
- effect(()=>{
-  if(expanded&&body.current&&follow.current&&thinking&&running)body.current.scrollTop=body.current.scrollHeight
- },[expanded,row.text,running])
- if(thinking&&row.status==='unavailable')return <div className="activity summaryMissing" role="status"><Info/>{t('本轮接口未返回思考摘要','No reasoning summary returned this turn')}<small className="clip">{row.model}</small></div>
- const computer=row.title?.startsWith('Computer Use · ')
- const title=computer?t('电脑操作 · ','Computer Use · ')+computerAction(row.title.slice('Computer Use · '.length),t):
-  thinking?(row.summary?t('思考摘要','Reasoning summary'):running?t('思考中','Thinking'):t('思考内容','Thinking')):row.title
- if(!title&&!hasText)return null
- const label=<>
-  {hasText&&<ChevronRight className={expanded?'down':''}/>}
-  <span className={running?'pulse':''}>{title||t('工具输出','Output')}</span>
-  {computer&&hasText&&!expanded&&<small className="clip">{row.text}</small>}
-  {thinking&&row.model&&<small className="clip" title={row.model}>{row.model}</small>}
-  {(!thinking||!['running','completed'].includes(row.status))&&<small>{status}</small>}
-  <Duration start={row.start} ms={row.ms} running={running}/>
- </>
- return <div className={'activity '+(thinking?'thought':'toolDetail')}>
-  {hasText?<button className="activityHead" aria-expanded={expanded} onClick={()=>Toggle(!expanded)}>{label}</button>:
-   <div className="activityHead" role="status">{label}</div>}
-  {thinking&&row.summary&&!expanded&&hasText&&<button className="summaryPreview" onClick={()=>Toggle(true)}>{row.text.trim().replace(/\*\*/g,'')}</button>}
-  {expanded&&<pre className="scroll" ref={body} onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<40}}>{row.text}{row.truncated&&t('\n（内容过长，已截断）','\n(Truncated)')}</pre>}
- </div>
 }
 function Pending({a}){
  const stage=a.stage
@@ -781,8 +757,28 @@ function Pending({a}){
   stage?.message==='oggi · failed'?t('子任务失败，正在检查…','Subtask failed. Checking…'):
   stage?.message||t('处理中…','Working…')
  return <div className="activityHead pendingLine" role="status"><span className="pulse">{label}</span>
-  <Duration start={stage?.start||a.begin} running={true} ms={null}/>
+  <Duration t={t} start={stage?.start||a.begin} running={true} ms={null}/>
   {!!a.queued&&<small>{t('排队中 ','Queued ')}{a.queued}</small>}
+ </div>
+}
+
+// Keep the welcome view in the same grid cell as the transcript during its
+// short exit. A history restore must never animate a greeting over old messages.
+function ChatWelcome({a,visible,greeting}){
+ const [dismissed,dismiss]=state('')
+ const previous=visible&&a.ready&&a.prefs.suggestions!==false&&a.researchMode!==a.sid&&!a.picks?.length&&
+  a.threads.find(r=>r.area==='active'&&!r.completed&&r.path===a.cwd&&r.id!==a.sid)
+ const [last,remember]=state(previous)
+ effect(()=>{if(visible)remember(previous)},[visible,previous])
+ const item=visible?previous:last
+ return <div className="chatIntro" aria-hidden={!visible} inert={!visible||undefined}>
+  <div className={visible?'greeting welcome':'greeting'}>{greeting}</div>
+  {item&&dismissed!==item.id&&<div className="resumeLine">
+   <button className="resumeChat" title={item.title} onClick={()=>openChat(item.path,item.id)}>
+    <span className="clip">{t('继续上次对话','Resume chat')} · {item.title}</span><ArrowUpRight aria-hidden="true"/>
+   </button>
+   <Icon i={X} cls="dismissResume" label={t('隐藏续聊提示','Dismiss previous chat')} click={()=>dismiss(item.id)}/>
+  </div>}
  </div>
 }
 
@@ -790,6 +786,8 @@ function Chat({a}){
  const researchBusy=a.busy&&a.liveResearch&&a.liveResearch.session===a.sid&&a.liveResearch.state==='running'
  const d=a.drafts[a.inputKey]||'', box=ref(null),feed=ref(null),pinned=ref(true)
  const entries=a.stream,effort=a.s.thinking_effort
+ const mode=activityMode(a.prefs.activityMode)
+ const transcript=memo(()=>groupActivity(entries),[entries])
  const hasActivity=entries.some(x=>x.status==='running'||x.streaming)
  const pending=a.busy&&a.stage?.phase!=='queue_edit'&&(a.compacting||(!hasActivity&&(a.stage||entries.at(-1)?.role!=='agent')))
  effect(()=>{if(!a.switching)box.current?.focus()},[a.sid,a.switching])
@@ -848,8 +846,13 @@ function Chat({a}){
    submit('desktop_agents',{models:a.picks,message:content,references:paths,images});return
   }
   ask(content,a.busy?(override||delivery):'',paths,images,true)}
- const meterButton=ref<HTMLButtonElement>(null),modelButton=ref<HTMLButtonElement>(null),controls=ref<HTMLDivElement>(null)
- const {total:tokens,limit}=contextUsage(a)
+ const modelButton=ref<HTMLButtonElement>(null),controls=ref<HTMLDivElement>(null)
+ const {total:tokens,limit,v:usage,estimated}=contextUsage(a)
+ const usageLabel=usage.breakdown?(estimated?'≈':'')+Math.floor(tokens*100/limit)+'%':''
+ const contextLabel=t('上下文','Context')
+ const effortLabel=a.s.model_id?level(effort):''
+ const modelLabel=[a.s.model_label,effortLabel].filter(Boolean).join(' · ')
+ const showContext=()=>{info('context');set({popup:a.popup==='meter'?'':'meter'})}
  const skillNames=a.skills?.map(x=>x.name)||a.info.context?.skills||[]
  const selectedSkill=(a.skills||[]).find(x=>d.startsWith('@'+x.name+' '))
  const shortcuts=(selectedSkill?.choices||[]).filter(x=>x.toLowerCase().startsWith(d.slice(selectedSkill.name.length+2).toLowerCase())&&d!=='@'+selectedSkill.name+' '+x)
@@ -860,10 +863,14 @@ function Chat({a}){
   {usage:'/computer',description:t('查看电脑操作与接管','Computer Use and takeover'),insert_text:'/computer'},
   {usage:'/discover 主题',description:t('先查文献并审核科学问题','Review the question before researching'),insert_text:'/discover '},
   {usage:'/research',description:t('自主研究与论文写作','Research and manuscript writing'),insert_text:'/research'},
-  ...(a.s.commands||[]).filter(x=>x.name!=='plan'&&x.name!=='discover')].filter(x=>x.usage.startsWith(d)&&x.usage!==d):[]
+  ...(a.s.commands||[]).filter(x=>!['plan','discover','research'].includes(x.name))].filter(x=>x.usage.startsWith(d)&&x.usage!==d):[]
  return <div className={'chat'+(drop.active?' fileDrag':'')} {...drop.events}>
- {entries.length?<div className="scroll grow" ref={feed} onScroll={e=>{let el=e.currentTarget;pinned.current=el.scrollHeight-el.scrollTop-el.clientHeight<75}}><div className="transcript">{entries.map((r,i)=>r.role==='compacted'?<div key={i} className="compactMark"><button onClick={()=>{info('context');set({popup:'meter'})}}>
-  <AlignLeft/>{r.method==='model'?(r.automatic?t('已自动压缩上下文','Context auto-compacted'):t('上下文已压缩','Context compacted')):(r.automatic?t('已自动精简上下文','Context auto-simplified'):t('上下文已本地精简','Context simplified locally'))}<ChevronRight/></button></div>:r.role==='detail'?<ActivityRow key={r.key} row={r}/>:<div key={i} className={'msg '+r.role} onContextMenu={e=>messageMenu(e,r)}>
+ <div className="chatStage grow">
+ <ChatWelcome a={a} visible={!transcript.length} greeting={greet[a.hello]}/>
+ {!!transcript.length&&<div className="scroll grow" ref={feed} onScroll={e=>{let el=e.currentTarget;pinned.current=el.scrollHeight-el.scrollTop-el.clientHeight<75}}><div className="transcript">{transcript.map(({steps,key,row:r,index:i})=>steps?
+   <ActivityGroup key={mode+':'+key} steps={steps} mode={mode} t={t} language={a.prefs.language}/>:
+   r.role==='compacted'?<div key={i} className="compactMark"><button onClick={()=>{info('context');set({popup:'meter'})}}>
+  <AlignLeft/>{r.method==='model'?(r.automatic?t('已自动压缩上下文','Context auto-compacted'):t('上下文已压缩','Context compacted')):(r.automatic?t('已自动精简上下文','Context auto-simplified'):t('上下文已本地精简','Context simplified locally'))}<ChevronRight/></button></div>:<div key={i} className={'msg '+r.role} onContextMenu={e=>messageMenu(e,r)}>
  {!!r.imageCount&&<small className="block">{r.imageCount}{t(' 张截图',' screenshots')}</small>}
  <div className="messageBody"><AnswerBody a={a} r={r} i={i}/></div>
  <div className="messageActions">
@@ -872,25 +879,26 @@ function Chat({a}){
    {r.role==='user'&&<Icon i={Pencil} label={t('编辑此消息','Edit message')} click={()=>forkChat(r,true)}/>}
    <Icon i={GitBranch} label={t('从此消息建立分支','Fork at this message')} click={()=>forkChat(r)}/>
   </>}
- </div></div>)}{pending&&<Pending a={a}/>}</div></div>:<div key={a.hello} className="welcome">{greet[a.hello]}</div>}
+ </div></div>)}{pending&&<Pending a={a}/>}</div></div>}
+ </div>
  {a.checkChoices?.length&&!a.busy&&!d&&!a.popup?
   <div className="serverChecks"><div className="flex"><small className="grow">{a.s.plan_mode?t('退出规划后可执行只读检查','Exit plan mode to run a check'):t('本机只读检查 · 点击执行','Local read-only checks · Click to run')}</small>
    <Icon i={X} label={t('关闭','Close')} click={()=>set({checkChoices:[]})}/></div>
    {a.s.plan_mode?<button className="outline" onClick={()=>planMode(false)}>{t('退出规划','Exit plan mode')}</button>:
    <div className="scroll flex wrap">{a.checkChoices.map(x=><button key={x.message} onClick={()=>ask(x.message)}><Server/>{x.target} · {x.action}</button>)}</div>}
-  </div>:<NextSteps a={a} t={t} accept={value=>{draft(value);box.current?.focus()}} resume={openChat}/>}
+  </div>:<NextSteps a={a} t={t} accept={value=>{draft(value);box.current?.focus()}}/>}
  <ComputerStrip a={a} t={t} inspect={()=>nav('computer')}/>
  <InputQueue a={a} t={t} send={send}/>
  <div className="composer">
  <Mentions m={m} t={t}/>
  {!!a.attaching[a.inputKey]&&<small role="status">{t('正在添加附件…','Adding attachments…')}</small>}
- {a.liveResearch&&a.liveResearch.session===a.sid&&a.liveResearch.workspace===a.cwd&&<button className="researchLink" title={a.liveResearch.stage} onClick={()=>set({page:'auto',autoTab:'research',popup:''})}>
+ {a.liveResearch&&a.liveResearch.session===a.sid&&a.liveResearch.workspace===a.cwd&&<button className="researchLink" title={a.liveResearch.stage} onClick={()=>set({page:'auto',autoTab:'research',researchViewMode:'timeline',popup:''})}>
   <FlaskConical/><span className="clip grow">{t('自主研究','Research')} · {t('第 ','Round ')}{a.liveResearch.round}{t(' 轮','')} · {a.liveResearch.stage}</span><ChevronRight/></button>}
  {!!a.sid&&a.researchMode===a.sid&&<div className="flex researchPrompt"><FlaskConical/><b>{t('自主研究','Research')}</b><small className="grow">{t('默认 3 轮 · 可指定联网检索、期刊和参考论文','3 rounds · Specify public search, journal and references')}</small>
    <button onClick={()=>openResearch(d)}>{t('材料与模型','Sources and models')}<ChevronRight/></button>
    <button onClick={()=>openResearchFlow('')}><Workflow/>{t('流程与技能','Flow & skills')}</button>
    <Icon i={X} label={t('退出自主研究模式','Exit research mode')} click={()=>set({researchMode:null})}/></div>}
- {a.popup==='meter'&&<ContextMeter {...{a,t,pref,send,info}} anchor={meterButton.current}/>}
+ {a.popup==='meter'&&<ContextMeter {...{a,t,pref,send,info}} anchor={modelButton.current}/>}
 
  {a.picks?.length>0&&refs.length>0&&<small>{t('所选模型将收到图片、文本片段和目录中的文件名。','The selected models receive attached images, text excerpts and top-level folder names.')}</small>}
  {a.picks?.length>0&&<div className="flex wrap chosen"><Users/>{a.picks.map(x=><span key={x.id+x.model}>{x.label} · {x.model||'Codex'}</span>)}<Icon i={X} label={t('取消多模型','Clear models')} click={()=>set({picks:[]})}/></div>}
@@ -916,7 +924,7 @@ function Chat({a}){
    </span>
   })}
  </div>}
- <textarea ref={box} rows={1} value={d} placeholder={researchBusy&&delivery!=='default'?t('输入研究结束后处理的消息','Message to send after research'):researchBusy?t('补充要求，或输入暂停研究、停止研究','Add instructions, pause or stop research'):a.researchMode===a.sid?t('说明研究方向、目标期刊或参考论文','Describe a topic, target journal or references'):a.s.plan_mode?t('规划模式，输入 /plan off 退出','Planning mode · Type /plan off to exit'):t('描述任务，输入 # 引用文件，/ 查看命令','Describe a task, # for files, / for commands')} onPaste={e=>pasteFiles(e,box.current)} onBlur={m.reset}
+ <textarea ref={box} aria-label={t('输入任务','Message')} title={t('输入 # 引用文件，/ 查看命令','Type # for files or / for commands')} rows={1} value={d} placeholder={researchBusy&&delivery!=='default'?t('输入研究结束后处理的消息','Message to send after research'):researchBusy?t('补充要求，或输入暂停研究、停止研究','Add instructions, pause or stop research'):a.researchMode===a.sid?t('说明研究方向、目标期刊或参考论文','Describe a topic, target journal or references'):a.s.plan_mode?t('规划模式，输入 /plan off 退出','Planning mode · Type /plan off to exit'):t('描述任务，或拖入文件…','Describe a task or drop files here…')} onPaste={e=>pasteFiles(e,box.current)} onBlur={m.reset}
   onCompositionStart={m.reset} onCompositionEnd={e=>m.match(e.currentTarget)}
   onChange={e=>{recall.reset();draft(e.target.value);if(!e.nativeEvent.isComposing)m.match(e.currentTarget)}} onKeyDown={e=>{if(m.key(e)||!processing&&recall.key(e))return;if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();sendNow()}}}/>
  <div className="toolbar">
@@ -936,16 +944,30 @@ function Chat({a}){
   <div className="scroll">{(a.skills||[]).map(x=><button className="break" key={x.name} title={x.description} onClick={()=>chooseSkill(x.name)}>{x.local?<Server/>:<FileText/>}{x.name}</button>)}</div>
   <hr/><button onClick={()=>{set({openSkills:true,toolsTab:'skills'});nav('tools')}}><Plus/>{t('安装和管理技能','Install and manage skills')}</button>
  </ToolbarPopup>}
- <button className="clip projectButton" title={a.cwd} aria-label={t('切换项目','Switch project')+' · '+file(a.cwd)} onClick={()=>browse(a.cwd,path=>openChat(path),'folder')}><Folder/><span className="clip">{file(a.cwd)}</span></button>
  <button className={'icon goalToggle'+(goal?' active':'')} title={goalText} aria-label={t('目标模式','Goal mode')} onClick={()=>nav('goals')}>
-  <Target/>{goal&&<span className="clip">{goalText}</span>}
+  <GoalIcon/>{goal&&<span className="clip">{goalText}</span>}
  </button>
  <div className="grow"/>
- <button ref={meterButton} className="icon" title={t('上下文','Context')} aria-label={t('上下文','Context')} onClick={()=>{info('context');set({popup:a.popup==='meter'?'':'meter'})}}><svg width="17" height="17" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="3" opacity=".28"/>{limit?<circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="3" transform="rotate(-90 10 10)" pathLength="100" strokeDasharray={Math.min(100,100*tokens/limit)+' 100'}/>:<circle cx="10" cy="10" r="2" fill="currentColor"/>}</svg></button>
+ {tokens>=limit*.8&&<button className="icon contextAlert" title={contextLabel+' · '+usageLabel}
+  aria-label={contextLabel+' · '+usageLabel} aria-expanded={a.popup==='meter'} onClick={showContext}>
+  <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.5">
+   <circle cx="10" cy="10" r="7" opacity=".22"/>
+   <circle cx="10" cy="10" r="7" transform="rotate(-90 10 10)" pathLength="100" strokeDasharray={Math.min(100,100*tokens/limit)+' 100'}/>
+  </svg>
+ </button>}
  </div>
  <div className="effortHost">
- {a.popup==='effort'&&<ToolbarPopup anchor={modelButton.current} className="pop effortCard" label={t('对话模型','Chat model')}><Effort a={a} chat/></ToolbarPopup>}
- <button ref={modelButton} title={[a.s.model_label,level(effort)].filter(Boolean).join(' · ')} className={'modelButton '+(a.popup==='effort'?'active':'')} onClick={()=>set({popup:a.popup==='effort'?'':'effort'})}><span className="clip">{modelName}</span><small>{level(effort)}</small></button>
+ {a.popup==='effort'&&<ToolbarPopup anchor={modelButton.current} className="pop effortCard" label={t('对话模型','Chat model')}>
+  <Effort a={a} chat/>
+  <button className="contextEntry" aria-label={contextLabel} onClick={showContext}>
+   <span className="grow">{contextLabel}</span><span>{usageLabel}</span><ChevronRight aria-hidden="true"/>
+  </button>
+ </ToolbarPopup>}
+ <button ref={modelButton} title={modelLabel} aria-expanded={a.popup==='effort'||a.popup==='meter'} aria-haspopup="dialog"
+  className={'modelButton '+(a.popup==='effort'||a.popup==='meter'?'active':'')}
+  onClick={()=>{if(!['effort','meter'].includes(a.popup)){info('context');set({popup:'effort'})}else set({popup:''})}}>
+  <span className="clip">{modelName}</span>{effortLabel&&<small>{effortLabel}</small>}<ChevronDown aria-hidden="true"/>
+ </button>
  </div>
  <div className="sendActions">
  {a.busy&&d.trim()&&!refs.length&&!/^\s*[/@$]/.test(d)&&<Icon i={Zap} label={t('立即纠偏','Steer now')} click={()=>sendNow('steer')}/>}
@@ -954,7 +976,8 @@ function Chat({a}){
   ?<Icon key="stop" i={Square} cls="send stop" label={t('停止','Stop')} click={()=>send('cancel_current_turn')}/>
   :<Icon key="send" i={ArrowUp} cls="send" label={t('发送','Send')} click={()=>sendNow()} disabled={!a.ready||!!processing||(!d.trim()&&!refs.length)}/> }
  </div>
- </div></div></div>
+ </div></div>
+ </div>
 }
 function Plan({a}){
  if(!a.steps?.length)return <div className="plan col">
@@ -1008,6 +1031,14 @@ function Trajectory({a}){
   ...(chosenRow.kind==='request'?[[t('供应商','Provider'),chosenRow.provider||'—'],[t('用途','Purpose'),chosenRow.purpose||'—'],[t('输入','Input'),num(chosenRow.input)],[t('输出','Output'),num(chosenRow.output_tokens)],[t('命中','Hit'),num(chosenRow.hit)],[t('未命中','Miss'),num(chosenRow.miss)],[t('命中率','Hit rate'),chosenRow.hit!=null&&chosenRow.miss!=null&&chosenRow.hit+chosenRow.miss?Math.round(100*chosenRow.hit/(chosenRow.hit+chosenRow.miss))+'%':'—']]:[]),
   ...(chosenRow.kind==='compaction'?[[t('压缩前','Before'),num(chosenRow.before)],[t('压缩后','After'),num(chosenRow.after)],[t('方式','Method'),chosenRow.method==='model'?t('模型摘要','Model summary'):t('本地精简','Local only')],[t('触发','Trigger'),chosenRow.automatic?t('自动','Automatic'):t('手动','Manual')],[t('摘要','Summary'),chosenRow.summary?t('有','Yes'):t('无','No')]]:[])
  ]:[]
+ if(data&&!rows.length&&!turnCount&&!usage.requests&&!data.chars)return <div className="trajectory">
+  <div className="paneEmpty">
+   <History/><h3>{t('还没有轨迹记录','No activity yet')}</h3>
+   <p>{t('在对话中发送任务后，可以在这里查看模型请求、工具调用和上下文压缩记录。','After you send a task, review model requests, tool calls and context compaction here.')}</p>
+   <div className="flex wrap"><button className="outline" onClick={()=>dock.open('chat')}><MessageSquare/>{t('打开对话','Open chat')}</button>
+    <button onClick={()=>info('trajectory')}><RefreshCw/>{t('刷新','Refresh')}</button></div>
+  </div>
+ </div>
  return <div className="trajectory">
   <header className="trajTop"><div className="grow"><b>{t('轨迹','Trajectory')}</b><small className="block">{data?t('近期请求、思考、工具与压缩记录','Recent model requests, thinking, tools and compaction'):t('正在读取轨迹…','Loading trajectory…')}</small></div>
    <button onClick={()=>info('trajectory')}><RefreshCw/>{t('刷新','Refresh')}</button></header>
@@ -1080,7 +1111,7 @@ function Environment({a}){
     return <div className="card environmentCard" key={choice+env.python}>
      <div className="flex wrap"><b>{env.active?t('应用内置','Bundled'):'Conda'}</b>
       <small className="grow">{env.version&&'Python '+env.version}{env.oggi&&' · oggi '+env.oggi}</small>
-      {selected?<small className="toolState">{t('使用中','In use')}</small>:<button className="outline" disabled={a.busy||!!env.error} onClick={()=>send('desktop_environment',{choice,python:env.python})}>{t('切换到此环境','Use this environment')}</button>}
+      {selected?<small className="toolState">{t('使用中','In use')}</small>:<button className="outline" disabled={a.busy||!!env.error&&env.error!=='Timeout'} onClick={()=>send('desktop_environment',{choice,python:env.python})}>{t('切换到此环境','Use this environment')}</button>}
      </div>
      {env.error?<p>{env.error==='Timeout'?t('检查超时','Timed out'):t('解释器检查失败','Interpreter check failed')}</p>:<>
       <div className="flex wrap envCounts"><span>{t('必需包','Required')} {group(env.packages,false)}</span><span>{t('可选包','Optional')} {group(env.packages,true)}</span><span>{t('可用工具','Tools')} {found.length}/{env.tools.length}</span></div>
@@ -1297,13 +1328,20 @@ function McpManager({a}){
  </div>
 }
 
-function Tools({a}){
- const tab=['catalog','skills','computer','mcp','environment'].includes(a.toolsTab)?a.toolsTab:'catalog'
+function Extensions({a}){
+ const tab=['skills','computer','mcp','environment'].includes(a.toolsTab)?a.toolsTab:'skills'
+ return <div className="col toolsHub">
+  <Tabs pairs={[['skills',t('技能','Skills')],['computer',t('电脑操作','Computer Use')],['mcp','MCP'],['environment',t('运行环境','Runtime')]]}
+   value={tab} change={k=>set({toolsTab:k,openSkills:k==='skills'})}/>
+  {tab==='computer'?<ComputerSettings a={a} t={t} pref={pref}/>:tab==='environment'?<Environment a={a}/>:tab==='skills'?<SkillLibrary a={a}/>:<McpManager a={a}/>}
+ </div>
+}
+function ToolLibrary({a}){
+ const host=ref<HTMLDivElement>(null)
  const empty={query:'',category:'',page:1}
  const [filter,Filter]=state(empty),[item,I]=state(null)
  effect(()=>{info('tool_status')},[])
- const scrollTop=()=>document.querySelector('.settingsbody')?.scrollTo(0,0)
- const changeTab=k=>{Filter(empty);I(null);scrollTop();set({toolsTab:k,openSkills:k==='skills',report:null})}
+ const scrollTop=()=>host.current?.scrollTo(0,0)
  const addToWorkflow=(item,args,title)=>{
   const key=store.sid,existing=store.boards[key],base=existing?.rows||store.design?.nodes||[]
   const node={id:'rust-'+crypto.randomUUID(),parents:base.slice(-1).map(x=>x.id),tool:item.name,args,title,detail:title,...(item.origin?{tbtools:item.origin}:{})}
@@ -1317,13 +1355,11 @@ function Tools({a}){
   if(i?.kind==='preview')return browse(a.cwd,async x=>set({text:await call('read',x)}))
   scrollTop();I(i);set({report:null})
  }
- return <div className="col toolsHub">
-  <Tabs pairs={[['catalog',t('工具','Tools')],['skills',t('技能','Skills')],['computer',t('电脑操作','Computer Use')],['mcp','MCP'],['environment',t('运行环境','Runtime')]]} value={tab} change={changeTab}/>
-  {tab==='computer'?<ComputerSettings a={a} t={t} pref={pref}/>:tab==='environment'?<Environment a={a}/>:tab==='skills'?<SkillLibrary a={a}/>:tab==='mcp'?<McpManager a={a}/>:
-   item?<ToolDetail a={a} item={item} checkEnvironment={()=>changeTab('environment')} back={()=>openItem(null)} addToWorkflow={addToWorkflow}/>:
+ return <div ref={host} className="scroll grow catalogPane"><div className="col toolsHub">
+  {item?<ToolDetail a={a} item={item} checkEnvironment={()=>{set({toolsTab:'environment'});nav('tools')}} back={()=>openItem(null)} addToWorkflow={addToWorkflow}/>:
    <ToolCatalog catalog={a.catalog} available={a.info.tool_status?.available} filter={filter}
      change={delta=>{Filter(prev=>({...prev,...delta}));scrollTop()}} open={openItem} t={t}/>}
- </div>
+ </div></div>
 }
 function Genomes({a}){
  const [family,F]=state(a.lastFamily||''),[chosen,C]=state([]),[q,Q]=state(''),[tab,T]=state(a.genTab||'online')
@@ -1431,6 +1467,7 @@ function checkNodes(rows){
  return rows
 }
 function Board({a}){
+ const [discussing,discuss]=state(false)
  const flow=useReactFlow(),nodesReady=useNodesInitialized(),preset=a.catalog[t('zh','en')],data=a.design||{}
  const [review,Review]=state(false),[focus,F]=state(null),[msg,M]=state(''),[tax,T]=state(false),[species,S]=state(''),[modules,U]=state(false),[positions,Z]=state({}),[lib,L]=state(false)
  function editStep(step){
@@ -1486,13 +1523,15 @@ function Board({a}){
  const end=ref(null)
  effect(()=>{end.current?.scrollIntoView({block:'nearest'})},[data.discussion,a.designBusy])
  function add(step){const live=new Set(rows.map(x=>x.id));const parents=step.parents.filter(id=>live.has(id));save([...rows.map(x=>x.id==='report'?{...x,parents:[...x.parents,step.id]}:x),{...step,parents:parents.length?parents:rows.filter(x=>x.id!=='report').slice(-1).map(x=>x.id)}])}
- return <div className="designer"><section className="discuss col">
- <div className="flex"><h3 className="grow">{t('研究问题','Research question')}</h3></div>
- <div className="scroll grow">{!data.discussion?.length&&<p className="muted">{t('描述研究问题，或在右侧添加工具和步骤。','Describe a question or add tools and steps on the right.')}</p>}
+ return <div className={'designer'+(discussing?' discussing':'')}>
+ {discussing&&<section className="discuss col">
+ <div className="flex"><h3 className="grow">{t('研究问题','Research question')}</h3>
+  <Icon i={X} label={t('收起讨论','Hide discussion')} click={()=>discuss(false)}/></div>
+ <div className="scroll">{!data.discussion?.length&&<p className="muted">{t('描述研究问题，或在画布中添加工具和步骤。','Describe a question or add steps on the canvas.')}</p>}
  {data.discussion?.map((x,i)=><div className={'msg '+x.role} key={i}><RichText text={x.text} language={a.prefs.language}/></div>)}
  {data.questions?.map(x=><p key={x} className="muted">{x}</p>)}{a.designBusy&&<small className="pulse">{t('正在整理流程…','Preparing steps…')}</small>}<div ref={end}/></div>
- <div className="composer"><textarea rows={2} value={msg} onChange={e=>M(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();sendDesign()}}} placeholder={t('例如，MADS-box 家族为何扩张？','Why did the MADS-box family expand?')}/><div className="flex"><small className="grow">{t('仅设计，不执行分析','Design only')}</small><Icon i={a.designBusy?Square:ArrowUp} cls="send" disabled={!a.designBusy&&!msg.trim()} label={t('发送','Send')} click={()=>a.designBusy?send('cancel_current_turn'):sendDesign()}/></div></div>
- </section>
+ <div className="composer"><textarea aria-label={t('研究问题','Research question')} rows={2} value={msg} onChange={e=>M(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();sendDesign()}}} placeholder={t('例如，MADS-box 家族为何扩张？','Why did the MADS-box family expand?')}/><div className="flex"><small className="grow">{t('仅设计，不执行分析','Design only')}</small><Icon i={a.designBusy?Square:ArrowUp} cls={a.designBusy?'send stop':'send'} disabled={!a.designBusy&&(!msg.trim()||a.busy)} label={a.designBusy?t('停止','Stop'):t('发送','Send')} click={()=>a.designBusy?send('cancel_current_turn'):sendDesign()}/></div></div>
+ </section>}
  <section className="preview col">
  {review&&<section className="workflowReview col">
  <div className="flex"><button onClick={()=>Review(false)}><ChevronLeft/>{t('返回编辑','Back to canvas')}</button><span className="grow"/><small>{rows.length} {t('个步骤','steps')}</small></div>
@@ -1512,7 +1551,9 @@ function Board({a}){
  <small>{t("AI 会核对文件和工具，生成工作流草案。","AI will check inputs and tools and prepare a draft workflow.")}</small>
  <div className="flex end"><button onClick={async()=>err(t("已保存至 ","Saved to ")+await call("export",{version:1,name:board?.name||"",nodes:rows}))}><Download/>{t("导出","Export")}</button>
  <button className="primary" disabled={a.designBusy||a.busy||!a.ready} onClick={()=>ask('/workflow '+t('核对工作区文件，准备工作流并列出缺少的信息。','Check workspace files, prepare the workflow and identify missing information.')+'\n'+JSON.stringify({...data,discussion:undefined,reply:undefined,nodes:rows}))}>{t("让 AI 生成计划","Generate plan with AI")}<ArrowRight/></button></div></section>}
- <div className="flex wrap previewHead"><h3 className="grow clip" title={board?.name}>{board?.name||t('流程预览','Workflow preview')}</h3>
+ <div className="flex wrap previewHead">
+ {!discussing&&<button className="discussOpen" aria-expanded={false} onClick={()=>discuss(true)}><MessageSquare/>{a.designBusy?t('正在设计…','Designing…'):t('讨论流程','Discuss')}</button>}
+ <h3 className="grow clip" title={board?.name}>{board?.name||t('流程预览','Workflow preview')}</h3>
  <button onClick={()=>L(!lib)}><Workflow/>{t('工作流库','Library')}</button><button onClick={()=>{T(!tax);U(false);S((data.species||[]).join(', '))}}>{t('物种','Species')}{data.species?.length?' · '+data.species.length:''}<ChevronDown/></button>
  <button onClick={()=>{U(!modules);T(false)}}>{t('模块','Modules')}<ChevronDown/></button>
  {focus&&<button onClick={()=>dock.open('parameters')}><SlidersHorizontal/>{t('编辑参数','Edit parameters')}</button>}
@@ -1588,6 +1629,7 @@ function views(){
   sessions:a=><Sidebar a={a}/>,chat:a=><Chat a={a}/>,trajectory:a=><Trajectory a={a}/>,
   plan:a=><Plan a={a}/>,parameters:()=> <Parameters/>,
   workflow:a=><div className="auto col"><ReactFlowProvider><Board key={a.sid+String(a.boardKey)} a={a}/></ReactFlowProvider></div>,
+  catalog:a=><ToolLibrary a={a}/>,
   scheduled:a=><div className="auto col"><Scheduled a={a}/></div>,
   research:a=><div className="auto col"><ResearchProgress a={a} t={t} info={info} browse={browse} changeView={v=>set({researchViewMode:v})}
     jump={id=>id===a.sid?set({page:'chat'}):openChat(a.cwd,id)}
@@ -1609,10 +1651,10 @@ function App(){
   e.preventDefault();return
  }
  if(store.researchChat||store.picker||store.text||store.panel||store.search)return
- const cmd={chat:()=>openChat(),search:()=>set({search:true,searchDoc:e.target.ownerDocument}),settings:()=>nav('general'),sidebar:()=>dock.toggle('left'),panel:()=>dock.toggle('bottom'),auxiliary:()=>dock.toggle('right'),folder:()=>browse(store.cwd,p=>openChat(p),'folder'),terminal:()=>{const zone=dock.zoneOf('terminal');if(e.target.closest?.('.xterm')&&zone&&zone!=='center')dock.toggle(zone);else dock.open('terminal')}}
+ const cmd={chat:()=>openChat(),search:()=>set({search:true,searchDoc:e.target.ownerDocument}),settings:()=>nav('general'),sidebar:()=>togglePane(dock,'left'),panel:()=>togglePane(dock,'bottom'),auxiliary:()=>togglePane(dock,'right'),folder:()=>browse(store.cwd,p=>openChat(p),'folder'),terminal:()=>{const zone=dock.zoneOf('terminal');if(e.target.closest?.('.xterm')&&zone&&zone!=='center')togglePane(dock,zone);else dock.open('terminal')}}
  if(cmd[id]){e.preventDefault();cmd[id]()}
  }
- const click=e=>{if(!e.target.closest('.toolbarPopup,.toolbar')&&store.popup)set({popup:''});if(!e.target.closest('.project,.thread')&&store.menu)set({menu:''})}
+ const click=e=>{if(!e.target.closest('.toolbarPopup,.toolbar')&&store.popup)set({popup:''});if(!e.target.closest('.project,.threadGroup')&&store.menu)set({menu:''})}
  const remember=e=>{if(e.target?.ownerDocument)interactionDoc=e.target.ownerDocument}
  const rejectOutside=e=>{
   if(!e.defaultPrevented&&acceptsPaths(e.dataTransfer)){
@@ -1654,7 +1696,7 @@ function App(){
  dock.registry=views()
  return <div inert={a.switching||undefined} aria-busy={!!a.switching} className={'shell workbench '+theme+(mac?'mac':'')} style={{fontSize:(a.prefs.size||14)+'px'}}>
  {a.contextMenu&&createPortal(<ContextMenu menu={a.contextMenu}/>,a.contextMenu.doc.querySelector('.shell')||a.contextMenu.doc.body)}
- <Workbench {...{a,dock,showMenu,t,theme}} bind={(...args)=>bindDocument(...args)} search={e=>set({search:true,searchDoc:e.currentTarget.ownerDocument})} reconnect={()=>call('start')}/>
+ <Workbench {...{a,dock,showMenu,t,theme}} bind={(...args)=>bindDocument(...args)} chooseProject={()=>browse(a.cwd,path=>openChat(path),'folder')} search={e=>set({search:true,searchDoc:e.currentTarget.ownerDocument})} reconnect={()=>call('start')}/>
  {a.researchChat&&a.researchChat===a.sid&&<Modal cls="researchModal" close={()=>set({researchChat:null})}>
   <ResearchPanel a={a} close={()=>set({researchChat:null})}/></Modal>}
  {a.panel==='computer'?<Modal close={()=>nav('')} cls="workspaceModal chatManager">
@@ -1664,7 +1706,7 @@ function App(){
   <div className="flex"><h2 className="grow">{a.panel==='changes'?t('本会话的文件改动','File changes in this chat'):t('任务与草稿','Tasks and drafts')}</h2><Icon i={X} label={t('关闭','Close')} click={()=>nav('')}/></div>
   {a.panel==='changes'?<TurnChanges key={a.sid} a={a} t={t} send={send}/>:<TaskInbox a={a} t={t} visit={visitTask} discard={discard}/>}
  </Modal>:a.panel==='goals'?<Modal close={()=>nav('')} cls="workspaceModal goalModal">
-  <div className="flex"><Target/><h2>{t('目标模式','Goal mode')}</h2><span className="grow clip muted" title={a.cwd}>{file(a.cwd)}</span><Icon i={X} label={t('关闭','Close')} click={()=>nav('')}/></div>
+  <div className="flex"><GoalIcon/><h2>{t('目标模式','Goal mode')}</h2><span className="grow clip muted" title={a.cwd}>{file(a.cwd)}</span><Icon i={X} label={t('关闭','Close')} click={()=>nav('')}/></div>
   <ProjectGoals key={a.cwd} a={a} t={t} send={send} modelPicker={<Effort a={a} chat/>}/>
  </Modal>:a.panel&&a.panel!=='workspace'&&<SettingsPanel a={a}/>}{a.panel==='workspace'&&<WorkspaceModal a={a}/>}{a.search&&createPortal(<Finder a={a}/>,a.searchDoc?.defaultView&&!a.searchDoc.defaultView.closed?a.searchDoc.querySelector('.shell'):document.querySelector('.shell'))}{a.picker&&<Picker key={a.picker.id} a={a}/>}
  {a.text!=null&&<Modal cls="finder" close={()=>set({text:null})}><div className="flex"><b className="grow">{a.text.title}</b><button onClick={()=>set({text:null})}>{t('关闭','Close')}</button></div>{a.text.image?<img className="imagePreview" src={a.text.image} alt={a.text.title}/>:typeof a.text==='string'?<pre className="scroll">{a.text}</pre>:<div className="scroll msg paperView"><RichText text={a.text.markdown} language={a.prefs.language}/></div>}</Modal>}
@@ -1679,9 +1721,9 @@ function FontSize({a}){
   const n=/^\d+$/.test(v)?Math.min(24,Math.max(11,Number(v))):size
   V(String(n));pref({size:n})
  }
- return <div className="flex pixels"><button onClick={()=>apply(String(size-1))}>−</button>
+ return <div className="flex pixels"><button aria-label={t("减小字号","Decrease font size")} onClick={()=>apply(String(size-1))}>−</button>
  <input type="number" min={11} max={24} step={1} aria-label={t("字体大小","Font size")} value={value} onChange={e=>{const v=e.target.value;V(v);if(/^\d+$/.test(v)&&+v>=11&&+v<=24)pref({size:+v})}} onBlur={()=>apply(value)} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur()}}/><small>px</small>
- <button onClick={()=>apply(String(size+1))}>+</button><Icon i={RotateCcw} label={t("恢复默认","Reset")} click={()=>apply("14")}/></div>
+ <button aria-label={t("增大字号","Increase font size")} onClick={()=>apply(String(size+1))}>+</button><Icon i={RotateCcw} label={t("恢复默认","Reset")} click={()=>apply("14")}/></div>
 }
 const sections=[['general',Settings2,'通用','General'],['models',Server,'模型与账户','Models & accounts'],['usage',ChartColumn,'用量统计','Usage'],['instructions',FileText,'项目指令','Instructions'],['tools',Workflow,'工具与扩展','Tools & extensions'],['genomes',Database,'基因组库','Genome library'],['agents',Users,'多智能体','Agents'],['keys',Command,'快捷键','Shortcuts']]
 function InstructionEditor({a}){
@@ -1711,7 +1753,7 @@ function WorkspaceModal({a}){
  return <Modal close={()=>nav('')} cls="workspaceModal"><div className="col">
   <div className="flex"><h2 className="grow">{t('工作区','Workspace')}</h2><Icon i={X} label={t('关闭','Close')} click={()=>nav('')}/></div>
   <div className="card flex"><Folder/><span className="grow break">{a.cwd}</span><button onClick={()=>browse(a.cwd,path=>openChat(path),'folder')}><FolderOpen/>{t('打开其他文件夹','Open folder')}</button></div>
-  <div className="flex wrap wsActions"><button onClick={()=>nav('goals')}><Target/>{t('目标模式','Goal mode')}</button><button onClick={()=>{nav('');dock.open('files')}}><File/>{t('文件','Files')}</button>{['shell','tui'].map(mode=><button key={mode} onClick={()=>openTerminal(mode)}><TerminalIcon/>{mode==='shell'?t('新建终端','New terminal'):t('启动 oggi agents','Start oggi agents')}</button>)}<button onClick={()=>(nav(''),dock.open('plan'))}><AlignLeft/>{t('分析计划','Plan')}</button></div>
+  <div className="flex wrap wsActions"><button onClick={()=>nav('goals')}><GoalIcon/>{t('目标模式','Goal mode')}</button><button onClick={()=>{nav('');dock.open('files')}}><File/>{t('文件','Files')}</button>{['shell','tui'].map(mode=><button key={mode} onClick={()=>openTerminal(mode)}><TerminalIcon/>{mode==='shell'?t('新建终端','New terminal'):t('启动 oggi agents','Start oggi agents')}</button>)}<button onClick={()=>(nav(''),dock.open('plan'))}><AlignLeft/>{t('分析计划','Plan')}</button></div>
   <button className="selfStart" onClick={()=>{nav('');dock.open('git')}}><GitBranch/>{t('版本控制','Git')}</button>
  </div></Modal>
 }
@@ -1723,16 +1765,24 @@ function SettingsPanel({a}){
   if(['models','agents'].includes(k))send('desktop_profiles')
  },[k])
  const row=(name,sub,body)=><div className="flex row"><div className="grow">{name}{sub&&<small className="block">{sub}</small>}</div>{body}</div>
- const sw=(key,name,sub)=>row(name,sub,<input className="switch" type="checkbox" checked={key==='auto_title'?!!a.prefs[key]:a.prefs[key]!==false} onChange={e=>{pref({[key]:e.target.checked});if(key==='suggestions')send('desktop_suggestions',{enabled:e.target.checked});if(key==='auto_title')send('desktop_auto_title',{enabled:e.target.checked})}}/>)
+ const sw=(key,name,sub)=>row(name,sub,<input className="switch" type="checkbox" aria-label={name} checked={key==='auto_title'?!!a.prefs[key]:a.prefs[key]!==false} onChange={e=>{pref({[key]:e.target.checked});if(key==='suggestions')send('desktop_suggestions',{enabled:e.target.checked});if(key==='auto_title')send('desktop_auto_title',{enabled:e.target.checked})}}/>)
  const sec=sections.find(s=>s[0]===k)
  return <Modal close={close} cls="settings"><div className="settingsnav scroll"><h2>{t('设置','Settings')}</h2>{sections.map(([key,I,zh,en]:any)=><button key={key} onClick={()=>{connectionView("list");nav(key)}} className={key===k?'active':''}><I/>{t(zh,en)}</button>)}</div>
  <section className="grow col"><div className="flex"><Icon i={ChevronLeft} label={t('返回','Back')} click={()=>k==='models'&&providerView!=='list'?connectionView('list'):k==='general'?close():nav('general')}/><h2 className="grow">{sec?t(sec[2],sec[3]):''}</h2>{k==='usage'&&<Icon i={RefreshCw} label={t('刷新','Refresh')} click={()=>set({reloadUsage:Date.now()})}/>}<Icon i={X} label={t('关闭','Close')} click={close}/></div><div className="settingsbody scroll" key={k}>
  {k==='general'&&<>
  <h3>{t('外观','Appearance')}</h3><div className="card">{row(t('外观','Theme'),t('选择应用的明暗外观','Choose a color scheme'),<Tabs pairs={[[false,<><Sun/>{t('浅色','Light')}</>],[true,<><Moon/>{t('深色','Dark')}</>],['auto',<><Monitor/>{t('跟随系统','System')}</>]]} value={a.prefs.dark??'auto'} change={dark=>pref({dark})}/>)}
  {row(t('语言','Language'),t('选择界面显示语言','Choose the interface language'),<Tabs pairs={[['en',t('英文','English')],['zh',t('简体中文','Simplified Chinese')]]} value={a.prefs.language||'zh'} change={language=>pref({language})}/>)}
- {sw('motion',t('界面动画','Interface animations'),t('展开文件夹和操作控件时使用过渡动画','Animate folders and controls'))}
+ {sw('motion',t('界面动画','Interface animations'),t('为项目、会话、分栏和弹窗添加过渡动画','Animate projects, chats, panes and dialogs'))}
  {row(t('字体大小','Font size'),'11–24 px',<FontSize a={a}/>)}</div>
- <h3>{t('对话','Conversation')}</h3><div className="card">{sw('typing',t('逐字显示回答','Stream text'),'')}{sw('suggestions',t('下一步建议','Next steps'),t('根据近期对话提供可编辑的建议，不自动发送。','Use recent conversation to suggest drafts. Nothing is sent automatically.'))}{sw('auto_title',t('AI 自动命名','AI chat titles'),t('使用当前模型读取近期对话。手动命名的标题会保留。','Uses recent messages with the current model. Manual titles are preserved.'))}<Effort a={a}/></div>
+ <h3>{t('对话','Conversation')}</h3><div className="card">
+ {row(t('思考与工具调用','Reasoning and tools'),
+  {compact:t('只显示进度和耗时。','Show progress and elapsed time.'),standard:t('实时预览一行思考内容，完成后收起。','Preview one line while thinking, then collapse.'),detailed:t('展开思考内容和工具输出。','Expand reasoning and tool output.')}[activityMode(a.prefs.activityMode)],
+  <select aria-label={t('思考与工具调用','Reasoning and tools')} className="activityMode" value={activityMode(a.prefs.activityMode)} onChange={e=>pref({activityMode:e.target.value})}>
+   <option value="compact">{t('精简','Compact')}</option>
+   <option value="standard">{t('标准','Standard')}</option>
+   <option value="detailed">{t('详细','Detailed')}</option>
+  </select>)}
+ {sw('typing',t('逐字显示回答','Stream text'),'')}{sw('suggestions',t('下一步建议','Next steps'),t('根据近期对话提供可编辑的建议，不自动发送。','Use recent conversation to suggest drafts. Nothing is sent automatically.'))}{sw('auto_title',t('AI 自动命名','AI chat titles'),t('使用当前模型读取近期对话。手动命名的标题会保留。','Uses recent messages with the current model. Manual titles are preserved.'))}<Effort a={a}/></div>
  <h3>{t('任务进行时的新消息','New messages during a task')}</h3>
  <div className="card deliverySettings">
   {row(t('普通对话','Chat'),t('当前回复完成后处理新消息。','Process new messages after the current reply.'),
@@ -1749,7 +1799,7 @@ function SettingsPanel({a}){
  </div>
  <ExecutionSettings key={JSON.stringify([a.cwd,a.sid])} a={a} t={t} send={send}/>
  <small>oggi　3.3.0</small></>}
- {k==='usage'&&<Usage a={a}/>}{k==='models'&&<Connections a={a} t={t} send={send} pref={pref} nav={nav} changeView={connectionView} screen={providerView}/>}{k==='tools'&&<Tools a={a}/>}
+ {k==='usage'&&<Usage a={a}/>}{k==='models'&&<Connections a={a} t={t} send={send} pref={pref} nav={nav} changeView={connectionView} screen={providerView}/>}{k==='tools'&&<Extensions a={a}/>}
  {k==='genomes'&&<Genomes a={a}/>}
  {k==='instructions'&&<InstructionEditor a={a}/>}
  {k==='agents'&&<RuntimeSettings key={JSON.stringify([a.cwd,a.sid])} a={a} t={t} send={send} multi={<Agents a={a}/>}/>}

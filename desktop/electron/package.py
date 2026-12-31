@@ -43,6 +43,29 @@ def stage_frontend(platform,res):
             subprocess.run(["codesign","--force","--sign","-","--timestamp=none",dest/native/binary],check=True)
     copy(HERE/"node_modules/flexlayout-react/LICENSE",res/"Licenses/FlexLayout-LICENSE")
 
+LEGACY_ADAPTERS = ("PluginHost.java", "tbtools_plugins.py", "tbtools.py")
+
+
+def stage_sources(site):
+    """The app and its CLI use the same Python package, including new modules."""
+    package = site/"oggi"
+    # Copy source files only. Preserve staged native libraries, avoid collecting
+    # local build products and unrelated untracked workspace data.
+    paths = subprocess.check_output(["git","ls-files","-z","oggi"],cwd=ROOT).decode().split("\0")
+    for name in paths:
+        if not name or not (ROOT/name).is_file():
+            continue
+        if Path(name).parent == Path("oggi/plugins") and Path(name).name in LEGACY_ADAPTERS:
+            continue
+        copy(ROOT/name,site/name)
+    if not (package/"agents/entrypoints/study.py").is_file():
+        raise RuntimeError("Incomplete desktop sources: missing research CLI entry point")
+    for name in LEGACY_ADAPTERS:
+        (package/"plugins"/name).unlink(missing_ok=True)
+    for name in ("__main__.py","app.py","canvas.py","design.py","panels.py","widgets.py","mark.png"):
+        (package/"desktop"/name).unlink(missing_ok=True)
+
+
 def stage(platform,source,bundle):
     if platform=="mac":
         contents=bundle/"Contents"
@@ -75,23 +98,7 @@ def stage(platform,source,bundle):
         site=runtime/("Lib" if win else "lib/python3.11")/"site-packages"
     stage_frontend(platform,res)
     if platform=="mac":stage_computer_use(res)
-    # Keep desktop CLI, workflow and plugin browser on the same native tools.
-    for name in ("PluginHost.java", "tbtools_plugins.py", "tbtools.py"):
-        (site/"oggi/plugins"/name).unlink(missing_ok=True)
-    for f in ["plugins/native_reports.py","plugins/native_inventory.py","plugins/rust_suite.py","plugins/rust_tables.py",
-              "plugins/tbtools_map.py","plugins/tbtools_map.tsv","plugins/tbtools_nonpro.tsv","plugins/utilities.py",
-              "agents/tools/categories.py","agents/tools/registry.py","agents/tools/file_arguments.py",
-              "agents/analysis_dag/plan.py","agents/analysis_dag/readiness.py",
-              "agents/tools/workspace_tools.py","agents/tools/computer_use.py","agents/agents/chat_input.py","agents/research/visual.py", "agents/agents/tool_batch.py", "agents/execution/automatic.py",
-              "agents/execution/executor.py", "agents/llm/pi_adapter.mjs", "cli.py","agents/agents/environment.py","plugins/skills.py","plugins/skill_actions.py","plugins/mcp_config.py","agents/research/command.py","agents/research/cycle.py","agents/research/pipeline.py","agents/research/desktop.py","agents/research/publication.py","agents/research/questions.py","agents/research/scoping.py","agents/llm/model_selection.py","agents/llm/settings.py","agents/llm/chatgpt.py","agents/llm/codex_cli.py","agents/llm/provider.py","agents/llm/policy.py","agents/llm/deltas.py","agents/llm/actions.py","agents/llm/http_worker.py","agents/llm/antigravity.py","agents/llm/desktop_profiles.py","agents/agents/conversation.py","agents/agents/checkpoint.py","agents/agents/subagents.py","agents/tui_bridge.py","agents/agents/planner.py","agents/agents/file_search.py","agents/agents/table_inspect.py","agents/agents/desktop_info.py","agents/llm/context.py","agents/agents/link.py","agents/agents/desktop_workflow.py"]:
-        copy(ROOT/"oggi"/f,site/"oggi"/f)
-    for path in sorted((ROOT/"oggi/agents/runtime").glob("*.py")):
-        copy(path,site/"oggi/agents/runtime"/path.name)
-    desk=site/"oggi/desktop"
-    for name in ["__main__.py","app.py","canvas.py","design.py","panels.py","widgets.py","mark.png"]:
-        (desk/name).unlink(missing_ok=True)
-    for name in ["__init__.py","extras.py","presets.py"]:
-        copy(ROOT/"oggi/desktop"/name,desk/name)
+    stage_sources(site)
     for pattern in ("lib/tcl8*","lib/tk8*","lib/tcl9*","lib/tk9*","lib/libtk*.dylib","lib/libtcl*.dylib","lib/python3.11/tkinter","lib/python3.11/lib-dynload/_tkinter*","Lib/tkinter","DLLs/_tkinter.pyd","DLLs/tk*.dll","DLLs/tcl*.dll","tcl"):
         for path in runtime.glob(pattern):
             if path.is_dir() and not path.is_symlink():shutil.rmtree(path)

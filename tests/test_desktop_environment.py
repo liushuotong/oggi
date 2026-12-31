@@ -40,6 +40,26 @@ class DesktopEnvironment(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
 
+    def test_conda_adapters_match_selected_cli_and_disappear_on_reset(self):
+        from oggi.agents.agents import desktop_info
+        from oggi.agents.analysis_dag.plan import step, validate
+        legacy = {"tbtools-heatmap","tbtools-plugin"}
+        native = {k:v for k,v in oggi.NATIVE_PARSERS.items() if k not in legacy}
+        with patch.dict(oggi.NATIVE_PARSERS, native, clear=True), patch.object(
+            diagnostics, "_inspect", return_value={"error":"","oggi":"3.3.0","commands":sorted(legacy)}
+        ):
+            self.assertTrue(legacy.isdisjoint(registry.names()))
+            environment.apply(self.session, "conda")
+            info = desktop_info.query(self.session, "tool_status")
+            self.assertEqual({t["name"] for t in info["adapters"]}, legacy)
+            args=["--plugin","demo","--input","a.tsv","-o","b.tsv"]
+            self.assertEqual(validate([step("tbtools-plugin", args)])[0]["outputs"],["b.tsv"])
+            self.assertEqual(registry.command("tbtools-plugin", args)[0], str(self.python))
+            self.assertTrue(legacy.issubset(registry.names()))
+            environment.apply(self.session, "bundled")
+            self.assertTrue(legacy.isdisjoint(registry.names()))
+            self.assertFalse(desktop_info.query(self.session, "tool_status")["adapters"])
+
     def test_explicit_selection_and_reset_preserve_draft_and_workspace(self):
         before = dict(os.environ)
         s = self.session

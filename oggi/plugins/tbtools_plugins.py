@@ -200,12 +200,10 @@ def description():
 
 
 def add_parser(sp):
-    p = sp.add_parser("tbtools-plugin", help="Run a local TBtools plugin without a window")
-    p.add_argument("--plugin", required=True, help="Exact installed name or TableTools operation")
-    p.add_argument("--input", required=True, action="append", help="Workspace file, repeat in argument order")
-    p.add_argument("-o", "--output", required=True, help="New workspace output file")
-    p.set_defaults(func=run)
-    return p
+    from oggi.cli import plugin_parser
+    parser = plugin_parser(sp)
+    parser.set_defaults(func=run)
+    return parser
 
 
 def prepare(args, workspace):

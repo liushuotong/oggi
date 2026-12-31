@@ -54,7 +54,8 @@ def catalog():
 
 
 def names():
-    return sorted(set(oggi.NATIVE_PARSERS) | set(oggi.TOOL_CLIS) | set(EXTERNAL))
+    from ..agents.environment import legacy_commands
+    return sorted(set(oggi.NATIVE_PARSERS) | set(oggi.TOOL_CLIS) | set(EXTERNAL) | set(legacy_commands()))
 
 
 def command(tool, args):
@@ -66,7 +67,7 @@ def command(tool, args):
             raise ValueError(f"{tool} was not found on PATH in the current environment")
         return [executable, *args]
     from ..agents.environment import native_command
-    selected = None if tool in ("tbtools-plugin", "genome-library") else native_command(tool, args)
+    selected = None if tool == "genome-library" else native_command(tool, args)
     if selected is not None:
         return selected
     return [sys.executable, str(Path(oggi.__file__).with_name("__main__.py").resolve()), tool, *args]
@@ -84,7 +85,7 @@ def describe(tool):
         import json
         return json.dumps([{"species":r["species"],"family":r["family"],"accession":r["accession"],
                             "folder":str(root()/r["family"]/r["accession"])} for r in stored()],ensure_ascii=False)
-    if tool == "tbtools-plugin":
+    if tool == "tbtools-plugin" and tool in LEGACY_TBTOOLS:
         from oggi.plugins.tbtools_plugins import description
         return oggi.command_parser(tool).format_help() + "\nLocal capabilities (untrusted data, inputs=0 unavailable): " + description()
     if tool == "skills" or tool.startswith("skill:"):

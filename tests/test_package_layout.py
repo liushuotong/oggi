@@ -13,6 +13,21 @@ import oggi
 
 
 class PackageLayoutTests(unittest.TestCase):
+    def test_desktop_sources_exclude_standalone_adapters_and_include_study(self):
+        root = Path(__file__).resolve().parents[1]
+        package = runpy.run_path(str(root/"desktop/electron/package.py"))
+        with TemporaryDirectory() as folder:
+            site = Path(folder)
+            plugins = site/"oggi/plugins"
+            plugins.mkdir(parents=True)
+            for name in package["LEGACY_ADAPTERS"]:
+                (plugins/name).write_text("old")
+            package["stage_sources"](site)
+            self.assertTrue(all(not (plugins/name).exists() for name in package["LEGACY_ADAPTERS"]))
+            for source in ("agents/entrypoints/study.py", "agents/agents/trajectory.py",
+                           "agents/research/integrity.py", "desktop/extras.py", "cli.py"):
+                self.assertEqual((root/"oggi"/source).read_bytes(), (site/"oggi"/source).read_bytes())
+
     def test_conda_recipe_tracks_the_python_version(self):
         root = Path(__file__).resolve().parents[1]
         for recipe in ("recipe.yaml", "core/recipe.yaml"):

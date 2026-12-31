@@ -268,7 +268,8 @@ def main():
                         from .research.desktop import handle as research_task
                         request=tasks["research"]
                         if request.get("action")=="auto":
-                            cycle.handle(session,message,request)
+                            if not cycle.handle(session,message,request):
+                                raise ValueError("未找到对应研究，请刷新研究记录。")
                         elif request.get("action")=="approve_draft":
                             cycle.approve_draft(session,request,message)
                         else:
@@ -280,6 +281,13 @@ def main():
                         panel_question(session,tasks)
                     else:
                         investigations(session,tasks)
+                elif not gui and message.strip().split(maxsplit=1)[:1] in (["/research"], ["/discover"]):
+                    from .research import cycle as studies
+                    if message.strip() in ("/research", "/discover"):
+                        session.notice("Use /research --plan TASK, /research TASK or /discover TOPIC.")
+                    elif not studies.handle(session,message,{"plan_only":session.plan_mode or not allow_run}):
+                        session.notice("No matching study in this conversation.")
+                    multi=True
                 elif gui and cycle.intent(message,session.history) and cycle.handle(session,message,{}):
                     multi=True
                 elif gui and message.strip().lower() in ("/provider codex","/login codex"):

@@ -126,28 +126,45 @@ def metrics(context):
 def render_draft(answer, context):
     table = metrics(context)
     used = set()
+    template = {}
+    expected = []
 
     def replace(match):
         key = match[1]
         require(key in table, "Unknown evidence placeholder")
+        if context.get("validation", {}).get("metric") == "accuracy":
+            require(not re.match(r"\s*(?:[%％‰]|percent\b)", match.string[match.end():], re.I),
+                    "Accuracy evidence is recorded as a fraction")
         used.add(key)
-        return format(table[key], ".6g")
+        value = format(table[key], ".6g")
+        expected.append(value)
+        return value
 
     for field in ("report", "limitations"):
+        expected.clear()
         text = answer.get(field)
         require(isinstance(text, str) and text.strip(), "Missing draft text")
+        template[field] = text
         remainder = re.sub(r"\[\[([^\[\]]+)\]\]", "", text)
         require(
-            not re.search(r"(?<!\w)\d", remainder)
+            not re.search(r"\d", remainder)
             and "[[" not in remainder
             and "]]" not in remainder,
             "Draft numbers must reference recorded metrics",
         )
-        answer[field] = re.sub(r"\[\[([^\[\]]+)\]\]", replace, text)
+        rendered = re.sub(r"\[\[([^\[\]]+)\]\]", replace, text)
+        # Adjacent placeholders and a stray minus sign can change a number
+        # without adding any digits to the template itself.
+        numbers = re.findall(r"[+−-]?(?:\d*\.\d+|\d+)(?:[eE][+-]?\d+)?", rendered)
+        require(numbers == expected, "Rendered numbers disagree with recorded metrics")
+        answer[field] = rendered
     require(
         {"validation.winner_mean", "validation.baseline_mean"} <= used,
         "Missing primary measurements",
     )
+    # Retain the exact mapping so a fresh audit can render the two fields
+    # from the original observations and compare every value in place.
+    answer["_metric_template"] = template
     return sorted(used)
 
 

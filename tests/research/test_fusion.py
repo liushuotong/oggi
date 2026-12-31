@@ -187,7 +187,10 @@ def test_bind_draft_uses_frozen_values_and_rejects_free_numbers():
     assert "n = 20" in answer["report"] and "-0.1 to 0.6" in answer["report"]
     assert "-0.05" in answer["report"] and "-0.01" in answer["report"]
     assert "[[" not in answer["report"]
-    for invalid in ("We saw 99% accuracy.", "[[missing.metric]]"):
+    for invalid in ("We saw 99% accuracy.", "[[missing.metric]]",
+                    "[[validation.winner_mean]][[validation.baseline_mean]]",
+                    "-[[validation.winner_mean]] versus [[validation.baseline_mean]]",
+                    "[[validation.winner_mean]]% versus [[validation.baseline_mean]]"):
         with pytest.raises(ValueError):
             fusion.bind_draft(dict(report=invalid, limitations="small sample"), data)
 

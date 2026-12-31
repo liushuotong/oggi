@@ -224,10 +224,8 @@ def run(args):
         if getattr(args, key, None):
             setattr(args, key, str(Path(getattr(args, key)).resolve()))
     if args.method == 'mcl':
-        args.method = 'weighted-mcl' if args.tree or args.collinear_pairs or args.constraints else 'similarity-mcl'
         if args.seq:
             args.similarity, args.input = args.input, args.seq
-        print('legacy mcl mapped to ' + args.method + '; output is now a report directory')
     elif args.seq:
         raise ValueError('--seq is a legacy mcl option; use target FASTA as -i')
     for key in ('input', 'output', 'gene_map', 'proteomes', 'orthofinder_results', 'tree', 'gene_tree',
@@ -248,14 +246,12 @@ def run(args):
     from .metric_reports import load_inputs
     load_inputs(list(seqs), getattr(args, 'evaluation_features', None), getattr(args, 'evaluation_graph', None))
     assemblies = mapping(args.gene_map, seqs)
-    constraints, conflicts = read_constraints(args.constraints, seqs, args.target, args.constraints_target)
-    retained = []
-    for r in constraints:
-        if r['role'] == 'evaluation' and r['source'] in args.construction_source:
-            conflicts.append(dict(r, reason='declared graph construction source; excluded from evaluation'))
-        else:
-            retained.append(r)
-    constraints = retained
+    constraints, conflicts = read_constraints(args.constraints, seqs, args.target, args.constraints_target,
+                                              construction_sources=args.construction_source)
+    if args.method == 'mcl':
+        weighted = args.tree or args.collinear_pairs or any(r['role'] == 'construction' for r in constraints)
+        args.method = 'weighted-mcl' if weighted else 'similarity-mcl'
+        print('legacy mcl mapped to ' + args.method + '; output is now a report directory')
     out = Path(args.output)
     hashes = input_hashes(args)
     if any(out == Path(p) or out in Path(p).parents for p in hashes):

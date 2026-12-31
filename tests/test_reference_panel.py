@@ -13,6 +13,16 @@ from oggi.plugins.paper_tables import Tables, compare
 
 
 class FamilyEvidenceTests(TestCase):
+    def test_jats_footnotes_do_not_change_identifiers(self):
+        from oggi.plugins.paper_tables import jats_tables
+        raw = (b'<article><front><article-meta><article-id pub-id-type="doi">10.1234/panel</article-id>'
+               b'</article-meta></front><body><table-wrap><table><tr><th>ID</th><th>Name</th></tr>'
+               b'<tr><td>AT1G01010<xref ref-type="table-fn" rid="f1"><sup>a</sup></xref></td>'
+               b'<td>A<xref ref-type="fn">b</xref>B<xref ref-type="gene">C</xref></td></tr>'
+               b'</table></table-wrap></body></article>')
+        result = jats_tables(raw, "10.1234/panel", "PMC001", "fixture")
+        self.assertEqual(result["tables"][0]["rows"], [["AT1G01010", "ABC"]])
+
     def test_jats_tables_check_the_article_doi_and_expand_rows(self):
         from oggi.plugins.paper_tables import jats_tables, table_preview
         raw = (b'<article><front><article-meta><article-id pub-id-type="doi">10.1234/panel</article-id>'

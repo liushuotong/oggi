@@ -292,7 +292,7 @@ class PipelineRuntimeTests(unittest.TestCase):
         self.s.steps=[]
         def run():
             cycle.handle(self.s,"/research Example", {"workflow_id":workflow})
-        with patch.object(cycle.Cycle,"run",return_value=("completed","ok")) as study:
+        with patch.object(cycle.desktop,"_ask",side_effect=[PROPOSAL,"Draft",ACCEPT]) as study:
             self.s.plan_mode=True
             run()
             self.s.plan_mode=False
@@ -306,7 +306,7 @@ class PipelineRuntimeTests(unittest.TestCase):
             self.assertEqual([k for k,v in self.events].count("research_plan_draft"),3)
             self.s.permission_policy.set_options({"auto_execute":True})
             run()
-            study.assert_called_once()
+            self.assertEqual(study.call_count,3)
             self.assertEqual([k for k,v in self.events].count("research_plan_draft"),3)
             self.assertTrue((self.root/"counts.tsv").is_file())
             self.assertEqual(cycle.history(self.root)[0]["state"],"completed")
@@ -326,15 +326,208 @@ class PipelineRuntimeTests(unittest.TestCase):
         self.assertFalse((self.root / "lengths.tsv").exists())
         self.assertEqual(pipeline.load_draft(self.root, draft["draft_id"])["workflow"]["steps"][0]["args"][1], "input reads.fa")
 
-        def check_sources(runner):
-            self.assertTrue((self.root / "lengths.tsv").is_file())
-            self.assertEqual(runner.job["workflow_run"]["status"], "completed")
-            self.assertIn("lengths.tsv", [s["name"] for s in runner.job["sources"]])
-            return "completed", "Verified"
+        def approve_question(runner,context):
+            self.assertFalse((self.root / "lengths.tsv").exists())
+            self.assertEqual(context["planned_workflow"]["tools"],["fasta-stats"])
+            return runner.job.setdefault("approved_question",{"question":"Lengths?"})
 
-        with patch.object(cycle.Cycle, "run", check_sources):
+        with patch.object(cycle.questions,"audit",side_effect=approve_question), \
+             patch.object(cycle.desktop,"_ask",side_effect=[PROPOSAL,"Draft",ACCEPT]) as ask:
             cycle.approve_draft(self.s, dict(draft_id=draft["draft_id"], token=draft["approval_token"]))
         self.assertEqual(cycle.history(self.root)[0]["state"], "completed")
+        self.assertTrue((self.root / "lengths.tsv").is_file())
+        first=ask.call_args_list[0].args[-1]
+        self.assertEqual(first["workflow_run"]["status"], "completed")
+        self.assertIn("lengths.tsv", [s["name"] for s in first["sources"]])
+
+    def test_question_rejection_prevents_attached_workflow(self):
+        from oggi.agents.agents.desktop_workflow import templates
+        from oggi.agents.analysis_dag.plan import step
+        (self.root/"example.fa").write_text(">a\nAAA\n")
+        self.s.steps=[step("fasta-stats",["--input","example.fa","-o","counts.tsv"])]
+        board=templates(dict(action="from_plan",session=self.s.session_id,workspace=str(self.root)),self.s)["board"]
+        workflow=templates(dict(action="save",name="Stats",**board))["saved_id"]
+        draft=cycle.create_draft(self.s,dict(message="离线自主研究",workflow_id=workflow))["active_draft"]
+        with patch.object(cycle.questions,"audit",return_value=None), \
+             patch("oggi.agents.execution.executor.execute") as execute:
+            cycle.approve_draft(self.s,dict(draft_id=draft["draft_id"],token=draft["approval_token"]))
+            execute.assert_not_called()
+        self.assertFalse((self.root/"counts.tsv").exists())
+        self.assertEqual(cycle.history(self.root)[0]["state"],"blocked")
+
+    def test_question_gate_skill_also_checks_an_accepted_candidate(self):
+        config={"steps":{"question.gate":{"instruction":"Check controls."}}}
+        with patch.object(cycle.desktop,"_ask",return_value='{"pass":false}') as ask, \
+             patch.object(cycle.Cycle,"experiment") as measure:
+            job=self.run_job("离线自主研究 demo.csv",overrides=config)
+            ask.assert_called_once()
+            self.assertTrue(ask.call_args.args[-1]["local_summary"]["approved"])
+            measure.assert_not_called()
+        self.assertEqual(job["state"],"paused")
+        self.assertEqual(job["step_states"]["question.gate"]["status"],"paused")
+
+    def test_new_chat_with_draft_survives_restart(self):
+        from oggi.agents.agents import checkpoint
+        draft=cycle.create_draft(self.s,{"message":"离线自主研究 demo.csv"})["active_draft"]
+        other=Session(self.root,lambda *_:None,mode="api")
+        other.api=dict(self.s.api)
+        other.model=self.s.model
+        request=dict(draft_id=draft["draft_id"],token=draft["approval_token"])
+        self.assertEqual(pipeline.list_drafts(self.root)[0]["session"],self.s.session_id)
+        with self.assertRaisesRegex(ValueError,"原对话"):
+            cycle.approve_draft(other,request)
+        self.assertIn(self.s.session_id,[x["id"] for x in checkpoint.choices(self.root)["chats"]])
+        checkpoint.switch(other,self.root,self.s.session_id)
+        with patch.object(cycle.desktop,"_ask",side_effect=[PROPOSAL,"Draft",ACCEPT]):
+            cycle.approve_draft(other,request)
+        self.assertEqual(cycle.history(self.root)[0]["state"],"completed")
+
+    def test_disabled_editorial_has_no_side_effects(self):
+        (self.root/"sample.png").write_bytes(b"image")
+        with patch.object(cycle.publication,"prepare") as prepare, \
+             patch.object(cycle.desktop,"_ask",side_effect=[PROPOSAL,"Draft",ACCEPT]) as ask:
+            job=self.run_job("离线自主研究 demo.csv",files=["sample.png"],
+                             overrides={"steps":{"brief.editorial":{"enabled":False}}})
+        prepare.assert_not_called()
+        self.assertEqual(job["state"],"completed")
+        self.assertEqual(job["step_states"]["brief.editorial"]["status"],"skipped")
+        self.assertEqual(ask.call_args_list[0].args[-1]["editorial"],{})
+
+    def test_discovery_does_not_collect_project_material_or_conversation(self):
+        self.s.say("private discussion","user")
+        with patch.object(cycle.visual,"identify") as identify, \
+             patch.object(cycle.desktop,"_material_path") as material:
+            job, _ = cycle._prepare_start(self.s, "/discover urban trees", {
+                "files":["unread.csv","unread.pdf"],"history":True,"workflow_id":"not-a-workflow"})
+        identify.assert_not_called()
+        material.assert_not_called()
+        for key in ("history","sources","visual_files","visual_references"):
+            self.assertEqual(job[key],[])
+        self.assertNotIn("workflow",job)
+        self.assertNotIn("private discussion",str(job))
+
+    def test_limits_and_history_never_retarget_a_conversation(self):
+        folder=cycle._folder(self.root)
+        folder.mkdir(parents=True,exist_ok=True)
+        sid=self.s.session_id
+        for i in range(43):
+            job=dict(id=f"{i:032x}",session=sid if i<2 else "other",workspace=str(self.root),
+                     state="paused",round=1,limit=2,created=100-i,started_at=200+i,
+                     events=[],files=[],minutes=2,budget=None)
+            (folder/(job["id"]+".json")).write_text(json.dumps(job))
+        old,current,other=[f"{i:032x}" for i in range(3)]
+        self.assertEqual(len(cycle.history(self.root)),40)
+        self.assertEqual(len(cycle.history(self.root,limit=None)),43)
+        self.assertEqual(cycle.study(self.root,old)["session"],sid)
+        cycle.set_job_limits(self.s,dict(job_id=old,minutes=15))
+        self.assertEqual(cycle.study(self.root,old)["minutes"],15)
+        self.assertEqual(cycle.latest(self.root,sid)["id"],current)
+        for wrong in (old,other):
+            with self.assertRaises(ValueError):
+                cycle.handle(self.s,"/research cancel",{"job_id":wrong})
+            self.assertEqual(cycle.study(self.root,wrong)["state"],"paused")
+        cycle.handle(self.s,"/research cancel",{"job_id":current})
+        self.assertEqual(cycle.study(self.root,current)["state"],"cancelled")
+
+    def test_draft_revision_is_specific_and_concurrent_writes_are_refused(self):
+        first, second = [cycle.create_draft(self.s, {"message":"离线自主研究"})["active_draft"] for _ in range(2)]
+        self.assertNotEqual(first["approval_token"],second["approval_token"])
+        key=second["draft_id"]
+        with self.assertRaises(ValueError):
+            cycle.approve_draft(self.s,dict(draft_id=key,token=first["approval_token"]))
+        with pipeline.draft_lock(self.root,key):
+            with self.assertRaises(cycle.changes.Conflict):
+                pipeline.discard_draft(self.root,key)
+            with self.assertRaises(cycle.changes.Conflict):
+                pipeline.update_draft_overrides(self.root,key,{"steps":{}})
+            with self.assertRaises(cycle.changes.Conflict):
+                cycle.approve_draft(self.s,dict(draft_id=key,token=second["approval_token"]))
+        with cycle._claim(self.root,self.s.session_id,conversation=True):
+            with self.assertRaises(cycle.changes.Conflict):
+                cycle.approve_draft(self.s,dict(draft_id=key,token=second["approval_token"]))
+        self.assertEqual(pipeline.load_draft(self.root,key)["state"],"draft")
+
+    def test_local_reviews_must_pass_after_resume_without_repeating_work(self):
+        # A failed check never becomes a successful checkpoint merely by resuming.
+        for sid in ("analysis.local","manuscript.typeset"):
+            with self.subTest(step=sid):
+                self.s=Session(self.root,lambda *_:None,mode="api")
+                self.s.api=dict(model="main",api_key="",provider="openai",base_url="http://localhost/v1")
+                self.s.model="main"
+                verdicts=iter(['{"pass":false}',"not json",'{}','{"pass":"true"}','{"pass":true}'])
+                def ask(session,route,prompt,packet):
+                    if "Audit the completed LOCAL" in prompt:
+                        return next(verdicts)
+                    if "Address the approved_question" in prompt:
+                        return PROPOSAL
+                    if "full working manuscript" in prompt:
+                        return "Draft"
+                    return ACCEPT
+                options={"steps":{sid:{"instruction":"Audit the output.","max_retries":0}}}
+                with patch.object(cycle.desktop,"_ask",side_effect=ask), \
+                     patch.object(cycle.charts,"analyse",wraps=cycle.charts.analyse) as measure, \
+                     patch.object(cycle.publication,"export",return_value=True) as export:
+                    job=self.run_job("离线自主研究 demo.csv，不要绘图",overrides=options)
+                    for attempt in range(4):
+                        self.assertEqual(job["state"],"paused")
+                        self.assertEqual(job["step_states"][sid]["status"],"paused")
+                        record=json.loads((cycle._folder(self.root)/(job["id"]+".json")).read_text())
+                        self.assertNotIn("0",record["cache"].get("步骤复核·"+sid,{}))
+                        self.assertNotIn("审阅",record["cache"])
+                        job=self.run_job("继续研究")
+                    self.assertEqual(job["state"],"completed")
+                    self.assertEqual(job["step_states"][sid]["calls"],5)
+                    measure.assert_called_once()
+                    export.assert_called_once()
+
+    def test_retry_and_skill_requests_observe_each_token_charge(self):
+        name=self.add_skill("resource-check","Use details.",{"references/data.md":"Example"})
+        for answer,usage in [('{"skill_resources":[{"skill":"resource-check","path":"references/data.md"}]}',[9,1]),
+                             ('{"wrong":"field"}',[8,2]),('{"wrong":"field"}',[])]:
+            with self.subTest(answer=answer,usage=usage):
+                cfg={"steps":{"plan.propose":{"skills":[name],"required_fields":["hypothesis"],"max_retries":2}}}
+                with patch.object(cycle.usage_log,"measured",return_value=(answer,usage,None)) as measured:
+                    job=self.run_job("离线自主研究 demo.csv",budget=10,overrides=cfg)
+                measured.assert_called_once()
+                self.assertEqual((job["state"],job["calls"],job["tokens"],job["unknown"]),
+                                 ("limit",1,sum(usage),int(not usage)))
+
+    def test_transport_retry_cannot_pass_study_budget(self):
+        def ask(session,route,prompt,packet):
+            with cycle.usage_log.attempt("test","model",{},session.cancel):
+                cycle.usage_log.tokens(8,1)
+                cycle.usage_log.tokens(8,2)
+                cycle.usage_log.retry()
+                raise AssertionError("budget exhausted")
+        with patch.object(cycle.desktop,"_ask",side_effect=ask):
+            job=self.run_job("离线自主研究 demo.csv",budget=10)
+        self.assertEqual((job["state"],job["calls"],job["tokens"],job["unknown"]),("limit",1,10,0))
+
+    def test_another_process_cannot_resume_or_overwrite_running_study(self):
+        import subprocess,sys
+        job,_=cycle._prepare_start(self.s,"离线自主研究",{})
+        runner=cycle.Cycle(self.s,job)
+        runner.publish()
+        original=runner.path.read_bytes()
+        # A separate interpreter holds the same lock used by a live worker.
+        script=("import sys\nfrom pathlib import Path\nfrom oggi.agents.research import cycle\n"
+                "with cycle._claim(Path(sys.argv[1]),sys.argv[2]):\n print('ready',flush=True)\n sys.stdin.readline()")
+        with subprocess.Popen([sys.executable,"-B","-c",script,str(self.root),job["id"]],
+                              cwd=Path(__file__).resolve().parents[1],
+                              stdout=subprocess.PIPE,stdin=subprocess.PIPE,text=True) as proc:
+            try:
+                self.assertEqual(proc.stdout.readline().strip(),"ready")
+                self.assertEqual(cycle.history(self.root)[0]["state"],"running")
+                with self.assertRaisesRegex(ValueError,"原对话"):
+                    cycle.set_job_limits(self.s,dict(job_id=job["id"],minutes=123))
+                with self.assertRaisesRegex(ValueError,"原对话"):
+                    cycle.handle(self.s,"继续研究",{})
+                self.assertEqual(runner.path.read_bytes(),original)
+            finally:
+                proc.stdin.close()
+                proc.wait(timeout=10)
+        self.assertEqual(cycle.history(self.root)[0]["state"],"paused")
+        self.assertEqual(cycle.set_job_limits(self.s,dict(job_id=job["id"],minutes=123))["minutes"],123)
 
     def test_draft_token_invalidated_by_skill_edit_and_config_update(self):
         name = self.add_skill("editable-skill", "Original rule v1.")

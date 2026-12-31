@@ -79,6 +79,12 @@ def append(records, row, limit=MAX_RECORDS):
                 break
     if same is not None:
         row["at"] = same["at"]
+        if "after" in same:
+            # Replay at the original position, but don't expose later output
+            # when a branch ends between start and completion.
+            if row.get("after") != same["after"]:
+                row["updated_after"] = row.get("after")
+            row["after"] = same["after"]
         same.update(row)
         _trim(records, limit)
         return same
@@ -103,19 +109,41 @@ def load(rows):
     return bounded(result)
 
 
-def from_history(history):
-    """Give older checkpoints (saved before this ledger) a dialogue view."""
+def from_history(history, *, ledger=(), thoughts=()):
+    """Reconstruct dialogue, optionally carrying display events into a branch.
+
+    Only activity between retained messages belongs to the prefix. Request
+    accounting and compaction belong to the original session.
+    """
+    anchors = {r["id"]: r["after"] for r in thoughts}
+    dialogue = {}
+    activity = {}
+    for row in ledger:
+        kind = row["kind"]
+        if kind in ("user", "assistant") and type(row.get("history_index")) is int:
+            dialogue[row["history_index"]] = row
+        elif kind in ("tool", "thinking"):
+            pos = anchors.get(row["id"]) if kind == "thinking" else row.get("after")
+            last = row.get("updated_after", pos)
+            if type(pos) is int and type(last) is int and 0 < pos <= last < len(history):
+                activity.setdefault(pos, []).append(row)
     records = []
     turn = 0
-    for message in history or []:
+    for i, message in enumerate(history or []):
         if not isinstance(message, dict) or not isinstance(message.get("content"), str):
             continue
         role = message.get("role")
         if role == "user":
             turn += 1
-            records.append({"id": new_id(), "kind": "user", "turn": turn, "at": 0,
-                            "text": clip(message["content"])})
-        elif role == "assistant":
-            records.append({"id": new_id(), "kind": "assistant", "turn": turn, "at": 0,
-                            "text": clip(message["content"])})
+        elif role != "assistant":
+            continue
+        original = dialogue.get(i)
+        records.append({"id": original["id"] if original else new_id(), "kind": role,
+                        "turn": turn, "at": original["at"] if original else 0,
+                        "history_index": i, "text": clip(message["content"])})
+        for row in activity.get(i + 1, ()):
+            copied = dict(row, after=i + 1, turn=turn)
+            if copied.get("status") == "running":
+                copied["status"] = "cancelled"
+            records.append(copied)
     return bounded(records)

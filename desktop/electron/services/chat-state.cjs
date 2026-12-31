@@ -47,10 +47,13 @@ module.exports=function chatState({root,event,english,show}){
    n.show()
   }catch{} // The in-app inbox remains available if system notifications are blocked.
  }
+ const recoverable=row=>row?.message&&(['failed','interrupted'].includes(row.status)||row.research&&row.status==='waiting')
+ const hasRecovery=row=>row.queue?.length||row.backlog?.length||recoverable(row)
+ const visibleTasks=()=>Object.fromEntries(Object.entries(tasks).filter(([,row])=>!row.dismissed||hasRecovery(row)))
  function publish(row){
-  const saved=Object.values(tasks).filter(x=>!x.unread&&!x.queue?.length&&!x.backlog?.length&&x.status!=='running').sort((x,y)=>y.time-x.time)
+  const saved=Object.values(tasks).filter(x=>!x.unread&&!hasRecovery(x)&&x.status!=='running').sort((x,y)=>y.time-x.time)
   for(const x of saved.slice(60))delete tasks[slot(tasks,x.id,x.path)]
-  event('desktop_tasks',{tasks,latest:row?.id})
+  event('desktop_tasks',{tasks:visibleTasks(),latest:row?.id})
   flush()
  }
  function observe(child,k,data,away){
@@ -81,12 +84,19 @@ module.exports=function chatState({root,event,english,show}){
   }
   if(k==='turn_started'||k==='design_started'){
    const old=tasks[key]
-   const backlog=old?.status==='interrupted'?[...(old.backlog||[]),...(old.queue||[])]:old?.backlog||[]
-   if(old?.settled&&['failed','waiting'].includes(old.settled)){
+   const backlog=[...(old?.backlog||[])]
+   // A standalone failure or an app restart has no turn_settled event. Keep
+   // its original input before replacing this conversation's task record.
+   if(recoverable(old)){
+    const {message,references,images,status,research}=old
+    backlog.push({message,references,images,status,research,read:!old.unread})
+   }else if(old?.settled&&['failed','waiting'].includes(old.settled)){
     const {message,references,images,settled:status}=old
     backlog.push({message,references,images,status})
     notify({...old,status})
    }
+   if(old&&old.status!=='running')
+    for(const item of old.queue||[])backlog.push({...item,read:!old.unread})
    const row=tasks[key]={path,id,status:'running',time:Date.now(),message:child.prompt||'',backlog,
     references:data.references||[],images:data.images||[],queue:old?.status==='running'?old.queue:[]}
    child.prompt=''
@@ -105,7 +115,7 @@ module.exports=function chatState({root,event,english,show}){
   row.status=k==='offline'?'interrupted':data.status==='cancelled'?'cancelled':
    row.failed||research==='failed'?'failed':row.planned?'planned':['paused','blocked','limit','draft'].includes(research)?'waiting':data.status||'completed'
   const alert=away||row.status==='waiting'||row.status==='failed'
-  row.unread=alert||!!row.backlog?.length
+  row.unread=alert||!!row.backlog?.some(item=>!item.read)
   if(row.status==='completed'){
    row.message=row.message.slice(0,140)
    delete row.images
@@ -196,12 +206,21 @@ module.exports=function chatState({root,event,english,show}){
   hits.sort(order)
   return {items:hits.slice(0,20),truncated:truncated||hits.length>20}
  }
- function acknowledge(target,remove){
+ function acknowledge(target,dismiss){
   const id=typeof target==='string'?target:slot(tasks,target.id,target.path)
   if(!Object.hasOwn(tasks,id))return
-  if(remove&&tasks[id].status!=='running')delete tasks[id]
-  else tasks[id].unread=false
+  const row=tasks[id]
+  row.unread=false
+  for(const item of row.backlog||[])item.read=true
+  if(dismiss&&row.status!=='running')row.dismissed=true
   publish()
  }
- return {flush,observe,saveDraft,screenshot,preview,images,matches,acknowledge,snapshot:()=>({drafts,tasks,warning})}
+ function discardRecovery({id,path,time}){
+  const key=slot(tasks,id,path),row=tasks[key]
+  if(!row?.dismissed||row.status==='running'||row.time!==time)return
+  delete tasks[key]
+  publish()
+ }
+ return {flush,observe,saveDraft,screenshot,preview,images,matches,acknowledge,discardRecovery,
+  snapshot:()=>({drafts,tasks:visibleTasks(),warning})}
 }

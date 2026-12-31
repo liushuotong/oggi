@@ -2,10 +2,10 @@ import argparse
 import os
 import shutil
 import subprocess
+import tempfile
 import pandas as pd
+from oggi.inputs import BLAST6_COLS as M8_COLS, read_blast6
 
-M8_COLS = ["qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
-           "qstart", "qend", "sstart", "send", "evalue", "bitscore"]
 
 def run_mmseqs_cluster(input_fasta, out_prefix, tmp_dir="mmseqs_tmp",
                        mode="easy-cluster", min_seq_id=0.5, coverage=0.8,
@@ -90,22 +90,38 @@ def run_mmseqs_search(query_fasta, target_fasta=None, out_m8=None,
     target = target_fasta if target_fasta else query_fasta
     os.makedirs(tmp_dir, exist_ok=True)
     if out_m8 is None:
-        out_m8 = query_fasta + ".mmseqs.m8"
+        out_m8 = os.fspath(query_fasta) + ".mmseqs.m8"
+    if os.path.exists(out_m8) and any(os.path.samefile(out_m8, f) for f in (query_fasta, target)):
+        raise ValueError("MMseqs output would replace an input FASTA")
+    # Equal IDs in two independent FASTA files are not necessarily self hits.
+    self_search = not target_fasta or os.path.samefile(query_fasta, target)
 
-    cmd = ["mmseqs", "easy-search", query_fasta, target, out_m8, tmp_dir,
-           "-s", str(sensitivity), "--threads", str(threads)]
-    if evalue is not None:
-        cmd += ["-e", str(evalue)]
-    if alignment_mode is not None:
-        cmd += ["--alignment-mode", str(alignment_mode)]
-    if verbose:
-        print(" ".join(cmd))
-    subprocess.run(cmd, check=True)
-
-    df = pd.read_csv(out_m8, sep="\t", header=None, names=M8_COLS)
-    if drop_self and len(df):
-        df = df[df["qseqid"] != df["sseqid"]]
-    df = df.sort_values("bitscore", ascending=False).reset_index(drop=True)
+    # Publish only the requested hits and preserve MMseqs' numeric formatting.
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out_m8))) as stage:
+        raw = os.path.join(stage, "raw.m8")
+        cmd = ["mmseqs", "easy-search", query_fasta, target, raw, tmp_dir,
+               "-s", str(sensitivity), "--threads", str(threads)]
+        if evalue is not None:
+            cmd += ["-e", str(evalue)]
+        if alignment_mode is not None:
+            cmd += ["--alignment-mode", str(alignment_mode)]
+        if verbose:
+            print(" ".join(cmd))
+        subprocess.run(cmd, check=True)
+        result = raw
+        if drop_self and self_search:
+            result = os.path.join(stage, "filtered.m8")
+            with open(raw, "rb") as source, open(result, "wb") as dest:
+                for line in source:
+                    if not line.strip():
+                        continue
+                    if line.count(b"\t") != len(M8_COLS) - 1:
+                        raise ValueError("MMseqs search requires 12 tab-separated columns")
+                    query, subject, _ = line.split(b"\t", 2)
+                    if query != subject:
+                        dest.write(line)
+        df = read_blast6(result).sort_values("bitscore", ascending=False).reset_index(drop=True)
+        os.replace(result, out_m8)
     return df
 
 def build_parser():
@@ -121,7 +137,7 @@ def build_parser():
                                             "easy-search"], default="easy-cluster")
     p.add_argument("--target", default=None,
                    help="search target (default: self all-vs-all)")
-    p.add_argument("--tmp", default="mmseqs_tmp", help="tmp dir (must exist)")
+    p.add_argument("--tmp", default="mmseqs_tmp", help="parent directory for a private temporary folder")
     p.add_argument("--min-seq-id", type=float, default=0.5)
     p.add_argument("-c", "--coverage", type=float, default=0.8)
     p.add_argument("--cov-mode", type=int, default=1)
@@ -135,7 +151,7 @@ def build_parser():
     p.add_argument("--assembly-map", default=None,
                    help="gene_ID<TAB>assembly_ID tsv (default: gene ID prefix)")
     p.add_argument("--keep-self", action="store_true",
-                   help="keep self hits in search output")
+                   help="keep self hits when searching a FASTA against itself")
     p.add_argument("--keep-tmp", action="store_true")
     return p
 
@@ -156,8 +172,19 @@ def run_mmseqs_cli():
                 if len(f) >= 2:
                     gene_to_assembly[f[0]] = f[1]
 
+    os.makedirs(args.tmp, exist_ok=True)
+    if args.keep_tmp:
+        work = tempfile.mkdtemp(prefix="oggi-mmseqs-", dir=args.tmp)
+        print("MMseqs temporary files: " + work)
+        _run(args, gene_to_assembly, work)
+    else:
+        with tempfile.TemporaryDirectory(prefix="oggi-mmseqs-", dir=args.tmp) as work:
+            _run(args, gene_to_assembly, work)
+
+
+def _run(args, gene_to_assembly, work):
     if args.mode in ("easy-cluster", "easy-linclust"):
-        tsv = run_mmseqs_cluster(args.input, args.output, tmp_dir=args.tmp,
+        tsv = run_mmseqs_cluster(args.input, args.output, tmp_dir=work,
                                  mode=args.mode,
                                  min_seq_id=args.min_seq_id,
                                  coverage=args.coverage,
@@ -173,16 +200,13 @@ def run_mmseqs_cli():
               % (len(df), df["ogg_cluster"].nunique(), out))
     else:
         df = run_mmseqs_search(args.input, target_fasta=args.target,
-                               out_m8=args.output, tmp_dir=args.tmp,
+                               out_m8=args.output, tmp_dir=work,
                                threads=args.threads,
                                sensitivity=args.sensitivity or 5.7,
                                evalue=args.evalue,
                                alignment_mode=args.alignment_mode,
                                drop_self=not args.keep_self)
         print("search done: %d hits -> %s" % (len(df), args.output))
-
-    if not args.keep_tmp and os.path.isdir(args.tmp):
-        shutil.rmtree(args.tmp)
 
 
 if __name__ == "__main__":

@@ -83,6 +83,40 @@ app.once('browser-window-created',(_,win)=>{
    await wait('!!document.querySelector("aside")')
    await delay(400)
    await capture('default')
+   assert(await js(`(()=>{
+    const input=document.querySelector('.chat>.composer')
+    const height=input.getBoundingClientRect().height
+    return height>=93&&height<=100&&getComputedStyle(input).borderRadius==='18px'
+      &&!document.querySelector('.startActions,.contextAlert')
+   })()`),'Unexpected empty composer layout')
+   assert(await js(`(()=>{
+    const r=document.querySelector('aside').getBoundingClientRect()
+    const panes=document.querySelectorAll('.wbLayout .flexlayout__tabset_container,.wbLayout .flexlayout__tab')
+    return r.left===0&&Math.abs(innerHeight-r.bottom)<1&&panes.length>0&&Array.from(panes).every(el=>{
+     const style=getComputedStyle(el)
+     return style.borderBottomLeftRadius==='0px'&&style.borderLeftWidth==='0px'
+    })
+   })()`),'Nested frame at the native window corner')
+   await click('.goalToggle')
+   await wait('!!document.querySelector(".goalModal .goalIcon")')
+   await capture('goals')
+   await click('.goalModal [aria-label=关闭]')
+   const originalSize=win.getSize(),minimum=win.getMinimumSize()
+   // Exercise a small Windows work area in logical pixels on all test hosts.
+   try{
+    win.setMinimumSize(760,480)
+    win.setSize(760,480)
+    await delay(300)
+    await capture('compact')
+    assert(await js(`(()=>{
+     const top=document.querySelector('.top'),buttons=[...top.querySelectorAll('button')]
+     const r=buttons.map(b=>b.getBoundingClientRect())
+     const input=document.querySelector('.chat .composer').getBoundingClientRect()
+     const greeting=document.querySelector('.welcome').getBoundingClientRect()
+     return r.every((b,i)=>b.width>=20&&b.right<=innerWidth&&(!i||b.left>=r[i-1].right-1))
+       &&input.top>=greeting.bottom&&innerHeight-input.bottom>=0&&innerHeight-input.bottom<=30
+    })()`),'Overlapping title bar or misplaced chat composer')
+   }finally{win.setMinimumSize(...minimum);win.setSize(...originalSize);await delay(250)}
    const verifyComposer=()=>js(`(()=>{
     const panel=document.querySelector('[data-panel=chat]'),bar=panel.querySelector('.toolbar')
     const styles=panel.style.width
@@ -99,7 +133,72 @@ app.once('browser-window-created',(_,win)=>{
     }finally{panel.style.width=styles}
    })()`)
    assert.deepEqual(await verifyComposer(),[])
+   const emit=(event_type,payload={})=>win.webContents.send('event',{event_type,payload})
+   const changeActivity=async mode=>{
+    await text('设置')
+    await js(`(()=>{const el=document.querySelector('.activityMode');el.value='${mode}';el.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+    await click('.settings [aria-label=关闭]')
+    assert.equal(JSON.parse(fs.readFileSync(path.join(cfg,'desktop.json'))).activityMode,mode)
+   }
+   emit('transcript_reset')
+   emit('desktop_history',{items:[{id:'a'.repeat(32),area:'active',path:fs.realpathSync(cwd),title:'跨项目多组学数据核对与注释版本比较'.repeat(8)}]})
+   await wait('!!document.querySelector(".chatIntro .resumeChat")')
+   await delay(200)
+   await capture('resume')
+   assert(await js('document.querySelector(".resumeChat").title.length>80'))
+   await js('document.querySelector(".resumeChat").focus()')
+   await delay(180)
+   assert.equal(await js('getComputedStyle(document.querySelector(".dismissResume")).opacity'),'1')
+   assert(await js(`(()=>{
+    const intro=document.querySelector('.chatIntro'),link=intro.querySelector('.resumeChat'),label=link.querySelector('.clip')
+    return intro.scrollWidth<=intro.clientWidth&&link.clientWidth<=30*parseFloat(getComputedStyle(link).fontSize)+1&&link.getBoundingClientRect().top>intro.querySelector('.welcome').getBoundingClientRect().bottom
+     &&label.scrollWidth>label.clientWidth&&getComputedStyle(link).borderTopWidth==='0px'
+   })()`),'Resume link must truncate below the greeting')
+   const composerPosition=()=>js('(()=>{const r=document.querySelector(".chat>.composer").getBoundingClientRect();return [r.x,r.bottom,r.width]})()')
+   const emptyPosition=await composerPosition()
+   assert(await js('innerHeight-document.querySelector(".chat>.composer").getBoundingClientRect().bottom<=30'))
+   emit('transcript_delta',{item:{role:'user',text:'检查两个样本表的分组是否一致。'}})
+   const read={id:'file-a',title:'read_text C:\\项目\\counts.tsv'}
+   emit('execution_detail',{...read,status:'running'})
+   emit('execution_detail',{...read,status:'completed',output:'sample\tgroup\nA\t1',elapsed_ms:300})
+   emit('execution_detail',{...read,id:'file-b',title:'read_text metadata.tsv',status:'completed',output:'A\t1',elapsed_ms:200})
+   const note={id:'summary',summary:true,model:'demo',text:'**样本分组**\n\n比较 $n=2$ 个样本的分组标签。'}
+   emit('thinking_delta',note)
+   await wait('!!document.querySelector(".activityPreview")')
+   assert.equal(await js('document.querySelectorAll(".activity").length'),1)
+   assert(await js('document.querySelector(".groupHead").textContent.includes("已读取 2 个文件")'))
+   assert.deepEqual(await composerPosition(),emptyPosition)
+   await wait('getComputedStyle(document.querySelector(".chatIntro")).display==="none"')
+   await capture('activity-standard')
+   await changeActivity('compact')
+   assert(!await js('!!document.querySelector(".activityPreview,.stepBody,.activityCount")'))
+   await changeActivity('detailed')
+   await wait('!!document.querySelector(".thought .katex")')
+   assert.equal(await js('document.querySelectorAll(".toolStep pre").length'),2)
+   assert.equal(await js('document.querySelector(".thought strong").textContent'),'样本分组')
+   await capture('activity-detailed')
+   emit('thinking_end',{...note,status:'completed',elapsed_ms:700})
+   await changeActivity('standard')
+   assert(!await js('!!document.querySelector(".activityPreview,.stepBody")'))
+   await capture('activity-finished')
+   emit('execution_detail',{id:'bad',title:'read_text missing.tsv',status:'failed',error:'找不到文件'})
+   emit('execution_detail',{id:'approval',title:'write_file report.tsv',status:'permission'})
+   await wait('document.querySelectorAll(".activity [data-attention]").length===2')
+   assert(await js('document.querySelector(".activity").innerText.includes("找不到文件")'))
+   await capture('activity-attention')
+   emit('transcript_reset')
+   await wait('!!document.querySelector(".welcome")')
+   await click('.dismissResume')
+   await wait('!document.querySelector(".resumeChat")')
+   assert.deepEqual(await composerPosition(),emptyPosition)
+   emit('desktop_history',{items:[]})
+   await click('.toolLibrary')
+   await wait('!!document.querySelector(".catalogPane .toolRows [data-command]")')
+   await capture('catalog')
+   await tab('chat')
    await text('设置')
+   await capture('settings')
+   assert(await js('Array.from(document.querySelectorAll(".settings input.switch")).every(x=>x.getAttribute("aria-label"))'))
    const delivery=()=>js('Array.from(document.querySelectorAll(".deliverySettings select"),el=>el.value)')
    assert.deepEqual(await delivery(),['default','default'])
    await js(`document.querySelectorAll('.deliverySettings select').forEach((el,i)=>{
@@ -119,11 +218,12 @@ app.once('browser-window-created',(_,win)=>{
    assert.deepEqual(await verifyComposer(),[])
    await capture('english')
    await audit('default')
-   for(const id of ['trajectory','workflow','research','chat']){await tab(id);await audit(id)}
-   await click('[aria-label="Show right sidebar"]')
-   await click('[aria-label="Show bottom panel"]')
+   for(const id of ['trajectory','workflow','research','catalog','chat']){await tab(id);await audit(id);await capture(id+'-english')}
+   await click('[aria-label="Views and layout"]');await text('Show right sidebar')
+   await click('[aria-label="Views and layout"]');await text('Show bottom panel')
    // Toolbar panels must escape the narrow dock without crossing window edges.
-   for(const selector of ['.modelButton','.composerTools>button:first-child','.composerTools>button:last-child']){
+   for(const selector of ['.modelButton','.composerTools>button:first-child','.contextEntry']){
+    if(selector==='.contextEntry')await click('.modelButton')
     await click(selector)
     await wait('!!document.querySelector(".toolbarPopup")')
     assert(await js(`(()=>{
@@ -131,7 +231,7 @@ app.once('browser-window-created',(_,win)=>{
      return r.width>0 && r.height>0 && r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
        getComputedStyle(el).animationName==='none' && document.elementFromPoint(r.left+12,r.top+12)?.closest('.toolbarPopup')===el
     })()`),selector+' popup clipped or animated')
-    await click(selector)
+    await click(selector==='.contextEntry'?'.modelButton':selector)
    }
    for(const id of ['plan','tasks','results','files','git','sessions']){await tab(id);await audit(id)}
    await tab('git')
@@ -153,8 +253,8 @@ app.once('browser-window-created',(_,win)=>{
    }
    await treeRow('files','sample.txt')
    await wait('document.body.innerText.includes("example preview")')
-   await click('[aria-label="显示右侧栏"]')
-   await click('[aria-label="显示底栏"]')
+   await click('[aria-label="视图和布局"]');await text('显示右侧栏')
+   await click('[aria-label="视图和布局"]');await text('显示底栏')
    await wait('!!document.querySelector(".xterm")')
    await delay(400)
    await capture('panels');await checkEdge(win,'bottom-edge')
@@ -167,8 +267,8 @@ app.once('browser-window-created',(_,win)=>{
    await wait('document.querySelectorAll(".wbTerminal [aria-label=终止终端]").length===2')
    await js("document.querySelector('.wbTerminal button.active').nextElementSibling.click()")
    await wait('document.querySelectorAll(".wbTerminal [aria-label=终止终端]").length===1')
-   await click('[aria-label="隐藏底栏"]')
-   await click('[aria-label="显示底栏"]')
+   await click('[aria-label="视图和布局"]');await text('隐藏底栏')
+   await click('[aria-label="视图和布局"]');await text('显示底栏')
    assert.equal(await js('document.querySelector(".wbTerminal button").dataset.terminal'),pid)
    await click('[aria-label="视图和布局"]');await text('交换左右栏')
    assert(await js('document.querySelector("[data-view=files]").getBoundingClientRect().x>innerWidth/2'))
@@ -210,7 +310,12 @@ app.once('browser-window-created',(_,win)=>{
    await text('编辑参数')
    assert.equal(await js('document.querySelector(".editor input[placeholder=名称]").value'),'retain-me')
 
+   assert(await js('document.querySelector(".graph").clientHeight>document.querySelector(".designer").clientHeight*0.5'))
+   await click('.discussOpen')
+   await capture('discussion')
    assert(await js('document.querySelector(".discuss").getBoundingClientRect().bottom<=document.querySelector(".preview").getBoundingClientRect().top||document.querySelector(".discuss").getBoundingClientRect().right<=document.querySelector(".preview").getBoundingClientRect().left'))
+   await click('[aria-label="收起讨论"]')
+   await wait('!document.querySelector(".discuss")')
    for(const id of ['sessions','files','git','chat','trajectory','workflow','research','tasks','results','plan','logs','output']){
     await tab(id)
     const black=await js(`[...document.querySelectorAll('.wbView *')].filter(e=>e.getBoundingClientRect().width>80 && e.clientHeight>3&&getComputedStyle(e).backgroundColor==='rgb(0, 0, 0)').map(e=>e.className)`)
@@ -228,14 +333,25 @@ app.once('browser-window-created',(_,win)=>{
    await click('.wbSearch')
    await wait('!!document.querySelector(".finder .result")')
    await js(`Array.from(document.querySelectorAll('.finder .result')).find(x=>x.innerText.includes('second-project')).click()`)
-   await wait('document.querySelector(".wbSearch").innerText.includes("second-project")')
+   await wait('document.querySelector(".projectButton").innerText.includes("second-project")')
+   // Use a nested workspace with a staged file outside the displayed folder.
+   const outside=path.join(tmp,'outside.txt')
+   fs.writeFileSync(outside,'unrelated')
+   const gitRoot=(...args)=>require('node:child_process').execFileSync('git',args,{cwd:tmp,encoding:'utf8'})
+   gitRoot('init','-q')
+   fs.writeFileSync(path.join(second,'inside.txt'),'shown')
+   gitRoot('add','outside.txt','second-project/inside.txt')
+   const location=fs.realpathSync(second)
+   const message=await js(`window.oggi.call('git','commit',{cwd:${JSON.stringify(location)},value:'must not commit'}).then(()=>'unexpected',e=>e.message)`)
+   assert.match(message,/项目外|outside this project/)
+   assert.equal(gitRoot('diff','--cached','--name-only').trim(),'outside.txt\nsecond-project/inside.txt')
    assert(!await js('!!document.querySelector("[data-view=preview]")'))
-   await click('[aria-label="显示底栏"]')
+   await click('[aria-label="视图和布局"]');await text('显示底栏')
    await wait('!!document.querySelector(".wbTerminal [data-terminal]")')
    assert.notEqual(await js('document.querySelector(".wbTerminal [data-terminal]").dataset.terminal'),pid)
    await click('.wbSearch')
    await js(`Array.from(document.querySelectorAll('.finder .result')).find(x=>x.innerText.includes('demo')).click()`)
-   await wait('document.querySelector(".wbSearch").innerText.includes("demo")')
+   await wait('document.querySelector(".projectButton").innerText.includes("demo")')
    await wait('document.querySelector(".wbTerminal [data-terminal]")?.dataset.terminal==='+JSON.stringify(pid))
    assert.deepEqual(failures,[])
    console.log('Workbench passed')

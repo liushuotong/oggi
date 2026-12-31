@@ -66,6 +66,13 @@ class DesktopDiagnostics(unittest.TestCase):
             self.assertEqual(sum(valid in p.parents for p, _ in found), 1)
             self.assertFalse(any(other in p.parents for p, _ in found))
 
+    def test_switch_only_needs_the_command_registry(self):
+        with patch.object(diagnostics, "_package", wraps=diagnostics._package) as lookup:
+            result=diagnostics._probe("", commands_only=True)
+        lookup.assert_called_once_with("oggi","oggi")
+        self.assertIn("research",result["commands"])
+        self.assertIn("vcf-summary",result["commands"])
+
     def test_timeout_isolated_without_credential_or_workspace_leak(self):
         with tempfile.TemporaryDirectory() as tmp:
             python = Path(sys.executable)

@@ -157,6 +157,7 @@ export function InputQueue({a,t,send}){
 }
 
 export function TaskInbox({a,t,visit,discard}){
+ const [confirm,setConfirm]=useState('')
  const tasks=Object.values(a.tasks||{}).sort((x:any,y:any)=>y.time-x.time)
  const drafts=Object.entries(a.draftPaths||{}).filter(([id])=>a.drafts[id]||a.references[id]?.length)
  const status={running:t('进行中','Running'),waiting:t('等待回复','Needs attention'),planned:t('草案已生成','Draft ready'),completed:t('已完成','Completed'),failed:t('失败','Failed'),cancelled:t('已取消','Cancelled'),interrupted:t('已中断','Interrupted')}
@@ -174,12 +175,16 @@ export function TaskInbox({a,t,visit,discard}){
      {r.unread?<Bell/>:<Clock/>}<b>{status[r.status]}</b>
      <span className="clip">{basename(r.path)}</span><small>{new Date(r.time).toLocaleString(a.prefs.language==='en'?'en-GB':'zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}</small><ChevronRight/>
     </button>
-    {r.status!=='running'&&<button className="icon" aria-label={t('移除任务提醒','Dismiss notification')} onClick={()=>api.call('taskRead',{id:r.id,path:r.path},true)}><X/></button>}
+    {r.status!=='running'&&!r.dismissed&&<button className="icon" aria-label={t('移除任务提醒','Dismiss notification')} onClick={()=>api.call('taskRead',{id:r.id,path:r.path},true)}><X/></button>}
+    {r.dismissed&&r.status!=='running'&&(confirm===JSON.stringify([r.path,r.id,r.time])?
+      <><button onClick={()=>setConfirm('')}>{t('取消','Cancel')}</button>
+       <button onClick={()=>{setConfirm('');api.call('discardRecovery',{id:r.id,path:r.path,time:r.time})}}>{t('确认丢弃全部待恢复消息','Discard all recoverable messages')}</button></>:
+      <button className="icon" aria-label={t('丢弃待恢复消息','Discard recoverable messages')} onClick={()=>setConfirm(JSON.stringify([r.path,r.id,r.time]))}><Trash2/></button>)}
    </div>
    <div className="clip" title={r.message}>{r.message||r.phase||t('后台操作','Background action')}</div>
    {r.status==='interrupted'&&<small>{t('上次退出时任务仍在运行，请核对已完成的操作后继续。','Interrupted at shutdown. Check completed actions before resuming.')}</small>}
    {(['interrupted','failed'].includes(r.status)||r.research&&r.status==='waiting')&&r.message&&<button onClick={()=>visit(r,{message:r.research?'继续研究':r.message,images:r.images,references:r.references})}>{t('恢复到输入框','Restore to composer')}</button>}
-   {[...(r.backlog||[]),...(r.status!=='running'?r.queue||[]:[])].map((item,i)=><button className="clip" key={i} onClick={()=>visit(r,{...item,message:item.editing??item.message})}>{item.status==='failed'?t('恢复失败消息','Recover failed input'):item.status==='waiting'?t('查看待回复消息','Review pending question'):t('恢复排队消息','Restore queued input')} · {item.editing??item.message}</button>)}
+   {[...(r.backlog||[]),...(r.status!=='running'?r.queue||[]:[])].map((item,i)=><button className="clip" key={i} onClick={()=>visit(r,{...item,message:item.research?'继续研究':item.editing??item.message})}>{item.status==='failed'?t('恢复失败消息','Recover failed input'):item.status==='interrupted'?t('恢复中断消息','Recover interrupted input'):item.status==='waiting'?t('查看待回复消息','Review pending question'):t('恢复排队消息','Restore queued input')} · {item.editing??item.message}</button>)}
   </section>)}
  </div>
 }

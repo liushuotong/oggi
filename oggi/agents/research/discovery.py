@@ -264,7 +264,7 @@ def apply(db, r, name, value, action):
                 k: refs[k] for k in ("protocol", "ideas", "pilot", "experiment", "ablation")
             }
     elif name == "draft":
-        integrity.check_text(value, latest("validate"))
+        integrity.check_text(value, latest("validate"), get=latest, keys=refs)
         keys = ["protocol", "experiment", "ablation", "freeze", "validate"]
         if "supplement" in refs:
             keys.append("supplement")

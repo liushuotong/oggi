@@ -1143,6 +1143,7 @@ FORMATS = {
             "",
             kind="file",
         ),
+        flag("report", "VCF 和统计（call 或 normalize，ZIP）", "VCF and counts (call or normalize, ZIP)"),
         field(
             "region",
             "可选区间（仅 indexed，例 chr1:1-100，含两端）",
@@ -2916,6 +2917,8 @@ def options(args):
     if args.utility in ("sam-flags", "vcf-summary"):
         sam = args.utility == "sam-flags"
         if not sam:
+            if args.report and args.mode not in ("normalize", "call"):
+                raise ValueError("--report requires normalize or call mode")
             if (args.mode in ("normalize", "call")) != bool(args.reference):
                 raise ValueError(
                     "Provide --reference only for call or normalize mode, where it is required"
@@ -2956,8 +2959,8 @@ def options(args):
             "indexed": "zip",
             "markdup": "zip",
             "filter": "vcf",
-            "normalize": "vcf",
-            "call": "vcf",
+            "normalize": "zip" if not sam and args.report else "vcf",
+            "call": "zip" if not sam and args.report else "vcf",
         }.get(args.mode, args.mode)
         if args.mode != "summary" and not str(args.input).lower().endswith(formats):
             raise ValueError("Expected " + " or ".join(formats))

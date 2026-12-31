@@ -200,6 +200,22 @@ fn midranks(row: &mut [f64]) {
         start = end;
     }
 }
+fn normalize_for_correlation(row: &mut [f64], id: &str) -> Result<()> {
+    // Repeated decimal values can leave a nonzero residual after summation.
+    if row.iter().all(|&v| v == row[0]) {
+        return Err(format!("Constant row: {id}").into());
+    }
+    let mean = row.iter().sum::<f64>() / row.len() as f64;
+    let norm = row.iter().map(|x| (x - mean).powi(2)).sum::<f64>().sqrt();
+    if !norm.is_finite() || norm == 0. {
+        return Err(format!("Invalid correlation norm: {id}").into());
+    }
+    for x in row {
+        *x = (*x - mean) / norm;
+    }
+    Ok(())
+}
+
 fn pairwise(spearman: bool, bh: bool, op: &str, t: Table, out: &mut impl Write) -> Result<()> {
     let dist = op == "sample-distance";
     let n = t.rows.len();
@@ -213,14 +229,7 @@ fn pairwise(spearman: bool, bh: bool, op: &str, t: Table, out: &mut impl Write) 
             if spearman {
                 midranks(row);
             }
-            let mean = row.iter().sum::<f64>() / m as f64;
-            let norm = row.iter().map(|u| (u - mean).powi(2)).sum::<f64>().sqrt();
-            if !norm.is_finite() || norm == 0. {
-                return Err(format!("Constant or invalid row: {}", t.ids[i]).into());
-            }
-            for u in row {
-                *u = (*u - mean) / norm
-            }
+            normalize_for_correlation(row, &t.ids[i])?;
         }
     }
     let mut a = vec![vec![0.; n]; n];
@@ -763,15 +772,8 @@ pub fn overview(op: &str, v: &Value, out: &mut impl Write) -> Result<()> {
             return Err("Need two variables and three observations".into());
         }
         let mut t = t;
-        for row in &mut t.rows {
-            let mean = row.iter().sum::<f64>() / row.len() as f64;
-            let norm = row.iter().map(|x| (x - mean).powi(2)).sum::<f64>().sqrt();
-            if !norm.is_finite() || norm == 0. {
-                return Err("Invalid or constant variable".into());
-            }
-            for x in row {
-                *x = (*x - mean) / norm
-            }
+        for (row, id) in t.rows.iter_mut().zip(&t.ids) {
+            normalize_for_correlation(row, id)?;
         }
         let power = v["power"]
             .as_i64()

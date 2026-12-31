@@ -335,7 +335,7 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
  }
 
  const approve=()=>{
-  if(!inDraft||draftBusy)return
+  if(!inDraft||draftBusy||draft.session!==a.sid)return
   setDraftBusy(true);setDraftErr('')
   window.oggi.send('desktop_research',{action:'approve_draft',draft_id:draft.draft_id,token:draft.approval_token,
    session:draft.session,workspace:a.cwd,message:t('启动自主研究','Start research')})
@@ -437,7 +437,9 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
     <span>{t('绑定技能的步骤','steps with skills')}：{draft.stats.steps_with_skills} · {t('自定义限制','customized')}：{draft.stats.steps_customized}</span>
    </div>
    <div className="flex wrap ppDraftActions">
-    <button className="primary" disabled={draftBusy||a.busy} onClick={approve}><Play/>{t('启动研究','Start research')}</button>
+    {draft.session===a.sid?
+     <button className="primary" disabled={draftBusy||a.busy} onClick={approve}><Play/>{t('启动研究','Start research')}</button>:
+     <button className="primary" disabled={draftBusy} onClick={()=>onGoChat(draft.session)}><ArrowUpRight/>{t('回到草案所属对话后启动','Open original chat to start')}</button>}
     <button disabled={draftBusy} onClick={saveDraftAsDefault}><Save/>{t('另存为项目默认配置','Save as project default')}</button>
     <button onClick={()=>{setDraft(null);setExitDraft(true)}}>{t('暂不显示','Hide banner')}</button>
     {confirmDrop?<><button onClick={()=>setConfirmDrop(false)}>{t('取消','Cancel')}</button><button onClick={discard}>{t('确认删除草案','Confirm delete')}</button></>:
@@ -447,7 +449,7 @@ export function ResearchPipeline({a,t,job,view,reveal,browse,onGoChat}){
   {draftErr&&<div className="ppError" role="alert">{draftErr}
    {draftErr.includes('已变化')&&inDraft&&<button onClick={refreshToken} disabled={draftBusy}>{t('刷新预览','Refresh preview')}</button>}
   </div>}
-  {inDraft&&job&&<div className="ppNotice flex"><span className="grow">{t('正在查看草案预览。下方卡片状态为最近一次运行记录；草案配置已应用到所有步骤卡片。','Showing draft bindings over the latest run status.')}</span><button onClick={onGoChat}>{t('回到对话','Open chat')}</button></div>}
+  {inDraft&&job&&<div className="ppNotice flex"><span className="grow">{t('正在查看草案预览。下方卡片状态为最近一次运行记录；草案配置已应用到所有步骤卡片。','Showing draft bindings over the latest run status.')}</span><button onClick={()=>onGoChat(draft.session)}>{t('回到对话','Open chat')}</button></div>}
 
   {spec.stages.map((stage,si)=>{
    if(job?.discovery&&stage.id==='iterate')return <div className="ppStage ppStageSkipped" key={stage.id}>
@@ -577,7 +579,7 @@ function renderStepCard(sid,job,overrides,data,t,open){
 
  return <div role="button" tabIndex={0} aria-label={t(spec.title_zh,spec.title_en)} onClick={()=>open(sid)}
   onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(sid)}}}
-  className={'ppStep st-'+status+(!cfg.enabled?' disabledStep':'')}>
+  className={'ppStep st-'+status+(running?' running':'')+(!cfg.enabled?' disabledStep':'')}>
   <div className="ppStepTop">
    <span className={'ppStatus st-'+status}><i/>{statusLabel(status,t,job)}</span>
    {spec.optional&&<span className="ppBadge opt">{t('可选','Optional')}</span>}

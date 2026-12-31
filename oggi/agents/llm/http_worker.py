@@ -254,6 +254,9 @@ def request(body, on_retry=None):
                 if (body["payload"].get("stream")
                         and re.search(r"\bstream(?:ing|_options)?\b", detail)
                         and re.search(r"not support|unsupported|not allowed|unknown (field|parameter)|unrecognized", detail)):
+                    if body.get("defer_stream_retry"):
+                        # The parent must check the study's current spend first.
+                        return {"deferred_stream_retry": True}
                     plain = {**body["payload"], "stream": False}
                     plain.pop("stream_options", None)
                     if on_retry:

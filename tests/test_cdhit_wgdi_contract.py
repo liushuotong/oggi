@@ -32,6 +32,44 @@ class CDHitFlags(unittest.TestCase):
 
 
 class WgdiConfiguration(unittest.TestCase):
+    def test_pair_workspaces_and_self_comparisons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            out = d / 'results'
+            old = out / 'A__B'
+            old.mkdir(parents=True)
+            for suffix in ('.notes.tsv', '.gff1', '.collinearity'):
+                (old / ('A__B' + suffix)).write_text('original')
+
+            def add(name):
+                (d / (name + '.pep')).write_text(f'>{name}1\nMPEPTIDE\n')
+                (d / (name + '.bed')).write_text(f'chr1\t0\t24\t{name}1\t0\t+\n')
+
+            def execute(conf, verbose):
+                parser = configparser.ConfigParser()
+                parser.read(conf)
+                dest = Path(parser['collinearity']['savefile'])
+                self.assertNotEqual(dest.parent, old)
+                dest.write_text('')
+
+            add('A')
+            with patch.object(wgdi, 'run_pair_diamond') as diamond, \
+                    patch.object(wgdi, 'run_wgdi_icl', side_effect=execute):
+                with self.assertRaises(ValueError):
+                    wgdi.run_all_vs_all(d, d, out, verbose=False)
+                wgdi.run_all_vs_all(d, d, out, include_self=True, verbose=False)
+                diamond.assert_called_once()
+                add('B')
+                for keep in (False, True):
+                    diamond.reset_mock()
+                    wgdi.run_all_vs_all(d, d, out, include_self=True, keep_tmp=keep, verbose=False)
+                    pairs = [(Path(c.args[0]).stem, Path(c.args[1]).stem) for c in diamond.call_args_list]
+                    self.assertEqual(pairs, [('A', 'A'), ('A', 'B'), ('B', 'B')])
+                    for call in diamond.call_args_list:
+                        self.assertEqual(Path(call.args[2]).parent.exists(), keep)
+                    self.assertEqual(len(list(old.iterdir())), 3)
+                    self.assertTrue(all(f.read_text() == 'original' for f in old.iterdir()))
+
     def test_pairwise_config_matches_query_and_subject_gene_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)

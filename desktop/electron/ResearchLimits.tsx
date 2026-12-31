@@ -96,7 +96,8 @@ export function LimitEditorModal({a,t,job,info,onClose}){
    await pipelineRequest('set_limits',{workspace:a.cwd,job_id:job.id,limit,minutes,budget})
    info('research')
    onClose()
-   if(resume&&job.session===a.sid)window.oggi.send('submit_user_turn',{message:'继续研究'})
+   if(resume&&job.session===a.sid)window.oggi.send('desktop_research',{
+    action:'auto',message:'继续研究',job_id:job.id,session:job.session,workspace:a.cwd})
   }catch(e){setErr(e.message||String(e));setBusy(false)}
  }
  const resumable=['paused','failed','limit'].includes(job.state)&&job.session===a.sid

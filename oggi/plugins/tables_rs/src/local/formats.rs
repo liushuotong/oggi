@@ -302,7 +302,13 @@ fn vcf(path: &str, w: &mut Table) -> Result<()> {
             "." => 2,
             _ => 3,
         }] += 1;
+        if r[4] == "." {
+            return Ok(());
+        }
         let alts: Vec<_> = r[4].split(',').collect();
+        if alts.iter().any(|s| s.is_empty() || *s == ".") {
+            return Err("Missing alternate allele".into());
+        }
         let simple = |s: &str| s.bytes().all(|c| c.is_ascii_alphabetic()) && !s.is_empty();
         let category = if !simple(r[3]) || !alts.iter().all(|s| simple(s)) {
             6

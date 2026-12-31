@@ -32,4 +32,7 @@ assert (site/"oggi/agents/llm/policy.py").is_file()
 for name in ("store.py", "permissions.py", "text.py", "goals.py", "changes.py", "verification.py", "desktop.py"):
     assert (site/"oggi/agents/runtime"/name).is_file(), name
 assert (site/"oggi/desktop/extras.py").is_file()
+assert (site/"oggi/agents/entrypoints/study.py").is_file()
+for adapter in ("PluginHost.java", "tbtools_plugins.py", "tbtools.py"):
+    assert not (site/"oggi/plugins"/adapter).exists(), adapter
 print("Electron frontend and local bridge verified")

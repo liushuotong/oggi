@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import Bio.SeqIO as SeqIO
+from oggi.inputs import read_blast6
 
 
 def create_similarity_matrix(blastp_results, sorted_id):
@@ -48,8 +49,9 @@ def create_alignment_matrix(blastp_results, sorted_id, seq_len_dict):
     p = (sub["pident"] / 100.0).to_numpy()
     qlen = sub["qseqid"].map(seq_len_dict).to_numpy(dtype=float)
     slen = sub["sseqid"].map(seq_len_dict).to_numpy(dtype=float)
-    cov_q = np.abs(sub["qend"].to_numpy() - sub["qstart"].to_numpy()) / qlen
-    cov_s = np.abs(sub["send"].to_numpy() - sub["sstart"].to_numpy()) / slen
+    # BLAST reports one-based inclusive endpoints on each sequence.
+    cov_q = (np.abs(sub["qend"].to_numpy() - sub["qstart"].to_numpy()) + 1) / qlen
+    cov_s = (np.abs(sub["send"].to_numpy() - sub["sstart"].to_numpy()) + 1) / slen
 
     align = np.zeros((n, n))
     ia = np.concatenate([q, s])
@@ -71,11 +73,7 @@ def process_blastp_output(seq_file, blastp_output_file, sorted_id):
     seq_len_dict = {}
     for record in SeqIO.parse(seq_file, "fasta"):
         seq_len_dict[record.id] = len(record.seq)
-    columns = ['qseqid', 'sseqid', 'pident', 'length', 'mismatch',
-               'gapopen', 'qstart', 'qend', 'sstart', 'send', 'evalue',
-               'bitscore']
-    blastp_results = pd.read_csv(blastp_output_file, sep='\t', header=None,
-                                 names=columns)
+    blastp_results = read_blast6(blastp_output_file)
     alignment_matrix = create_alignment_matrix(blastp_results, sorted_id,
                                                seq_len_dict)
     similarity_matrix = create_similarity_matrix(blastp_results, sorted_id)

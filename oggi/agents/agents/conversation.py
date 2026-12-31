@@ -32,6 +32,7 @@ COMMANDS = {
     "mcp": "Browse MCP tools, resources and prompts",
     "literature": "Search papers by topic or title",
     "discover": "Discover and review scientific questions without running an analysis",
+    "research": "Start or follow a project study. Preview with /research --plan TASK",
     "web": "Search the web and literature using public keywords",
     "compact": "Compact this conversation locally without deleting messages",
     "usage": "Show reported input cache usage for this session",
@@ -68,7 +69,7 @@ def command_candidates(prefix=""):
     for name, description in COMMANDS.items():
         if not name.startswith(prefix):
             continue
-        takes_args = name in {"md", "add", "provider", "literature", "web", "discover", "cd", "skill"}
+        takes_args = name in {"md", "add", "provider", "literature", "web", "discover", "research", "cd", "skill"}
         candidates.append({"name": name, "description": description, "usage": "/" + name,
                            "insert_text": "/" + name + (" " if takes_args else ""),
                            "action_on_enter": "insert" if takes_args else "execute"})
@@ -239,12 +240,16 @@ class Session:
             pending_text = context_text if context_text is not None else text
             if pending_text:
                 self.model_context.pending.append({**self.history[-1], "content": pending_text[:4000]})
-                self.model_context.pending = self.model_context.pending[-13:]
+                # After a restore, pending includes the entire dialogue since
+                # compaction. Let the request budget decide what fits.
+                if not self.model_context.compaction:
+                    del self.model_context.pending[:-13]
         item = {"role": role, "text": text}
         if markdown:
             item["item_type"] = "markdown"
         self.emit("transcript_delta", {"item": item, **({"history_index":len(self.history)-1} if self.desktop_activity else {})})
-        self._trace({"kind": "user" if role == "user" else "assistant", "text": text})
+        self._trace({"kind": "user" if role == "user" else "assistant", "text": text,
+                     "history_index": len(self.history) - 1})
 
     def _trace(self, row, expected_session=None):
         """Record one bounded activity row for the desktop trajectory view."""
@@ -320,7 +325,7 @@ class Session:
         from .instructions import _PRIVATE
         from ..llm.context import plain_prose
         session_id = self.session_id
-        anchor = len(self.history)
+        anchor = 0
         mode = mode or self.mode
         is_summary = mode=="chatgpt" or options.get("provider")=="responses"
         published = False
@@ -329,19 +334,24 @@ class Session:
         secret = options.get("api_key")
         key = ""
         started = 0
+        started_at = 0
         parts = []
         size = 0
 
         def delta(text):
-            nonlocal key, started, size, published
+            nonlocal key, started, started_at, size, published, anchor
             if not isinstance(text,str) or self.cancel.is_set() or self.session_id != session_id:
                 return
             text = "".join(c for c in plain_prose(text) if c.isprintable() or c in "\n\t")
             if not text or (not key and not text.strip()) or size >= 131072:
                 return
             if not key:
+                # A correction can add a user message between model calls.
+                # Keep one stable position for all deltas of this segment.
+                anchor = len(self.history)
                 key = "thought-" + uuid4().hex
                 started = time.monotonic()
+                started_at = trajectory.now()
             if secret:
                 text = text.replace(secret, "[redacted]")
             text = text[:131072-size]
@@ -359,7 +369,7 @@ class Session:
             if secret:
                 text = text.replace(secret, "[redacted]")
             text = _PRIVATE.sub("[redacted]",text)
-            record = dict(id=key, after=anchor, model=model, text=text, status=status, summary=is_summary,
+            record = dict(id=key, after=anchor, started_at=started_at, model=model, text=text, status=status, summary=is_summary,
                           elapsed_ms=elapsed, truncated=size>=131072)
             with self.activity_lock:
                 if anchor:
@@ -368,7 +378,7 @@ class Session:
                     while len(self.thinking_records)>250 or sum(len(r["text"]) for r in self.thinking_records)>1000000:
                         self.thinking_records.pop(0)
             self.emit("thinking_end",record)
-            self._trace({"id": record["id"], "kind": "thinking", "text": record["text"],
+            self._trace({"id": record["id"], "kind": "thinking", "text": record["text"], "after": anchor,
                          "model": model, "status": status, "elapsed_ms": elapsed,
                          "summary": is_summary, "truncated": record["truncated"]})
             parts.clear()
@@ -379,6 +389,7 @@ class Session:
             # One status per user turn, even if several tools needed model calls.
             if published or self.cancel.is_set() or self.session_id != session_id:
                 return
+            anchor = len(self.history)
             record = dict(id="thought-" + uuid4().hex, after=anchor, model=model, text="",
                           status="unavailable", summary=True, elapsed_ms=0)
             with self.activity_lock:
@@ -514,7 +525,7 @@ class Session:
         else:
             self._last_command = None
         self.emit("execution_detail", payload)
-        self._trace({"id": str(payload.get("id", "")), "kind": "tool",
+        self._trace({"id": str(payload.get("id", "")), "kind": "tool", "after": len(self.history),
                      "title": payload.get("title", ""), "status": payload.get("status", ""),
                      "output": payload.get("output", ""), "error": payload.get("error", ""),
                      "elapsed_ms": payload.get("elapsed_ms") or 0})

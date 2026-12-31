@@ -19,6 +19,37 @@ fs.writeFileSync(stateFile,JSON.stringify({
  drafts:{[old]:{path:cwd,text:'restored draft',refs:[]}},
  tasks:{[old]:{id:old,status:'running',path:cwd,time:Date.now(),message:'Interrupted task',queue:[{id:4,message:'queued before quit'}]}}
 }))
+// Verify restart, acknowledgement and replacement within the same session.
+{
+ const createState=require('./services/chat-state.cjs')
+ const root=path.join(tmp,'task-recovery')
+ const open=()=>createState({root,event(){},english:()=>true,show(){}})
+ const target={id:old,path:cwd}
+ const child={identity:{session_id:old,workspace:cwd}}
+ let store=open()
+ function start(text){
+  store.observe(child,'transcript_delta',{item:{role:'user',text}})
+  store.observe(child,'turn_started',{references:[source],images:[docPath]})
+ }
+ const docPath=path.join(source,'file-1.txt')
+ start('interrupted')
+ store.observe(child,'queued_input_update',{items:[{message:'queued',editing:'edited'}]})
+ store=open()
+ store.acknowledge(target,true)
+ const stale={...target,time:store.snapshot().tasks[old].time}
+ start('failed')
+ store.discardRecovery(stale)
+ store.observe(child,'turn_completed',{status:'failed'},false)
+ store.acknowledge(target,true)
+ start('different input')
+ store.observe(child,'turn_completed',{status:'completed'},false)
+ store=open()
+ const row=store.snapshot().tasks[old]
+ assert.equal(row.unread,false)
+ assert.deepEqual(row.backlog.map(x=>x.editing??x.message),['interrupted','edited','failed'])
+ assert.deepEqual(row.backlog[0].images,[docPath])
+ assert.deepEqual(row.backlog[2].references,[source])
+}
 const requests=[]
 let release
 const server=require('node:http').createServer((req,res)=>{
@@ -71,12 +102,27 @@ app.once('browser-window-created',(_,win)=>{
  win.webContents.once('did-finish-load',async()=>{
   let ok=false
   try{
+   // A delayed native blur of the hidden test window can move the caret
+   // while the simulated # reference is waiting on disk completion.
+   win.webContents.debugger.attach()
+   await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
    await wait(el(box))
    await label('任务与草稿')
    assert(await js(el('.taskInbox')+'.innerText.includes("已中断")'))
+   await label('移除任务提醒')
+   await wait(el('.taskInbox')+'.innerText.includes("queued before quit")')
+   const savedTask=JSON.parse(fs.readFileSync(stateFile)).tasks[old]
+   assert.equal(savedTask.unread,false)
+   assert.equal(savedTask.queue[0].message,'queued before quit')
+   await label('丢弃待恢复消息')
+   assert(JSON.parse(fs.readFileSync(stateFile)).tasks[old])
+   await label('确认丢弃全部待恢复消息')
+   await wait('!'+el('.taskInbox .taskRow'))
+   assert(!JSON.parse(fs.readFileSync(stateFile)).tasks[old])
    await click('.taskInbox .flex button')
    await wait(el(box)+'.value==="restored draft"')
    await type('#alpha')
+   await wait(el(box)+'.value==="#alpha"')
    await click('.pathMatches button')
    await wait(el('.chatRef'))
    await label('移除引用 · alpha.csv')
@@ -217,6 +263,7 @@ app.once('browser-window-created',(_,win)=>{
    ok=true
   }catch(e){console.error(e,errors,await js("document.body.innerText.slice(-1100)"),tmp)}
   finally{
+   if(win.webContents.debugger.isAttached())win.webContents.debugger.detach()
    server.close();server.closeAllConnections?.()
    app.once('quit',()=>{
     if(ok)cleanup()

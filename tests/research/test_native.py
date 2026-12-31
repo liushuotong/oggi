@@ -43,6 +43,9 @@ print(json.dumps(dict(status="SUCCESS", response=answer)))
     import os
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     session = Session(tmp_path, lambda *a: None, mode="api")
+    # This test inspects a plan before explicitly submitting it to the worker.
+    # Open workspaces auto-execute by default and consume the pending plan.
+    session.permission_policy.set_mode("standard")
     session.model = "fixture"
     session.api["base_url"] = "https://example.invalid"
     with patch("oggi.agents.llm.provider.completion", return_value=json.dumps(

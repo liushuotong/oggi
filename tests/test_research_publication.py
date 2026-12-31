@@ -52,6 +52,24 @@ class ScientificTests(unittest.TestCase):
         self.assertIsNone(questions.select(proposals(),verdict))
         self.assertIsNone(questions.select(proposals(),{}))
 
+    def test_secondary_fatal_flaw_vetoes_even_a_revise(self):
+        secondary=report(None)
+        secondary["reviews"][0].update(decision="revise",fatal_flaw="No independent replication")
+        def answer(session,route,prompt,packet):
+            if questions.IDEAS in prompt:
+                return json.dumps(proposals())
+            return json.dumps(secondary if route[2]=="second" else report("Q1"))
+        with patch.object(cycle.antigravity,"executable",return_value="agy"), \
+             patch.object(cycle.desktop,"_ask",side_effect=answer), \
+             patch.object(cycle.Cycle,"experiment") as experiment:
+            cycle.handle(self.s,"开始自动研究，离线分析 energy.csv",{
+                "reviewers":[dict(id="antigravity",model=m) for m in ("primary","second")],
+                "question_batches":1})
+            experiment.assert_not_called()
+        job=cycle.history(self.root)[0]
+        self.assertEqual(job["state"],"blocked")
+        self.assertIsNone(job["approved_question"])
+
     def test_energy_study(self):
         def answer(s,route,prompt,packet):
             if questions.IDEAS in prompt:return json.dumps(proposals())

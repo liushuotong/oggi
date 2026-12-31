@@ -214,6 +214,18 @@ class Analysis(unittest.TestCase):
                     self.call(name)
                 self.assertFalse((self.root / CASES[name].split()[-1]).exists())
 
+    def test_decimal_constant_rows_rejected_for_correlation_and_adjacency(self):
+        (self.root / "m.tsv").write_text(
+            "id\tA\tB\tC\nx\t0.1\t0.1\t0.1\ny\t0.2\t0.2\t0.2\n"
+        )
+        for name in ("correlation-matrix", "corrplot", "super-corrplot", "weighted-adjacency"):
+            line = "--input m.tsv --power 2 -o net.tsv" if name == "weighted-adjacency" else CASES[name]
+            with self.subTest(tool=name), self.assertRaisesRegex(SystemExit, "Constant row"):
+                self.call(name, line)
+            self.assertFalse((self.root / line.split()[-1]).exists())
+        # Constant rows still have a well-defined Euclidean distance.
+        self.assertTrue(self.call("sample-distance").exists())
+
     def test_numeric(self):
         from io import BytesIO
         from itertools import combinations

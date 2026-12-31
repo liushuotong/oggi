@@ -1,7 +1,27 @@
-"""Assembly manifest and input filename handling."""
+"""Shared readers for assembly manifests and sequence hits."""
 import csv
 import os
 from pathlib import Path
+
+
+BLAST6_COLS = ["qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
+               "qstart", "qend", "sstart", "send", "evalue", "bitscore"]
+
+
+def read_blast6(path):
+    """Read outfmt 6, preserving identifiers such as 0001 and NA literally."""
+    import pandas as pd
+    # Passing names up front lets pandas consume the first field as an index
+    # on wider inputs, shifting every identifier and score by one column.
+    try:
+        frame = pd.read_csv(path, sep="\t", header=None, dtype={0: str, 1: str},
+                            keep_default_na=False, quoting=csv.QUOTE_NONE)
+    except pd.errors.EmptyDataError:
+        return pd.DataFrame(columns=BLAST6_COLS)
+    if frame.shape[1] != len(BLAST6_COLS) or frame.iloc[:, -1].eq("").any():
+        raise ValueError("BLAST outfmt 6 requires 12 tab-separated columns on every row")
+    frame.columns = BLAST6_COLS
+    return frame
 
 
 def _stem(path):

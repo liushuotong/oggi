@@ -200,10 +200,10 @@ export function Research({a,t,info,send,browse,close,sendTask,update,view,reveal
        <span>{x.question}</span><small>{x.state} · {x.stage}</small></button>)}
      {run&&<><small className="break">{run.run_id}</small><select value={decision} onChange={e=>Decide(e.target.value)}>
       <option value="">{t('选择操作','Choose action')}</option>
-      {[['report','查看报告'],['audit','核查证据'],['continue','继续研究'],['retry','重试'],['pause','暂停'],['approve','批准'],['reject','拒绝'],['cancel','取消研究']].map(([k,zh])=><option key={k} value={k}>{t(zh,k)}</option>)}</select>
+      {[['report','查看报告'],['audit','核查证据'],['status','任务状态'],['usage','用量统计'],['continue','继续研究'],['retry','重试'],['pause','暂停'],['approve','批准'],['reject','拒绝'],['cancel','取消研究']].map(([k,zh])=><option key={k} value={k}>{t(zh,k)}</option>)}</select>
       {decision&&<input value={reason} onChange={e=>Reason(e.target.value)} placeholder={t('操作理由','Reason')}/>}
       {hasPlan&&<label><input type="checkbox" checked={replace} onChange={()=>Replace(!replace)}/>{t('替换当前待审计划','Replace pending plan')}</label>}
-      <button disabled={locked||!decision||hasPlan&&!replace||(!['continue','report','audit'].includes(decision)&&!reason.trim())}
+      <button disabled={locked||!decision||hasPlan&&!replace||(!['continue','report','audit','status','usage'].includes(decision)&&!reason.trim())}
        onClick={()=>runAction(decision,{run:selected,reason},run.question+' · '+decision)}>{direct?t('执行所选操作','Run action'):t('在对话中预览','Preview in chat')}</button>
      </>}
     </div>
@@ -267,7 +267,7 @@ export function ResearchProgress({a,t,info,jump,view,reveal,browse,changeView}){
  const versionLabel=r=>r==='supp'?t('补充分析','Supplement'):t('第 '+Number(r.slice(1))+' 轮','Round '+Number(r.slice(1)))
  const discovery=job?.files?.some(n=>n.endsWith('-landscape.md'))
  const outputs=(job?.files||[]).filter(n=>!images.includes(n.replace(/\.(svg|pdf)$/i,'.png')))
- const viewMode=a.researchViewMode||'flow'
+ const viewMode=a.researchViewMode||(job?'timeline':'flow')
  const currentPdf=current?pdfs.filter(n=>n.split('-')[2]===current).at(-1):''
  const overviewCard=job&&<section className="card overview">
   <div className="flex wrap"><span className={'jobState '+job.state}>{title(job.state)}</span>
@@ -309,14 +309,14 @@ export function ResearchProgress({a,t,info,jump,view,reveal,browse,changeView}){
    <span className="clip">{j.goal||t('项目研究','Project study')}</span><small>{title(j.state)}</small></button>)}</div>}
   {a.info.research?.error&&<small>{a.info.research.error}</small>}
   <div className="ppViewBar"><div className="researchSegments">
-   <button aria-pressed={viewMode==='flow'} onClick={()=>changeView&&changeView('flow')}>{t('流程与技能','Flow & skills')}</button>
    <button aria-pressed={viewMode==='timeline'} onClick={()=>changeView&&changeView('timeline')}>{t('迭代时间线','Activity timeline')}</button>
+   <button aria-pressed={viewMode==='flow'} onClick={()=>changeView&&changeView('flow')}>{t('流程与技能','Flow & skills')}</button>
   </div>
    {viewMode==='flow'&&!job&&<button className="outline" onClick={()=>jump(a.sid)}>{t('返回项目对话','Back to chat')}<ArrowUpRight/></button>}
   </div>
   {job&&overviewCard}
   {viewMode==='flow'?<>
-   <ResearchPipeline a={a} t={t} job={job} view={view} reveal={reveal} browse={browse} onGoChat={()=>jump(a.sid)}/>
+   <ResearchPipeline a={a} t={t} job={job} view={view} reveal={reveal} browse={browse} onGoChat={(id=a.sid)=>jump(id)}/>
    {job&&<div className="researchGrid ppBottomGrid"><div className="col">{modelCard}{outputsCard}</div><div className="col">{figuresCard}</div></div>}
   </>:!job?<div className="researchBlank"><FlaskConical/><h2>{t('暂无自主研究任务','No research runs yet')}</h2>
    <p>{t('在项目对话里说明研究目标、参考论文或目标期刊。这里会显示每轮进度。','Describe your goal in project chat. Follow each round here.')}</p>
@@ -336,7 +336,7 @@ export function ResearchProgress({a,t,info,jump,view,reveal,browse,changeView}){
        <b className="grow">{ev.stage}</b><small>{clock(ev.time)}</small></div>
        {ev.detail&&<p>{ev.detail}</p>}</div>)}
      </section>
-     <div className="col">{modelCard}{figuresCard}{outputsCard}</div>
+     <div className="col">{outputsCard}{modelCard}{figuresCard}</div>
     </div>
    </>}
   {!!data.runs?.length&&<section className="card col studyProgress"><b>{t('假设检验记录','Hypothesis tests')}</b>{data.runs.map(x=><div className="flex" key={x.run_id}><span className="grow break">{x.question}</span><small>{x.state} · {x.stage}</small></div>)}</section>}

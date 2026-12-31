@@ -56,6 +56,19 @@ def measured_results(record, metric):
     return dict(record["_evaluation"], primary=primary, secondary=record.get("secondary", {}))
 
 
+def draft_metrics(get, keys):
+    """The same observed values are used by the author, renderer and independent audit."""
+    validation = get("validate")
+    metric = validation["statistics"]["metric"]
+    return dict(
+        development=measured_results(get("experiment"), metric),
+        ablation=measured_results(get("ablation"), metric),
+        validation=dict(validation["statistics"], primary=measured_results(validation, metric)["primary"]),
+        validation_controls=validation.get("controls"),
+        supplement=get("supplement") if "supplement" in keys else None,
+    )
+
+
 def _stage_result(packet, cfg, meter, trace):
     name = packet["stage"]
     question = packet["question"]
@@ -68,7 +81,7 @@ def _stage_result(packet, cfg, meter, trace):
     keys = {r["stage"]: r["id"] for r in packet["history"]}
 
     def get(n):
-        return {k: v for k, v in packet["artifacts"][keys[n]].items() if k != "_fusion"}
+        return {k: v for k, v in packet["artifacts"][keys[n]].items() if k not in ("_fusion","_metric_template")}
 
     def ask(role, instruction, **fields):
         context = dict(question=question, **fields)
@@ -266,13 +279,9 @@ def finish(packet, cfg, rows, keys, get, ask, public):
         selected=selected,
         protocol=public,
         scope=get("scope"),
-        development=measured_results(get("experiment"), protocol["metric"]),
-        ablation=measured_results(get("ablation"), protocol["metric"]),
         development_controls=get("experiment").get("controls", {}),
-        validation=dict(get("validate")["statistics"], primary=measured_results(get("validate"), protocol["metric"])["primary"]),
-        validation_controls=get("validate").get("controls"),
         limitations=get("validate")["limitations"],
-        supplement=get("supplement") if "supplement" in keys else None,
+        **draft_metrics(get, keys),
     )
     if name == "draft":
         record = ask(
@@ -281,6 +290,8 @@ def finish(packet, cfg, rows, keys, get, ask, public):
             **context,
             feedback={k: get(k) for k in ("review", "meta_review") if k in keys},
         )
+        if not fusion.enabled(cfg,name):
+            fusion.bind_draft(record,context)
         record["metric_bindings"] = integrity.digest(
             {
                 "report": record["report"],

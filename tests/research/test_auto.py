@@ -220,6 +220,11 @@ def test_all_stage_adapters_with_isolated_inference(tmp_path, monkeypatch, paral
         "development",
     ]
     exported = e.research_export(rid)
+    draft=exported["artifacts"][next(h["id"] for h in run["history"] if h["stage"]=="draft")]
+    assert "[[validation.winner_mean]]" in draft["_metric_template"]["report"]
+    assert "[[" not in draft["report"]
+    if not parallel:
+        assert "Internal holdout" in draft["report"]
     assert len(exported["usage"]["fusion_calls"]) == (18 if parallel else 0)
     assert ("Evidence reconciliation" in e.research_report(rid)["markdown"]) == parallel
     assert len(experiment.replay(exported, tmp_path / "numbers.csv")["verified"]) == 3

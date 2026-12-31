@@ -94,9 +94,13 @@ def query(session, section, name=""):
         commands = set(environment.current()["commands"])
         missing = registry.missing_native_tools() if mode == "bundled" else set()
         availability = {}
+        adapters = []
+        legacy = environment.legacy_commands()
         for group in catalog(desktop=True):
             for tool in group["tools"]:
                 name = tool["name"]
+                if name in legacy:
+                    adapters.append(tool)
                 if tool.get("kind") == "preview":
                     availability[name] = True
                 elif name in registry.EXTERNAL:
@@ -109,7 +113,7 @@ def query(session, section, name=""):
                     availability[name] = importlib.util.find_spec("matplotlib") is not None
                 else:
                     availability[name] = True
-        return {"mode": mode, "available": availability}
+        return {"mode": mode, "available": availability, "adapters":adapters}
     if section == "skills":
         return {"text": skills.describe(name)} if name else {"items": sorted(skills.catalog())}
     if section == "mcp":

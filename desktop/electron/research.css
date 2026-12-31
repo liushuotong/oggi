@@ -49,8 +49,8 @@
 .monitor .overview{margin-bottom:16px;padding:16px 21px 20px}
 .overview p{font-size:1.12em;line-height:1.6;margin:12px 0 18px;white-space:pre-wrap;max-height:8em;overflow:auto}
 .jobState{font-size:.88em;padding:4px 10px;border-radius:24px;background:var(--hi)}
-.jobState.running,.jobState.completed{background:#36b9891c;color:#29966e}
-.dark .jobState.running,.dark .jobState.completed{color:#73ddbc}
+.jobState.completed{background:#36b9891c;color:#156346}
+.jobState.running{background:var(--selected);color:var(--accent)}
 .jobStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--edge);padding-top:16px;gap:12px}
 .jobStats b{display:block;font-size:1.4em;font-weight:500;font-variant-numeric:tabular-nums;margin-top:4px;overflow-wrap:anywhere}
 .monitor .timeline{gap:0}
@@ -102,7 +102,7 @@
 .studyPapers{margin:10px 0 16px;gap:6px}.studyPapers button{font-size:.9em;padding:5px 9px}
 
 /* Structured research pipeline flow and per-substep skill/constraint editor */
-.research .ppToolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;padding:16px 18px;margin:0 0 14px}
+.research .ppToolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;padding:12px 14px;margin:0 0 14px}
 .ppConfig{min-width:0;flex:1 1 auto}
 .ppConfig h3{margin:0 0 5px;font-size:1.04em}
 .ppStats{display:flex;flex-wrap:wrap;align-items:center;gap:5px 0;color:var(--muted);font-size:.88em}
@@ -125,20 +125,20 @@
 .ppNotice{padding:8px 12px;border-radius:9px;background:var(--hi);font-size:.86em;line-height:1.5;margin-bottom:10px;align-items:center;gap:8px}
 .research .ppFlow{gap:0}
 .ppLoading{align-items:center;text-align:center;padding:40px 16px!important}
-.ppDownArrow{display:flex;justify-content:center;padding:9px 0;color:var(--muted)}
+.ppDownArrow{display:flex;justify-content:center;padding:5px 0;color:var(--muted)}
 .ppDownArrow svg{width:18px;height:18px}
-.research .ppFlowHost .ppStage,.research .ppStage{margin:0;padding:0;overflow:hidden;border-radius:14px;border:1px solid var(--edge);background:var(--bg)}
-.research .ppStage.stageLive{border-color:var(--muted)}
+.research .ppFlowHost .ppStage,.research .ppStage{margin:0;padding:0;border-top:1px solid var(--edge);background:var(--bg)}
+.research .ppStage.stageLive{border-color:var(--accent)}
 .research .ppStageSkipped{margin-bottom:8px;opacity:.8}
-.ppStageHead{display:flex;align-items:center;gap:11px;padding:11px 14px;background:var(--sub);border-bottom:1px solid var(--edge)}
+.ppStageHead{display:flex;align-items:center;gap:11px;padding:12px 0 8px}
 .ppStageHead h3{margin:0;font-size:1.03em}
 .ppStageHead small{display:block;margin-top:3px;color:var(--muted);line-height:1.45}
 .ppStageNum{width:24px;height:24px;flex:0 0 24px;border-radius:50%;background:var(--bg);border:1px solid var(--edge);display:grid;place-items:center;font-size:.85em;font-weight:600}
 .ppStageMeta:empty{display:none}
 .ppStageMeta{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
-.ppBands{padding:11px 12px;display:flex;flex-direction:column;gap:10px}
-.ppBand{border:1px solid var(--edge);border-radius:11px;padding:9px;background:var(--soft)}
-.ppBand.parallel{background:linear-gradient(180deg,var(--soft),var(--hi))}
+.ppBands{padding:4px 0;display:flex;flex-direction:column;gap:10px}
+.ppBand{min-width:0}
+.ppBand.parallel{border-left:2px solid var(--edge);padding-left:10px}
 .ppBandTitle{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .ppBandTitle b{font-size:.9em}
 .ppBandTitle small{font-size:.8em}
@@ -152,7 +152,7 @@
 .ppLaneDown svg{width:14px;height:14px}
 .ppStep{overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--edge);border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;gap:6px;cursor:pointer;transition:border-color .15s,box-shadow .15s;text-align:left;outline:none}
 .ppStep:hover,.ppStep:focus-visible{border-color:var(--muted);box-shadow:0 2px 8px #0002}
-.ppStep.running{border-color:#3b82f6;box-shadow:0 0 0 3px #3b82f622}
+.ppStep.running{border-color:var(--accent);background:var(--selected)}
 .ppStep.st-paused{border-color:#d99a2b}
 .ppStep.st-failed{border-color:#d9534f}
 .ppStep.disabledStep{opacity:.62}
@@ -274,7 +274,7 @@
 .researchLink svg{flex-shrink:0;height:15px;width:15px}
 @container (max-width:360px){.researchPickSelects{grid-template-columns:1fr}}
 
-.dark .jobState.running,.dark .jobState.completed{color:#8ee8c5}
+.dark .jobState.completed{color:#8ee8c5}
 .dark .ppPill.ok{color:#8ee8c5}
 .dark .ppSkillChip{color:#a9d0ff;background:#3b82f628}
 .dark .ppStatus.st-running{color:#a9d0ff}

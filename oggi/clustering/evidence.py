@@ -4,12 +4,9 @@ from collections import defaultdict
 from .data import read_tsv
 
 
-def read_constraints(path, genes, target, declared_target=None):
-    if not path:
-        return [], []
-    rows = read_tsv(path)
-    required = {'gene_a', 'gene_b', 'relation', 'weight', 'source', 'block_id', 'role'}
-    parent = {g: g for g in genes}
+def _consistent(rows, conflicts):
+    """Quarantine contradictory same-connected components within one role."""
+    parent = {g: g for r in rows for g in (r['gene_a'], r['gene_b'])}
 
     def root(g):
         while parent[g] != g:
@@ -18,35 +15,49 @@ def read_constraints(path, genes, target, declared_target=None):
         return g
 
     for r in rows:
+        if r['relation'] == 'same':
+            parent[root(r['gene_a'])] = root(r['gene_b'])
+    bad = {root(r['gene_a']) for r in rows if r['relation'] == 'different'
+           and root(r['gene_a']) == root(r['gene_b'])}
+    kept = []
+    for r in rows:
+        if root(r['gene_a']) in bad or root(r['gene_b']) in bad:
+            conflicts.append(dict(r, reason='contradictory_same_component; excluded'))
+        else:
+            kept.append(r)
+    return kept
+
+
+def read_constraints(path, genes, target, declared_target=None, construction_sources=()):
+    if not path:
+        return [], []
+    rows = read_tsv(path)
+    required = {'gene_a', 'gene_b', 'relation', 'weight', 'source', 'block_id', 'role'}
+    genes = set(genes)
+    for r in rows:
         if not required <= r.keys() or any(not r[k] for k in required):
             raise ValueError('constraint missing required field')
         if r.get('target', declared_target) != target:
             raise ValueError('constraint target must explicitly match --target (column or --constraints-target)')
-        if r['gene_a'] not in parent or r['gene_b'] not in parent:
+        if r['gene_a'] not in genes or r['gene_b'] not in genes:
             raise ValueError('constraint contains non-target gene')
         if r['relation'] not in ('same', 'different') or r['role'] not in ('construction', 'evaluation'):
             raise ValueError('invalid constraint relation or role')
         r['weight'] = float(r['weight'])
         if not math.isfinite(r['weight']) or r['weight'] <= 0:
             raise ValueError('constraint weight must be positive and finite')
-        if r['relation'] == 'same':
-            parent[root(r['gene_a'])] = root(r['gene_b'])
-    # Quarantine all evidence touching a contradictory same-connected component,
-    # across sources and roles; this also catches transitive contradictions.
-    bad = {root(r['gene_a']) for r in rows if r['relation'] == 'different'
-           and root(r['gene_a']) == root(r['gene_b'])}
-    kept, conflicts = [], []
-    for r in rows:
-        if root(r['gene_a']) in bad or root(r['gene_b']) in bad:
-            conflicts.append(dict(r, reason='contradictory_same_component; excluded'))
-        else:
-            kept.append(r)
-    construction = [r for r in kept if r['role'] == 'construction']
+
+    # Reserve all construction sources, blocks and pairs before resolving
+    # conflicts. Held-out labels must never affect the graph or its weights.
+    construction = [r for r in rows if r['role'] == 'construction']
     sources = {r['source'] for r in construction}
     blocks = {r['block_id'] for r in construction}
     pairs = {tuple(sorted((r['gene_a'], r['gene_b']))) for r in construction}
-    clean, seen = [], set()
-    for r in kept:
+    clean, conflicts, seen = [], [], set()
+    for r in rows:
+        if r['role'] == 'evaluation' and r['source'] in construction_sources:
+            conflicts.append(dict(r, reason='declared graph construction source; excluded from evaluation'))
+            continue
         if r['role'] == 'evaluation' and (r['source'] in sources or r['block_id'] in blocks
                 or tuple(sorted((r['gene_a'], r['gene_b']))) in pairs):
             conflicts.append(dict(r, reason='construction/evaluation overlap; excluded'))
@@ -57,7 +68,10 @@ def read_constraints(path, genes, target, declared_target=None):
             continue
         seen.add(key)
         clean.append(r)
-    return clean, conflicts
+    kept = []
+    for role in ('construction', 'evaluation'):
+        kept.extend(_consistent([r for r in clean if r['role'] == role], conflicts))
+    return kept, conflicts
 
 
 def boundary(labels, rows):

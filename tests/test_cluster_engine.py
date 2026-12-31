@@ -82,6 +82,39 @@ class ClusterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             evidence.read_constraints(file, self.genes, 'locus', 'hog')
 
+    def test_evaluation_labels_cannot_change_construction_weights(self):
+        file = self.root / 'constraints.tsv'
+        build = dict(self.constraints()[0], role='construction', source='train', block_id='t')
+        check = dict(self.constraints()[0], gene_a='b', gene_b='c')
+        for relation in ('same', 'different'):
+            rows = [build, check, dict(self.constraints()[2], relation=relation)]
+            data.tsv(file, rows, list(build))
+            clean, conflicts = evidence.read_constraints(file, self.genes, 'hog', 'hog')
+            self.assertFalse(conflicts)
+            self.assertEqual([r for r in clean if r['role'] == 'construction'], [build])
+            context = dict(args=self.args(), seqs=self.seqs, constraints=clean, edges={('a', 'b'): (.8, .8, 1)})
+            for method in ('weighted-mcl', 'weighted-louvain'):
+                edges, _ = methods.build_graph_edges(method, dict(identity=.5, coverage=.8), context)
+                self.assertEqual(edges, {('a', 'b'): 1.6})
+
+    def test_declared_sources_excluded_before_resolving_evaluation_conflicts(self):
+        file = self.root / 'constraints.tsv'
+        row = self.constraints()[0]
+        rows = [row, dict(row, relation='different', source='graph')]
+        data.tsv(file, rows, list(row))
+        clean, conflicts = evidence.read_constraints(file, self.genes, 'hog', 'hog', construction_sources=['graph'])
+        self.assertEqual(clean, [row])
+        self.assertEqual([r['source'] for r in conflicts], ['graph'])
+
+    def test_evaluation_only_constraints_do_not_select_weighted_legacy_mcl(self):
+        file = self.root / 'constraints.tsv'
+        rows = self.constraints()
+        data.tsv(file, rows, list(rows[0]))
+        args = self.args(['-M', 'mcl', '--constraints', str(file), '--target', 'hog', '--constraints-target', 'hog'])
+        with patch.object(cli, 'tool_versions', return_value={}), patch.object(cli, 'schedule'):
+            cli.run(args)
+        self.assertEqual(args.method, 'similarity-mcl')
+
     def test_quality_degenerate_negative_and_singleton(self):
         for labels in (self.all, self.single):
             q, _ = scoring.quality(labels, self.genes, self.distance)

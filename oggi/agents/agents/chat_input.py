@@ -3,7 +3,7 @@ from typing import NamedTuple
 import json
 from uuid import uuid4
 
-from . import checkpoint
+from . import checkpoint, trajectory
 
 
 def identity(message, references=(), images=()):
@@ -101,12 +101,16 @@ def fork(session, data):
     key = uuid4().hex
     root = session.workspace
     prefix = history[:end]
-    title = "分支 · " + checkpoint.title(prefix or history[:1])[:90]
+    title = "分支 · " + checkpoint.title(prefix)[:90]
     record = dict(version=1, workspace=str(root), history=prefix, steps=[], draft=0, messages=end,
                   title=title, session_id=key, plan_mode=session.plan_mode,
                   last_reply=next((m["content"] for m in reversed(prefix) if m["role"] == "assistant"), ""))
     # Activity anchored to the last user prompt may describe later work.
-    record["display_activity"] = [r for r in list(session.thinking_records) if r["after"] < end]
+    with session.activity_lock:
+        thoughts = [r for r in session.thinking_records if 0 < r["after"] < end]
+    record["display_activity"] = thoughts
+    record["trajectory"] = trajectory.from_history(
+        prefix, ledger=session.trajectory_records(activity=None), thoughts=thoughts)
     refs = dict(getattr(session, "input_references", {}))
     record["input_references"] = {str(i):refs[str(i)] for i in range(end) if str(i) in refs}
     checkpoint._write(checkpoint._path(root, key), record)

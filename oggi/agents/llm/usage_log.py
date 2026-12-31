@@ -71,9 +71,6 @@ def tokens(total, output, cached=None, uncached=None):
         if cached is not None and uncached is not None and cached + uncached != total:
             cached = uncached = None
     current["tokens"] = (total, output, cached, uncached)
-    bucket = _MEASURED.get()
-    if bucket is not None and total is not None and output is not None:
-        bucket[:] = [total,output]
 
 
 def separate_tokens(fresh, output, hit, written):
@@ -85,6 +82,11 @@ def separate_tokens(fresh, output, hit, written):
 
 
 def _finish(current, success):
+    # Providers may send several cumulative snapshots for one attempt.
+    # Charge the final snapshot once, before touching the optional journal.
+    bucket = _MEASURED.get()
+    if bucket is not None:
+        bucket.record(*current["tokens"][:2])
     elapsed = round((time.monotonic() - current["start"]) * 1000)
     rowid = None
     try:
@@ -130,12 +132,15 @@ def retry():
     current = _CURRENT.get()
     if current is not None:
         _finish(current, False)
+        current["finished"] = True
+        _check_retry()
         current.update(start=time.monotonic(), time=_now().strftime("%Y-%m-%d %H:%M:%S"),
-                       started_ms=int(time.time()*1000), tokens=(None,)*4)
+                       started_ms=int(time.time()*1000), tokens=(None,)*4, finished=False)
 
 
 @contextmanager
 def attempt(name, model, api, cancel):
+    _check_retry()
     api = api or {}
     context = getattr(cancel, "oggi_usage_context", None)
     session, turn, observer = context() if context else (getattr(cancel, "oggi_session_id", None), None, None)
@@ -156,7 +161,8 @@ def attempt(name, model, api, cancel):
         success = True
     finally:
         _CURRENT.reset(token)
-        _finish(current, success)
+        if not current.get("finished"):
+            _finish(current, success)
 
 
 def last_input(session_id, model, provider):
@@ -310,9 +316,38 @@ def report(session, name="session"):
 _MEASURED = ContextVar("research_usage",default=None)
 
 
-def measured(fn,*args):
-    """Account only for this call, including worker threads with the same session."""
-    counts=[]
+class _Counts(list):
+    """Keep the [input, output] interface and account for transport retries."""
+    def __init__(self, before_retry):
+        super().__init__()
+        self.before_retry = before_retry
+        self.attempts = self.unknown = 0
+
+    def record(self, total, output):
+        self.attempts += 1
+        if total is None or output is None:
+            self.unknown += 1
+        if total is not None or output is not None:
+            if not self:
+                self.extend((0, 0))
+            self[0] += total or 0
+            self[1] += output or 0
+
+
+def _check_retry():
+    bucket = _MEASURED.get()
+    if bucket is not None and bucket.attempts and bucket.before_retry:
+        bucket.before_retry(sum(bucket), bucket.unknown)
+
+
+def guarded_retry():
+    bucket = _MEASURED.get()
+    return bucket is not None and bucket.before_retry is not None
+
+
+def measured(fn,*args,before_retry=None):
+    """Collect attempts for this call, isolated from other calls in the same session."""
+    counts=_Counts(before_retry)
     token=_MEASURED.set(counts)
     try:
         return fn(*args),counts,None

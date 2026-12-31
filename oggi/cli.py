@@ -59,6 +59,26 @@ NATIVE_PARSERS = {
 }
 
 
+# Shared argument schemas. The desktop can validate a separately installed
+# Conda adapter without shipping its Java host or RPC implementation.
+def plugin_parser(sp):
+    p = sp.add_parser("tbtools-plugin", help="Run a local TBtools plugin without a window")
+    p.add_argument("--plugin", required=True, help="Exact installed name or TableTools operation")
+    p.add_argument("--input", required=True, action="append", help="Workspace file, repeat in argument order")
+    p.add_argument("-o", "--output", required=True, help="New workspace output file")
+    return p
+
+
+def heatmap_parser(sp):
+    parser = sp.add_parser("tbtools-heatmap", help="render a labeled tab-delimited matrix using local TBtools-II")
+    parser.add_argument("--matrix", required=True)
+    parser.add_argument("-o", "--output", help="default: MATRIX_STEM.tbtools-heatmap.pdf; PNG and SVG are also supported")
+    return parser
+
+
+LEGACY_SCHEMAS = {"tbtools-plugin": plugin_parser, "tbtools-heatmap": heatmap_parser}
+
+
 # Only standalone distributions with the legacy adapters expose these commands.
 if importlib.util.find_spec("oggi.plugins.tbtools_plugins") is not None:
     from .plugins import tbtools_plugins, tbtools
@@ -69,6 +89,11 @@ if importlib.util.find_spec("oggi.plugins.tbtools_plugins") is not None:
 def command_parser(command):
     if command in TOOL_CLIS:
         parser = importlib.import_module(TOOL_CLIS[command][0]).build_parser()
+    elif command not in NATIVE_PARSERS and command in LEGACY_SCHEMAS:
+        from .agents.agents.environment import legacy_commands
+        if command not in legacy_commands():
+            raise KeyError(command)
+        parser = LEGACY_SCHEMAS[command](argparse.ArgumentParser().add_subparsers())
     else:
         parser = NATIVE_PARSERS[command](argparse.ArgumentParser().add_subparsers())
     parser.prog = "oggi " + command
@@ -77,6 +102,18 @@ def command_parser(command):
 
 def main():
     argv = sys.argv[1:]
+    if argv[:2] == ["research", "cycle"]:
+        # Operator entry point. Never expose recursive studies as workflow steps.
+        from .agents.entrypoints.study import main as study
+        return study(argv[2:])
+    if argv[:1] == ["tools"]:
+        import json
+        from .agents.tools import categories, registry
+        tools = argparse.ArgumentParser(prog="oggi tools", description="List available analysis commands by category.")
+        tools.add_argument("--json", action="store_true", help="Print the bilingual command catalog")
+        opts = tools.parse_args(argv[1:])
+        print(json.dumps(categories.catalog(), ensure_ascii=False) if opts.json else registry.catalog())
+        return
     if argv and argv[0] == "gui":
         from pathlib import Path
         from subprocess import CalledProcessError
@@ -121,6 +158,7 @@ def _dispatch(argv):
         build(sp)
     from .plugins import tbtools_map
     tbtools_map.add_parser(sp)
+    sp.add_parser("tools", help="list analysis commands and standalone tools")
     sp.add_parser("gui", help="open this workspace in the desktop app")
     sp.add_parser("agents", help="open the oggi agents terminal workbench")
 

@@ -14,7 +14,7 @@ from ..analysis_dag.plan import step, validate
 from ..llm import antigravity, desktop_profiles, provider, settings
 from ..runtime.text import _safe_path, _contains_private
 
-_STUDY = {"start","project","continue","report","audit","retry","approve","reject","pause","cancel"}
+_STUDY = {"start","project","continue","report","audit","status","usage","retry","approve","reject","pause","cancel"}
 _WRITING = {"outline","draft","review"}
 _TEXT = {".txt",".md",".tsv",".csv",".json",".bib",".tex"}
 _VISUAL = {".pdf",".png",".jpg",".jpeg"}

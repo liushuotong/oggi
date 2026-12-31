@@ -225,9 +225,10 @@ def stop_process(proc):
             try:
                 os.killpg(proc.pid, 0)  # The group may outlive its leader.
             except PermissionError:
-                # Darwin may report EPERM while orphaned children are reaped.
-                if proc.returncode is None:
-                    raise
+                # Darwin can return EPERM during exit, even between poll()
+                # and this probe. Retry within the existing grace period.
+                # A failure to send TERM or KILL still propagates.
+                pass
             time.sleep(.05)
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:

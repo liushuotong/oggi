@@ -13,7 +13,8 @@ from ..llm.settings import config_path
 
 
 def add_parser(sub):
-    parser = sub.add_parser("research", help="Evaluate a hypothesis or follow a recorded study")
+    parser = sub.add_parser("research", help="Hypothesis tests and shared project research (research cycle)",
+                            epilog="For desktop research cycles, discovery, manuscripts and approvals, use oggi research cycle --help.")
     parser.add_argument("operation", choices=("start", "project", "list", "status", "continue",
                         "approve", "reject", "retry", "pause", "cancel", "audit", "report", "usage"))
     parser.add_argument("--data", help="Workspace CSV/TSV with 40..4000 independent complete rows")

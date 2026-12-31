@@ -106,9 +106,9 @@ def main():
     (res/"config.json").write_text('{"runtime":"bundled"}\n')
     for name in ["LICENSE","THIRD_PARTY_NOTICES.md"]:
         copy(ROOT/name,notices/name)
-    # Ship only tracked source files, never config, workspace or build caches.
-    tracked = subprocess.check_output(["git","ls-files","-z","oggi","orthofinder_hog","legacy_imports","reduce_rs","subcoli_rs"],cwd=ROOT).decode().split("\0")
-    for name in tracked + ["oggi/plugins/tbtools_plugins.py", "oggi/plugins/genome_library.py", "oggi/plugins/PluginHost.java"]:
+    # Electron has already staged oggi and filtered the standalone Java adapters.
+    tracked = subprocess.check_output(["git","ls-files","-z","orthofinder_hog","legacy_imports","reduce_rs","subcoli_rs"],cwd=ROOT).decode().split("\0")
+    for name in tracked:
         if not name:
             continue
         dest = Path(name)

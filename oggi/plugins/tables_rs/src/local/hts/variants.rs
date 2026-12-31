@@ -221,8 +221,13 @@ fn audit(path: &Path, axis: &Axis, called: bool, freebayes: bool) -> Result<Vec<
         }
         let n = counts.entry(id).or_default();
         n[0] += 1;
+        // A non-variant record is valid in normalization mode. Count the
+        // record, but do not turn a missing ALT into a symbolic allele.
+        if !called && r[4] == "." {
+            continue;
+        }
         for alt in r[4].split(',') {
-            if alt.is_empty() || (called && alt == ".") {
+            if alt.is_empty() || alt == "." {
                 return Err("Missing alternate allele".into());
             }
             let idx = if !alt.bytes().all(|b| b.is_ascii_alphabetic()) {

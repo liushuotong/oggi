@@ -25,13 +25,21 @@ def current():
                 commands=commands, note="Using the desktop runtime and its original tool paths.")
 
 
+def legacy_commands():
+    from oggi.cli import LEGACY_SCHEMAS
+    return tuple(k for k in LEGACY_SCHEMAS if _selected and k in _selected["commands"])
+
+
 def _conda(requested=None):
-    supported = set(oggi.NATIVE_PARSERS) | set(oggi.TOOL_CLIS)
+    from oggi.cli import LEGACY_SCHEMAS
+    supported = set(oggi.NATIVE_PARSERS) | set(oggi.TOOL_CLIS) | set(LEGACY_SCHEMAS)
     reason = "No local Conda environment named oggi was found."
     for python, active in diagnostics._interpreters(Path.home()):
         if active or requested and str(python) != requested:
             continue
-        info = diagnostics._inspect(python, False)
+        # Switching uses the executable catalog. Importing optional scientific
+        # libraries on a cold start belongs in the separate diagnostics report.
+        info = diagnostics._inspect(python, False, commands_only=True)
         if info["error"] or not info["oggi"]:
             reason = "Cannot import oggi in the Conda environment. Check diagnostics."
             continue

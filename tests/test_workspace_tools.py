@@ -100,6 +100,22 @@ class WorkspaceTools(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.call("run_command", **args)
 
+    @unittest.skipUnless(hasattr(os, "killpg"), "POSIX process groups")
+    def test_process_group_exit_between_poll_and_probe(self):
+        import signal
+        from unittest.mock import Mock, call
+        from oggi.agents.execution.executor import stop_process
+        child = Mock(pid=123, returncode=None)
+        child.poll.side_effect = [None, -signal.SIGTERM]
+        with patch("os.killpg", side_effect=[None, PermissionError(), ProcessLookupError()]) as killpg:
+            stop_process(child)
+        self.assertEqual(killpg.call_args_list, [
+            call(123, signal.SIGTERM), call(123, 0), call(123, 0)])
+        child.wait.assert_called_once_with()
+        with patch("os.killpg", side_effect=PermissionError()):
+            with self.assertRaises(PermissionError):
+                stop_process(child)
+
     def test_command_timeout_and_cancellation(self):
         command = [sys.executable, "-c", "import time; time.sleep(30)"]
         result = self.call("run_command", argv=command, timeout=.2)

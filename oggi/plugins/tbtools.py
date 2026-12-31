@@ -6,9 +6,8 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 
 def add_parser(sp):
-    parser = sp.add_parser("tbtools-heatmap", help="render a labeled tab-delimited matrix using local TBtools-II")
-    parser.add_argument("--matrix", required=True)
-    parser.add_argument("-o", "--output", help="default: MATRIX_STEM.tbtools-heatmap.pdf; PNG and SVG are also supported")
+    from oggi.cli import heatmap_parser
+    parser = heatmap_parser(sp)
     parser.set_defaults(func=render)
     return parser
 

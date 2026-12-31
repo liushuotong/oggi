@@ -183,6 +183,30 @@ class CompactionTests(unittest.TestCase):
         self.assertFalse(restored.model_context.turns)
         self.assertEqual(restored.model_context.trim_at,80000)
 
+    def test_first_request_after_resume_keeps_every_post_compaction_exchange(self):
+        self.tool_history(100000)
+        s = self.session
+        s.turn("/compact")
+        for i in range(8):
+            s.say(f"question {i}", "user")
+            s.say(f"reply {i}")
+        for desktop in (False, True):
+            with self.subTest(desktop=desktop):
+                # Continue autosaves to the resumed id. Restore the same
+                # starting point for each frontend.
+                checkpoint.autosave(s)
+                restored = self.fresh()
+                restored.desktop_activity = desktop
+                restored.model_context.window_tokens = 64000
+                checkpoint.switch(restored, self.root, s.session_id)
+                with patch.object(provider, "completion", return_value="Done") as call:
+                    restored.turn("Continue")
+                messages = call.call_args.args[1]
+                state = json.loads(messages[-1]["content"])
+                self.assertEqual(state["request"], "Continue")
+                self.assertEqual(state["recent_terminal_messages"], s.history[2:])
+                self.assertNotIn("private-trace", str(messages))
+
     def test_history_without_cached_calls_and_long_dialogue(self):
         ctx=ModelContext()
         history=[dict(role="user" if i%2==0 else "assistant",content=f"part {i} "+"v"*3900+"keep end") for i in range(12)]

@@ -1,5 +1,5 @@
 import React from 'react'
-import {Search,ChevronDown,PanelTopOpen} from 'lucide-react'
+import {Search,ChevronDown,PanelTopOpen,Folder,Blocks} from 'lucide-react'
 
 // All title-bar glyphs share one 16px grid, aligned edges and stroke width.
 export function LayoutIcon({side,shown=false}){
@@ -17,30 +17,35 @@ export function LayoutIcon({side,shown=false}){
  </svg>
 }
 
-export function Chrome({a,dock,t,views,search,reconnect,auxiliary=null}){
+export function Chrome({a,dock,t,views,search,reconnect,chooseProject,togglePane,auxiliary=null}){
  const title=a.threads.find(x=>x.id===a.sid&&x.path===a.cwd)?.title
- const project=a.cwd.split(/[\\/]/).filter(Boolean).pop()
+ const project=a.cwd.split(/[\\/]/).filter(Boolean).pop()||a.cwd
  const toggle=(side,zh,en)=>{
   const shown=dock.shown(side)
   const label=(shown?t('隐藏','Hide '):t('显示','Show '))+t(zh,en)
-  return <button className="icon" aria-label={label} title={label} aria-pressed={shown} onClick={()=>dock.toggle(side)}>
+  return <button className="icon" aria-label={label} title={label} aria-pressed={shown} onClick={()=>togglePane(dock,side)}>
    <LayoutIcon side={side} shown={shown}/>
   </button>
  }
  return <header className="top drag">
+  {!auxiliary&&<div className="wbLeading">
+   {toggle('left','侧栏','sidebar')}
+   <button className="projectButton" title={a.cwd} aria-label={t('切换项目','Switch project')+' · '+project} onClick={chooseProject}>
+    <Folder/><span className="clip">{project}</span><ChevronDown/>
+   </button>
+  </div>}
   <button className="wbSearch icon" onClick={search} title={a.cwd} aria-label={t('搜索会话或项目','Search chats and projects')}>
-   <Search/><span className="clip">{project}</span>
-   <span className="wbSlash">/</span><span className="clip grow">{title||t('搜索','Search')}</span>
-   <ChevronDown/>
+   <Search/>{auxiliary&&<span className="clip">{project}</span>}
+   <span className="clip grow">{title||t('搜索会话或项目','Search chats and projects')}</span>
   </button>
   <div className="wbControls">
    {auxiliary?<><button className="icon" title={t('视图和布局','Views and layout')} aria-label={t('视图和布局','Views and layout')} onClick={views}><LayoutIcon side="menu"/></button>
     <button className="icon" title={t('放回主窗口','Return to main window')} aria-label={t('放回主窗口','Return to main window')} onClick={()=>auxiliary.close()}><PanelTopOpen/></button></>:<>
-   {!a.ready&&<button onClick={reconnect}>{t('重新连接','Reconnect')}</button>}
+   {!a.ready&&<button className="reconnect" onClick={reconnect}>{t('重新连接','Reconnect')}</button>}
    {a.steps?.length>0&&<button className="wbCount" onClick={()=>dock.open('plan')}>{t('计划','Plan')} · {a.steps.length}</button>}
-   {toggle('left','侧栏','sidebar')}
+   <button className="toolLibrary" aria-label={t('工具库','Tools')} title={t('工具库','Tools')} onClick={()=>dock.open('catalog')}><Blocks/>{t('工具库','Tools')}</button>
    <button className="icon" title={t('视图和布局','Views and layout')} aria-label={t('视图和布局','Views and layout')} onClick={views}><LayoutIcon side="menu"/></button>
-   {toggle('bottom','底栏','bottom panel')}{toggle('right','右侧栏','right sidebar')}</>}
+   </>}
   </div>
  </header>
 }

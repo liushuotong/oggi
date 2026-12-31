@@ -1,29 +1,28 @@
-.shell.workbench{flex-direction:column}
-.workbench>.top{height:44px;flex-shrink:0;padding:0 12px;border-bottom:1px solid var(--edge);background:var(--side);gap:4px}
-.workbench.mac>.top{padding-left:82px}
+/* Let the native window clip the perimeter. Only shared pane edges need rules. */
+.shell.workbench{flex-direction:column;background:var(--side);--divider:color-mix(in srgb,var(--edge) 72%,var(--side))}
 .workbench>.top b{font-size:.94em;margin-left:8px}
 .workbench>.top .icon[aria-pressed=true]{color:var(--text)}
 .wbLayout{position:relative;isolation:isolate}
 .wbPop{margin:0}
 .shell .flexlayout__layout{
- --flexlayout-color-text:var(--text);--flexlayout-color-background:var(--bg);--flexlayout-color-base:var(--side);
+ --flexlayout-color-text:var(--text);--flexlayout-color-background:var(--side);--flexlayout-color-tab-content:var(--bg);--flexlayout-color-base:var(--side);
  --flexlayout-color-1:var(--side);--flexlayout-color-2:var(--soft);--flexlayout-color-3:var(--hi);
  --flexlayout-color-4:var(--edge);--flexlayout-color-5:var(--muted);--flexlayout-color-6:var(--muted);
  --flexlayout-font-size:1em;--flexlayout-font-family:inherit;--flexlayout-color-icon:var(--muted);
  --flexlayout-color-overflow:var(--muted);--flexlayout-color-tabset-background:var(--side);
  --flexlayout-color-tabset-background-selected:var(--side);--flexlayout-color-tabset-background-maximized:var(--side);
- --flexlayout-splitter-size:3px;--flexlayout-splitter-active-size:8px;
+ --flexlayout-splitter-size:1px;--flexlayout-splitter-active-size:9px;
 }
-.shell .flexlayout__tabset_tabbar_outer{height:35px;box-shadow:none;border-bottom:1px solid var(--edge);padding:0 3px}
+.shell .flexlayout__tabset_tabbar_outer{container-type:inline-size;height:34px;box-shadow:none;border-bottom:1px solid var(--divider);padding:0 5px}
 .shell .flexlayout__tab_button{font-size:.92em;background:transparent;border:none;margin:3px 0;padding:4px 8px;border-radius:6px;white-space:nowrap;color:var(--muted)}
 .shell .flexlayout__tab_button--selected,.shell .flexlayout__tab_button:hover{background:var(--hi);color:var(--text);box-shadow:none}
-.shell .flexlayout__splitter{background:var(--edge)}
+.shell .flexlayout__splitter{background:var(--divider)}
 .shell .flexlayout__splitter:hover{background:var(--muted)}
 .shell .flexlayout__tab{overflow:hidden}
 .shell .flexlayout__tab_button_content{max-width:190px;overflow:hidden;text-overflow:ellipsis}
 .wbActions.icon{padding:3px}
 .wbView{display:flex;width:100%;height:100%;min-height:0;min-width:0;overflow:hidden;container-type:inline-size}
-.wbView>aside{width:100%;border:none;padding-top:9px}
+.wbView>aside{width:100%;border:none;padding:9px 12px 13px}
 .wbView .sidehead{display:none}
 .wbView .plan{width:100%;border:none}
 .wbView .auto{padding:10px 14px;min-width:0}
@@ -51,14 +50,14 @@
 .termBox .xterm-viewport::-webkit-scrollbar-corner{background:transparent}
 .shell .chatMenu{max-height:calc(100vh - 16px)}
 @container(max-width:640px){
- .wbView .auto .designer{grid-template-columns:minmax(0,1fr);grid-template-rows:max-content minmax(420px,1fr);overflow:auto}
+ .wbView .auto .designer.discussing{grid-template-columns:minmax(0,1fr);grid-template-rows:max-content minmax(360px,1fr)}
  .wbView .designer .discuss{border:0;padding:0;gap:6px}
- .wbView .designer .discuss>.scroll{flex:0 1 auto;min-height:64px;max-height:140px}
+ .wbView .designer .discuss>.scroll{flex:0 1 auto;min-height:0;max-height:140px}
  .wbView .designer .discuss p{margin:4px 0}
  .wbView .previewFoot,.wbView .previewHead{flex-wrap:wrap}
  .wbView .trajectory{padding:8px;overflow:auto}
- .wbView .welcome{font-size:1.3em}
- .wbView .chat>.composer{width:calc(100% - 32px);margin-block:8px 16px;padding:11px 10px 10px;border-radius:18px}
+ .wbView .chatIntro .greeting{font-size:1.3em}
+ .wbView .chat>.composer{width:calc(100% - 32px);margin-block:8px 16px;padding:10px 10px 9px;border-radius:18px}
 }
 @container(max-width:460px){
  .wbView .chat>.composer{width:calc(100% - 24px);margin-bottom:12px}
@@ -66,34 +65,47 @@
 @container(max-width:300px){
  .wbView .chat>.composer{width:calc(100% - 12px);padding:8px;border-radius:14px}
 }
-/* Thin framed panes, with a wide invisible resize target. */
-.shell.workbench{background:var(--side);padding:0 5px 5px;--frame:color-mix(in srgb,var(--edge) 74%,var(--side))}
-.shell.wbPop{--frame:var(--edge)}
-.workbench>.top{height:38px;position:relative;display:flex;justify-content:flex-end;align-items:center;padding:0 5px;border:0}
-.workbench .wbControls{display:flex;align-items:center;gap:1px}
-.workbench .wbControls .icon{color:color-mix(in srgb,var(--muted) 67%,var(--side));padding:5px;border-radius:5px}
+.workbench>.top{flex:none;display:grid;grid-template-columns:minmax(0,1fr) min(39vw,540px) minmax(0,1fr);height:42px;align-items:center;gap:8px;padding:0 12px;border:0;background:var(--side)}
+.workbench .wbControls,.workbench .wbLeading{display:flex;align-items:center;gap:5px;min-width:0;font-size:clamp(13px,.93em,16px)}
+.wbLeading .projectButton,.wbControls .toolLibrary{padding:5px 8px;gap:6px;font-weight:500}
+.wbLeading .projectButton svg:last-child{width:13px;color:var(--muted)}
+.wbLeading .projectButton span{min-width:0}
+.wbControls .toolLibrary svg,.wbLeading .projectButton svg{width:16px;height:16px}
+.wbLeading .icon{padding:6px}
+.wbNavTab{display:inline-flex;align-items:center;gap:5px;vertical-align:middle}
+.wbNavTab svg{width:14px;height:14px;stroke-width:1.75}
+.flexlayout__tab_button--selected .wbNavTab svg{color:var(--accent)}
+
+.workbench .wbControls .icon{color:var(--muted);padding:6px;border-radius:5px}
 .workbench .wbControls .icon:hover{color:var(--text)}
 .workbench .wbControls .icon svg{height:16px;width:16px;stroke-width:1}
-.workbench .wbSearch.icon{position:absolute;left:50%;transform:translateX(-50%);width:min(39vw,540px);height:25px;justify-content:flex-start;gap:7px;border-radius:5px;border:1px solid var(--edge);padding:1px 8px;color:color-mix(in srgb,var(--muted) 78%,var(--side));font-size:.91em}
+.workbench .wbSearch.icon{width:100%;height:29px;justify-content:flex-start;gap:7px;border-radius:8px;border:1px solid var(--edge);padding:1px 10px;color:var(--muted);background:var(--bg);font-size:clamp(13px,.93em,16px)}
 .wbSearch svg{height:14px;width:14px}
-.wbSearch span:first-of-type{max-width:50%;color:var(--muted)}
-.wbSearch .wbSlash{opacity:.55}
+.wbPop .wbSearch span:first-of-type{max-width:50%;color:var(--muted)}
+.wbSearch .clip{min-width:0}
+.workbench>.top .wbControls{justify-self:end}
+.workbench.mac>.top .wbLeading{margin-left:75px}
+@media(max-width:1020px){
+ .workbench>.top{grid-template-columns:minmax(0,1fr) minmax(120px,1.25fr) minmax(0,1fr)}
+ .workbench .wbControls{gap:2px}
+ .wbControls button:not(.icon){padding-inline:4px;white-space:nowrap}
+}
+@media(max-width:910px){
+ .wbControls .toolLibrary{font-size:0;gap:0;min-width:28px;justify-content:center}
+ .wbControls .toolLibrary svg{width:17px;height:17px}
+}
 .wbCount{font-size:.85em;color:var(--muted)}
-.shell .flexlayout__layout{--flexlayout-color-background:var(--side);--flexlayout-color-tab-content:var(--bg);--flexlayout-splitter-size:5px;--flexlayout-splitter-active-size:9px}
-.shell .flexlayout__tabset_container{border-radius:8px;border:1px solid var(--frame)}
-.shell .flexlayout__splitter{background:var(--side)}
-.shell .flexlayout__splitter:hover{background:var(--side)}
-.shell .flexlayout__splitter:hover:after{content:'';position:absolute;inset:3px 2px;background:var(--muted);opacity:.6}
-.shell .flexlayout__splitter_vert:hover:after{inset:2px 3px}
-.shell .flexlayout__tab{border-radius:0 0 7px 7px}
-.shell .flexlayout__tabset_tabbar_outer{height:34px;padding:0 5px;border-bottom-color:var(--frame)}
 .shell .flexlayout__tabset_tabbar_inner_tab_container_top{border:none}
-.shell .flexlayout__tab_button{height:33px;font-size:clamp(11px,.91em,17px);padding:0 7px;margin:0;color:color-mix(in srgb,var(--muted) 73%,var(--side));position:relative}
+.shell .flexlayout__tab_button{height:33px;font-size:clamp(13px,.93em,17px);padding:0 7px;margin:0;color:var(--muted);position:relative}
 .shell .flexlayout__tab_button--selected,.shell .flexlayout__tab_button:hover{background:transparent;color:var(--text)}
 .shell .flexlayout__tab_button--selected{font-weight:520}
-.shell .flexlayout__tab_button--selected:after{content:'';position:absolute;bottom:0;left:7px;right:7px;border-bottom:1.5px solid var(--muted)}
+@container(max-width:265px){
+ .wbNavTab{font-size:0;gap:0}
+ .wbNavTab svg{width:16px;height:16px}
+}
+.shell .flexlayout__tab_button--selected:after{content:'';position:absolute;bottom:0;left:7px;right:7px;border-bottom:2px solid var(--accent)}
 .shell .flexlayout__tab_toolbar{gap:1px;padding:0;align-items:center}
-.shell .flexlayout__tab_toolbar button,.shell .flexlayout__tab_toolbar .wbActions{border-radius:4px;display:flex;justify-content:center;align-items:center;width:23px;height:23px;padding:0;color:color-mix(in srgb,var(--muted) 75%,var(--side))}
+.shell .flexlayout__tab_toolbar button,.shell .flexlayout__tab_toolbar .wbActions{border-radius:4px;display:flex;justify-content:center;align-items:center;width:23px;height:23px;padding:0;color:var(--muted)}
 .shell .flexlayout__tab_toolbar button:hover{background:var(--hi);color:var(--text)}
 .shell .flexlayout__tab_toolbar button svg,.shell .flexlayout__tab_button_trailing svg{width:13px;height:13px;stroke-width:1.7}
 .shell .flexlayout__tab_toolbar .wbActions svg{width:16px;height:16px}
@@ -113,13 +125,12 @@
 .wbView>.plan{padding:14px;gap:10px}
 .shell .wbView .trajectory,.shell .wbView .auto{background:var(--bg)}
 
-.shell.wbPop{background:var(--side)}
-.wbPop .wbChild{display:flex;flex-direction:column;height:100%;padding:0 5px 5px;box-sizing:border-box}
+.wbPop .wbChild{display:flex;flex-direction:column;height:100%;box-sizing:border-box}
 .wbPop .wbChild>.top{height:38px;padding:0 5px;position:relative;display:flex;align-items:center;justify-content:flex-end}
-.wbPop .wbSearch.icon{width:min(46vw,540px)}
+.wbPop .wbSearch.icon{position:absolute;left:50%;transform:translateX(-50%);width:min(46vw,540px)}
 .wbChildBody{position:relative;min-width:0;min-height:0;flex:1}
 .wbPop .wbControls button>svg.lucide{stroke-width:1.6}
-@media(max-width:510px){.wbPop .wbSearch.icon{max-width:calc(100vw - 192px)}.wbPop .wbSlash,.wbPop .wbSearch span.grow{display:none}}
+@media(max-width:510px){.wbPop .wbSearch.icon{max-width:calc(100vw - 192px)}.wbPop .wbSearch span.grow{display:none}}
 .wbTerminal .flex button.active{border-radius:5px}
 .wbTerminal>.flex{border-bottom:1px solid var(--edge);padding:2px 0 4px;margin-bottom:3px}
 .wbTerminal>.flex .flex{gap:3px}
@@ -142,8 +153,10 @@
 .wbView>.plan,.wbView>.wbPanel,.wbView>.wbTree{min-width:0;overflow:auto;overflow-wrap:anywhere}
 .wbView>.plan .outline{flex-shrink:0}
 .wbView .parameterHost{min-width:0;overflow-wrap:anywhere}
-.wbView .editor .deps{flex-shrink:0}
-.wbView .editor .deps label{align-items:baseline}
+.parameterHost .editor{min-height:0;flex:0 1 auto}
+.wbView .editor .deps{flex:0 1 auto;min-height:min(7em,25vh)}
+.wbView .editor .deps:empty{display:none}
+.wbView .editor .deps label{padding:3px 0;align-items:baseline;overflow-wrap:anywhere}
 .wbView .editor .flex{flex-wrap:wrap}
 .wbView .wbTree>.fileTree{min-height:46px}
 .wbView .wbTree>input,.wbView .wbTree>button{flex-shrink:0}
@@ -154,7 +167,7 @@
  .wbView .nav{padding-inline:5px;gap:6px}
  .wbView .plugins>.flex{flex-wrap:wrap}
  .wbView .plugins>.flex input{flex:1 1 100%}
- .wbView .welcome{font-size:clamp(15px,1.3em,20px);padding-inline:8px}
+ .wbView .chatIntro .greeting{font-size:clamp(15px,1.3em,20px);padding-inline:8px}
  .wbView .chat>.composer textarea{font-size:clamp(13px,1em,17px)}
 }
 

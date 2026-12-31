@@ -8,7 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"osx-arm64": "aarch64-apple-darwin", "osx-64": "x86_64-apple-darwin",
            "linux-64": "x86_64-unknown-linux-musl", "linux-aarch64": "aarch64-unknown-linux-musl"}
-TOOLS = {"oggi/agents": ["oggi-agents-tui"], "reduce_rs": [
+TOOLS = {"oggi/agents": ["oggi-agents-tui"], "oggi/plugins/tables_rs": ["oggi-tables"],
+         "tbtools_rs": ["oggi-tbtools"], "reduce_rs": [
     "agat_sp_keep_longest_isoform", "agat_sp_extract_sequences", "agat_convert_sp_gff2bed"]}
 
 

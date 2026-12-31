@@ -110,6 +110,13 @@ def jats_tables(raw, doi, pmcid, url):
     tables = []
     for wrap in root.findall(".//table-wrap"):
         for table in wrap.findall(".//table"):
+            # JATS uses xref rather than HTML anchors. Keep the tail, which
+            # may contain the rest of a locus name or additional cell text.
+            for ref in table.iter("xref"):
+                if ref.get("ref-type") in {"fn", "table-fn"}:
+                    tail = ref.tail
+                    ref.clear()
+                    ref.tail = tail
             parser = Tables()
             parser.feed(ElementTree.tostring(table, encoding="unicode"))
             parser.close()

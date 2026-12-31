@@ -6,14 +6,16 @@ substep can bind its own skills (empty by default) and user constraints; skills
 never override safety, review independence or the substep output contract.
 """
 from dataclasses import dataclass
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 from pathlib import Path
-from threading import Lock
+import re
 
 from ...plugins import skills
 from ..llm import provider, settings
 from ..agents.instructions import _PRIVATE
+from ..runtime import changes
 
 VERSION = "project-research-v2"
 MAX_SKILLS_PER_STEP = 8
@@ -23,7 +25,6 @@ ALLOWED_OVERRIDE_KEYS = {
     "must_include", "must_avoid", "max_retries", "enabled",
 }
 OUTPUT_FORMATS = ("default", "json", "markdown", "text")
-DRAFT_LOCK = Lock()
 
 
 class StepConstraintError(ValueError):
@@ -176,10 +177,10 @@ _STEPS = [
           "Local gate checks schema and direct evidence support; re-propose with fresh abstracts up to batch cap, freeze an approved question, or stop with saved records.",
           "gate", "coordinator",
           ["Local code computes selection from structured reviews and direct source IDs; model prose cannot override the gate.",
-           "A rejected veto from another reviewer on the selected question blocks adoption.",
+           "A rejection or unresolved fatal flaw from another reviewer blocks adoption.",
            "Re-proposals must read fresh abstracts (next batch) and respect the configured batch limit.",
            "Save all proposals, reviews and rejection reasons; if no question qualifies, stop before any analysis or drafting."],
-          ["选题结果由本地代码按评审结构与证据 ID 计算，模型文字不能越权", "其他审阅模型对选中项投否决时不得采纳", "重新提案必须补读新摘要并受批次上限约束", "保存全部提案与否决理由；无合格问题则在分析与写作前停止"],
+          ["选题结果由本地代码按评审结构与证据 ID 计算，模型文字不能越权", "复审否决选题或指出未解决的致命缺陷时不得采纳", "重新提案必须补读新摘要并受批次上限约束", "保存全部提案与否决理由；无合格问题则在分析与写作前停止"],
           inputs_zh="提案与全部审阅决定、查新摘要支持", outputs_zh="approved_question（或停止记录）、分支裁决",
           condition_zh="每批问题审核后执行"),
 
@@ -934,6 +935,8 @@ def plan_token(job, root, *, bundles=None, images=None):
     payload = {
         "version": VERSION,
         "workspace": str(Path(root).resolve()),
+        "draft": job["id"],
+        "history": job.get("history", []),
         "session": job.get("session"),
         "goal": job.get("goal"),
         "options": safe_opts,
@@ -979,6 +982,22 @@ def _drafts_folder(root):
     return checkpoint.folder(Path(root).resolve()).parent / "research-plans"
 
 
+@contextmanager
+def draft_lock(root, draft_id):
+    """Serialize approval, edits and discards across desktop and CLI processes."""
+    if not isinstance(draft_id, str) or not re.fullmatch("[a-f0-9]{32}", draft_id):
+        raise ValueError("无效的流程草案 ID")
+    path = _drafts_folder(root) / (draft_id + ".lock")
+    if path.is_symlink() or path.parent.is_symlink() or not path.parent.is_dir():
+        raise ValueError("流程草案不可用")
+    with path.open("a+b") as lock:
+        try:
+            changes._lock(lock)
+        except changes.Conflict as exc:
+            raise changes.Conflict("其他会话正在处理此草案，请刷新后重试。") from exc
+        yield
+
+
 def save_draft(job):
     import re
     root = Path(job["workspace"]).resolve()
@@ -998,14 +1017,14 @@ def load_draft(root, draft_id):
     if path.is_symlink():
         raise ValueError("无效的流程草案文件")
     job = json.loads(path.read_text(encoding="utf-8"))
-    if job.get("workspace") != str(Path(root).resolve()):
+    if job.get("workspace") != str(Path(root).resolve()) or job.get("id") != draft_id:
         raise ValueError("流程草案不属于当前项目")
     return job
 
 
 def update_draft_overrides(root, draft_id, raw_overrides):
     clean = validate_overrides(raw_overrides, root, check_skills=True)
-    with DRAFT_LOCK:
+    with draft_lock(root, draft_id):
         job = load_draft(root, draft_id)
         if job["state"] != "draft":
             raise ValueError("该草案已批准或丢弃")
@@ -1015,7 +1034,7 @@ def update_draft_overrides(root, draft_id, raw_overrides):
 
 
 def discard_draft(root, draft_id):
-    with DRAFT_LOCK:
+    with draft_lock(root, draft_id):
         job = load_draft(root, draft_id)
         if job["state"] != "draft":
             raise ValueError("该草案已批准或丢弃")
@@ -1029,13 +1048,15 @@ def list_drafts(root, limit=12):
     folder = _drafts_folder(root)
     out = []
     try:
-        files = sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
+        files = sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
         for p in files:
+            if len(out)>=limit:
+                break
             try:
                 job = json.loads(p.read_text(encoding="utf-8"))
                 if job.get("workspace") != str(Path(root).resolve()) or job.get("state") != "draft":
                     continue
-                out.append({"draft_id": job["id"], "goal": job.get("goal", "")[:120],
+                out.append({"draft_id": job["id"], "session": job.get("session"), "goal": job.get("goal", "")[:120],
                             "token": job.get("approval_token", "")[:12],
                             "age_hours": round((time.time() - p.stat().st_mtime) / 3600, 1)})
             except (OSError, ValueError, KeyError, TypeError):

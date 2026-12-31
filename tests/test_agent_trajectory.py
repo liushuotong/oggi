@@ -192,6 +192,41 @@ class CompactionEdgeTests(unittest.TestCase):
         self.assertIn("Keep confirmed family", json.dumps(messages))
         self.assertNotIn("private raw provider data", json.dumps(messages))
 
+    def test_small_window_compacts_the_restored_prefix_instead_of_the_last_twelve_messages(self):
+        ctx = ModelContext()
+        earlier = self.history(8)
+        record = ctx.compact(earlier, summarize=lambda *_: "Keep this summary")
+        tail = [{"role": "user" if i % 2 == 0 else "assistant",
+                 "content": f"after-{i:02d} " + "z" * 1400} for i in range(16)]
+        ctx.restore_compaction(earlier + tail, record)
+        ctx.pending.append({"role": "user", "content": "Continue"})
+        ctx.window_tokens = 8192
+        messages, _ = ctx.begin("test", {"role": "system", "content": "system"}, tail[-12:],
+                                {"role": "user", "content": '{"request":"Continue"}'})
+        self.assertTrue(ctx.request_fits(messages))
+        self.assertIn("Keep this summary", str(messages))
+        self.assertIn("after-00", str(messages))
+        self.assertIn("after-15", str(messages))
+        self.assertEqual(json.loads(messages[-1]["content"])["request"], "Continue")
+
+    def test_local_goal_survives_budgeted_resume_with_a_long_pending_dialogue(self):
+        ctx = ModelContext()
+        earlier = [{"role":"user","content":"Preserve the original sampling units"},
+                   {"role":"assistant","content":"Observations " * 1000}]
+        record = ctx.compact(earlier)
+        tail = [{"role":"user" if i % 2 == 0 else "assistant",
+                 "content":f"new-{i:02d} " + "x" * 1400} for i in range(16)]
+        ctx.restore_compaction(earlier + tail, record)
+        ctx.pending.append({"role":"user","content":"Continue"})
+        ctx.window_tokens = 8192
+        messages, _ = ctx.begin("test", {"role":"system","content":"system"}, tail[-12:],
+                                {"role":"user","content":'{"request":"Continue"}'})
+        self.assertTrue(ctx.request_fits(messages))
+        self.assertIn("Preserve the original sampling units", str(messages))
+        self.assertIn("new-00", str(messages))
+        self.assertIn("new-15", str(messages))
+        self.assertEqual(str(messages).count("Continue"), 1)
+
     def test_known_small_window_trims_history_but_never_changes_current_request(self):
         ctx=ModelContext()
         ctx.window_tokens=8192

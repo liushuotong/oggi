@@ -8,7 +8,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from oggi.agents.agents import checkpoint
+from oggi.agents.agents import chat_input, checkpoint
 from oggi.agents.agents.conversation import Session
 from oggi.agents.llm import provider, chatgpt, http_worker
 
@@ -89,6 +89,122 @@ class DesktopActivity(unittest.TestCase):
         saved=checkpoint.read(self.root,self.session.session_id)
         self.assertNotIn("example-private-credential",str(saved))
         self.assertNotIn("Looking for files.",str(saved["history"]))
+
+        restored = self.fresh()
+        self.events.clear()
+        checkpoint.switch(restored, self.root, self.session.session_id)
+        rows = [(k, p) for k, p in self.events if p.get("restored")]
+        self.assertEqual([k for k, _ in rows], ["transcript_delta", "thinking_end", "execution_detail",
+                                               "thinking_end", "transcript_delta"])
+        self.assertEqual(rows[2][1]["status"], "completed")
+        self.assertTrue(rows[2][1]["title"].startswith("list"))
+        self.assertNotIn("example-private-credential", str(rows))
+
+    def test_activity_replay_uses_the_original_position_and_never_restarts_timers(self):
+        s = self.session
+        s.say("First", role="user")
+        event = dict(id="read-1", title="read_text file.tsv", output="", error="", elapsed_ms=0)
+        s.execution_detail(dict(event, status="running"))
+        s.say("Inspecting the file")
+        s.execution_detail(dict(event, status="failed", error="sample error", elapsed_ms=34))
+        s.execution_detail(dict(event, id="unfinished", status="running"))
+        checkpoint.autosave(s)
+        self.events.clear()
+        checkpoint.switch(self.fresh(), self.root, s.session_id)
+        rows = [p for k, p in self.events if k == "execution_detail"]
+        self.assertEqual([(r["after"], r["status"]) for r in rows], [(1, "failed"), (2, "cancelled")])
+        self.assertEqual(rows[0]["error"], "sample error")
+        self.assertTrue(all(r["restored"] for r in rows))
+
+    def test_fork_and_edit_replay_only_prefix_activity_without_parent_usage(self):
+        s = self.session
+        s.say("First question", "user")
+        options = {}
+        s.attach_activity(options, "local")
+        options["model_activity"]("Before reading")
+        options["activity_end"]()
+        tool = dict(id="read-1", title="read_text x", status="completed",
+                    output="observed", error="", elapsed_ms=25)
+        s.execution_detail(tool)
+        options["model_activity"]("After reading")
+        options["activity_end"]()
+        s._trace(dict(kind="request", hit=5, miss=8))
+        s.say("First answer")
+        s.say("Future question", "user")
+        s.execution_detail(dict(tool, id="second", output="Future output"))
+        options["model_activity"]("Future reasoning")
+        options["activity_end"]()
+        s.say("Future answer")
+        for row in s.trace:
+            if row["kind"] == "thinking":
+                row.pop("after", None)  # Legacy thinking rows are matched by id.
+        for action in (dict(index=1), dict(index=2, edit=True)):
+            with self.subTest(action=action):
+                branch = chat_input.fork(s, action)
+                saved = checkpoint.read(self.root, branch["id"])
+                self.assertNotIn("Future", str(saved))
+                self.events.clear()
+                child = self.fresh()
+                checkpoint.switch(child, self.root, branch["id"])
+                self.assertEqual(child.request_usage()["requests"], 0)
+                self.assertEqual([r["kind"] for r in child.trace],
+                                 ["user", "thinking", "tool", "thinking", "assistant"])
+                replay = [(k, p) for k, p in self.events if p.get("restored") and k != "transcript_delta"]
+                self.assertEqual([k for k, _ in replay], ["thinking_end", "execution_detail", "thinking_end"])
+                self.assertEqual(replay[1][1]["output"], "observed")
+                self.assertTrue(all(type(p["started_at"]) is int for _, p in replay))
+        first = chat_input.fork(s, dict(index=0))
+        self.assertEqual([r["kind"] for r in checkpoint.read(self.root, first["id"])["trajectory"]], ["user"])
+        empty = chat_input.fork(s, dict(index=0, edit=True))
+        self.assertNotIn("First question", str(checkpoint.read(self.root, empty["id"])))
+
+    def test_fork_omits_tool_results_that_arrived_after_the_cut(self):
+        s = self.session
+        s.say("First", "user")
+        tool = dict(id="slow", title="read_text x", error="", elapsed_ms=0)
+        s.execution_detail(dict(tool, status="running", output=""))
+        s.say("In progress")
+        s.execution_detail(dict(tool, status="completed", output="future output"))
+        branch = chat_input.fork(s, dict(index=1))
+        self.assertNotIn("future output", str(checkpoint.read(self.root, branch["id"])))
+
+    def test_steering_anchors_each_segment_to_the_correct_message(self):
+        s = self.session
+        pending = []
+        def drain():
+            corrections = pending[:]
+            pending.clear()
+            for text in corrections:
+                s.say(text, "user")
+            return corrections
+        s.drain_steers = drain
+        def reply(url, body, **kwargs):
+            if len(s.history) == 1:
+                pending.append("Correction")
+                thought, answer = "Before correction", "Discard this"
+            else:
+                thought, answer = "After correction", "Final"
+            return json.dumps({"choices": [{"message": {"content": answer, "reasoning_content": thought}}]})
+        with patch.object(provider, "_post_json", side_effect=reply):
+            s.turn("Initial question")
+        self.assertEqual([r["after"] for r in s.thinking_records], [1, 2])
+        # Also recover the original desktop format with stale steering anchors.
+        saved = checkpoint.read(self.root, s.session_id)
+        saved.pop("summary", None)
+        for row in saved["display_activity"]:
+            row["after"] = 1
+            row.pop("started_at", None)
+        for row in saved["trajectory"]:
+            if row["kind"] == "thinking":
+                row.pop("after", None)
+        checkpoint._write(checkpoint._path(self.root, s.session_id), saved)
+        self.events.clear()
+        resumed = self.fresh()
+        checkpoint.switch(resumed, self.root, s.session_id)
+        sequence = [p.get("item", p)["text"] for _, p in self.events if p.get("restored")]
+        self.assertEqual(sequence, ["Initial question", "Before correction", "Correction", "After correction", "Final"])
+        branch = chat_input.fork(resumed, dict(index=1))
+        self.assertNotIn("After correction", str(checkpoint.read(self.root, branch["id"])))
 
     def test_cancel_preserves_partial_and_stops_timer(self):
         def post(*args,**kw):

@@ -253,6 +253,9 @@ def switch(session, workspace, key):
     session.emit("transcript_reset", {"conversation": True, "new_chat": key == "new"})
     # Activity is display-only. Older checkpoints contain just the dialogue.
     by_position = {}
+    ledger = session.trace if session.desktop_activity and key != "saved" else ()
+    thoughts = {r["id"]: r for r in ledger if r["kind"] == "thinking"}
+    user_positions = [i for i, msg in enumerate(session.history, 1) if msg["role"] == "user"]
     records = data.get("display_activity")
     if isinstance(records, list):
         for row in records[-250:]:
@@ -263,8 +266,32 @@ def switch(session, workspace, key):
                     and isinstance(row.get("model"),str) and type(row.get("elapsed_ms")) is int
                     and ((row["text"] and row.get("status") in ("completed","failed","cancelled"))
                          or (not row["text"] and row.get("status")=="unavailable" and row.get("summary") is True))):
+                trace = thoughts.get(row["id"])
+                if trace:
+                    # Older clients anchored all reasoning to the first prompt,
+                    # even when a correction had already opened another turn.
+                    if "after" not in trace and 0 < trace["turn"] <= len(user_positions):
+                        row["after"] = max(row["after"], user_positions[trace["turn"] - 1])
+                    row.setdefault("started_at", trace["at"] - row["elapsed_ms"])
                 session.thinking_records.append(row)
-                by_position.setdefault(row["after"],[]).append(row)
+                by_position.setdefault(row["after"], []).append(("thinking_end", row))
+    # Reuse the bounded, sanitized tool ledger. Only replay entries with a known
+    # dialogue position. A portable manual checkpoint has no private chat UI.
+    for r in ledger:
+        pos = r.get("after")
+        if (r["kind"] != "tool" or type(pos) is not int or not 0 < pos <= len(session.history)
+                or not all(isinstance(r.get(k), str) for k in ("title", "status", "output", "error"))
+                or type(r.get("elapsed_ms")) is not int):
+            continue
+        tool = {k: r[k] for k in ("id", "title", "status", "output", "error", "elapsed_ms")}
+        if tool["status"] == "running":
+            tool["status"] = "cancelled"
+        tool.update(after=pos, started_at=r["at"])
+        by_position.setdefault(pos, []).append(("execution_detail", tool))
+    # Use ledger order for ties (fast local calls can finish in the same millisecond).
+    order = {r["id"]: i for i, r in enumerate(ledger)}
+    for rows in by_position.values():
+        rows.sort(key=lambda event: order.get(event[1]["id"], -1))
     checks={}
     local=data.get("local_checks")
     if isinstance(local,list) and key!="saved":
@@ -290,8 +317,8 @@ def switch(session, workspace, key):
             "item_type": "message" if msg["role"] == "user" else "markdown"}})
         restore_checks(index)
         if session.desktop_activity:
-            for record in by_position.get(index,[]):
-                session.emit("thinking_end", {**record, "restored":True})
+            for event, record in by_position.get(index,[]):
+                session.emit(event, {**record, "restored":True})
     session.snapshot()
     session.emit("desktop_design", session.design)
     session.notice("New conversation" if key == "new" else "Resumed · " + title(session.history))

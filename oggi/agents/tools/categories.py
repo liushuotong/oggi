@@ -58,6 +58,7 @@ def _with_native_tools(groups):
 
 def catalog(*, desktop=False):
     from .registry import LEGACY_TBTOOLS
+    from ..agents.environment import legacy_commands
 
     groups = _with_native_tools([
         _group("references", "植物参考数据", "Plant reference data", "family tree synteny",
@@ -224,7 +225,8 @@ def catalog(*, desktop=False):
                      "查看已配置的 MCP 服务、工具和资源。", "List configured MCP servers, tools and resources.",
                      "服务配置和操作", "Server configuration and operation", "工具列表或调用结果", "Tool list or operation result")),
     ])
-    if LEGACY_TBTOOLS and not desktop:
+    legacy = legacy_commands() if desktop else LEGACY_TBTOOLS
+    if legacy:
         adapters = (
             _tool("tbtools-plugin", "调用旧版 TBtools 插件", "Legacy TBtools plugin",
                   "通过 Java 运行已安装的插件。", "Run a locally installed Java plugin.",
@@ -234,5 +236,5 @@ def catalog(*, desktop=False):
                   "带行列名的矩阵", "Labeled matrix", "热图", "Heatmap"),
         )
         integrations = next(g for g in groups if g["id"] == "integration")
-        integrations["tools"].extend(t for t in adapters if t["name"] in LEGACY_TBTOOLS)
+        integrations["tools"].extend(t for t in adapters if t["name"] in legacy)
     return groups

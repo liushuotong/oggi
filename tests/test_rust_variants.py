@@ -99,6 +99,22 @@ class Variants(unittest.TestCase):
     def test_normalize(self):
         self.assertEqual(self.invoke(mode="normalize").read_text(), HEADER + ROW)
 
+    def test_normalized_nonvariant_has_no_alt(self):
+        data = HEADER + ROW.replace("A,CG", ".").replace("0/1", "0/0")
+        src = self.root / "site.vcf"
+        src.write_text(data)
+        out = self.root / "counts.tsv"
+        args = command_parser("vcf-summary").parse_args(["--input", str(src), "-o", str(out)])
+        args.func(args)
+        self.assertEqual(out.read_text().splitlines()[1], "chr1\t1\t0\t1\t0\t0\t0\t0")
+        with ZipFile(self.invoke(data, mode="normalize", report=True)) as z:
+            self.assertEqual(z.read("calls.vcf"), data.encode())
+            self.assertIn(b"chr1\t1\t0\t0\t0\t0", z.read("counts.tsv"))
+        with self.assertRaises(SystemExit):
+            self.invoke(data)
+        with self.assertRaises(SystemExit):
+            self.invoke(HEADER + ROW.replace("A,CG", "A,."), mode="normalize")
+
     def test_output_invalid(self):
         for data in [
             HEADER.replace("freeBayes", "unexpected"),

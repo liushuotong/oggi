@@ -45,6 +45,67 @@ class UsageTests(unittest.TestCase):
         for text in ("test-session", "private", "super-secret", "prompt", "response"):
             self.assertNotIn(text.encode(), raw)
 
+    def test_measured_counts_each_retry_once_and_uses_final_stream_snapshot(self):
+        checkpoints=[]
+        def request():
+            with log.attempt("test","m",{},self.cancel):
+                log.tokens(6,1)
+                log.tokens(6,3)
+                log.retry()
+                log.tokens(10,2)
+            with log.attempt("test","m",{},self.cancel):
+                log.tokens(5,None)
+        _, usage, error=log.measured(request,before_retry=lambda *v:checkpoints.append(v))
+        self.assertIsNone(error)
+        self.assertEqual(usage,[21,5])
+        self.assertEqual((usage.attempts,usage.unknown),(3,1))
+        self.assertEqual(checkpoints,[(9,0),(21,0)])
+        self.assertEqual(log.report(self.session)["totals"]["requests"],3)
+
+    def test_measured_budget_interrupt_does_not_double_charge(self):
+        def stop(*_):
+            raise InterruptedError("budget")
+        def request():
+            with log.attempt("test","m",{},self.cancel):
+                log.tokens(4,6)
+                log.retry()
+                raise AssertionError("The second attempt should not run")
+        _, usage, error=log.measured(request,before_retry=stop)
+        self.assertIsInstance(error,InterruptedError)
+        self.assertEqual((usage,usage.attempts,usage.unknown),([4,6],1,0))
+        self.assertEqual(log.report(self.session)["totals"]["requests"],1)
+
+    def test_research_checks_budget_before_nonstreaming_fallback(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        seen=[]
+        class Local(BaseHTTPRequestHandler):
+            def do_POST(self):
+                payload=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                seen.append(payload["stream"])
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b"streaming not supported")
+            def log_message(self,*args):
+                pass
+        def check(total,unknown):
+            self.assertEqual((total,unknown),(0,1))
+            raise InterruptedError("unreported usage")
+        with HTTPServer(("127.0.0.1",0),Local) as server:
+            worker=threading.Thread(target=server.serve_forever,daemon=True)
+            worker.start()
+            try:
+                def request():
+                    return self.call(base_url=f"http://127.0.0.1:{server.server_port}",
+                                     api_key="",model_activity=lambda _:None,purpose="research")
+                with patch.dict(os.environ,{"no_proxy":"127.0.0.1"}):
+                    _,usage,error=log.measured(request,before_retry=check)
+            finally:
+                server.shutdown()
+                worker.join(5)
+        self.assertIsInstance(error,InterruptedError)
+        self.assertEqual((usage.attempts,usage.unknown),(1,1))
+        self.assertEqual(seen,[True])
+
     def test_retries_failures_and_missing_counts(self):
         body = {"choices":[{"message":{"content":"ok"}}]}
         with patch.object(provider, "_post_json", side_effect=[provider.ToolsUnsupported(), json.dumps(body)]):

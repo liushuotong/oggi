@@ -64,6 +64,9 @@ app.once('browser-window-created',(_,win)=>{
   try{
    await until(input)
    debug.attach()
+   // Hiding the native test window can deliver a late OS blur in the middle
+   // of a simulated drag. Keep page focus stable between the explicit exit events.
+   await debug.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
    await setFiles([folder,doc])
    wc.send('event',{event_type:'transcript_delta',payload:{item:{role:'user',text:'Check file labels'}}})
    wc.send('event',{event_type:'transcript_delta',payload:{item:{role:'agent',text:'Ready for the comparison.'}}})
@@ -142,7 +145,7 @@ app.once('browser-window-created',(_,win)=>{
    await key(input,'Tab')
    await until(btn('.chatRef'))
    console.log('Disk-backed file and folder drop, focus, deduplication, in-flight submit and # keyboard passed.')
-   await click('.toolbar .projectButton')
+   await click('.top .projectButton')
    const tree=btn('.treePicker .fileTree'),location=btn('.treePicker input[aria-label]')
    await until(btn('.treePicker [role=treeitem][title$="alpha"]'))
    await key(tree,'ArrowDown')
@@ -165,11 +168,11 @@ app.once('browser-window-created',(_,win)=>{
     assert(go)
     await key(location,'Escape')
     await until('!document.querySelector(".treePicker")')
-    await click('.toolbar .projectButton')
+    await click('.top .projectButton')
     go()
     await delay(180)
     assert.equal(await js(location+'.value'),cwd)
-    assert.equal(await js(btn('.toolbar .projectButton')+'.title'),cwd)
+    assert.equal(await js(btn('.top .projectButton')+'.title'),cwd)
    }finally{fs.promises.readdir=readDir;go?.()}
    await key(location,'Escape')
    await until('!document.querySelector(".treePicker")')

@@ -77,7 +77,7 @@ def validation(p, winner, v):
     return True
 
 
-def check_text(draft, v):
+def check_text(draft, v, *, get=None, keys=()):
     stats = v.get("statistics")
     if not stats:
         return
@@ -94,12 +94,34 @@ def check_text(draft, v):
             ),
             "Unsupported perfect-performance claim",
         )
+    fields = {"report": claim, "limitations": draft.get("limitations","")}
+    check(isinstance(fields["limitations"],str), "Invalid limitations")
     if str(draft.get("metric_bindings", "")):
         check(
             draft["metric_bindings"]
-            == digest({"report": claim, "limitations": draft["limitations"], "statistics": stats}),
+            == digest({**fields, "statistics": stats}),
             "Draft measurement binding mismatch",
         )
+    if "_metric_template" not in draft and not any(re.search(r"\d",v) for v in fields.values()):
+        return  # Earlier qualitative-only reports.
+    from . import auto, fusion
+    context = auto.draft_metrics(get,keys) if get is not None else {"validation":stats}
+    if "_metric_template" in draft:
+        template=draft["_metric_template"]
+        check(isinstance(template,dict) and template.keys()==fields.keys(),"Invalid measurement template")
+        rendered=dict(template)
+        fusion.render_draft(rendered,context)
+        check(all(rendered[k]==v for k,v in fields.items()),"Draft numbers disagree with recorded metrics")
+    else:
+        # Pre-template fusion records saved the referenced keys. Only allow
+        # their recorded representations, never an arbitrary self-signed number.
+        metric_keys=draft.get("_fusion",{}).get("assessment",{}).get("metric_keys",[])
+        table=fusion.metrics(context)
+        check(draft.get("metric_bindings") and isinstance(metric_keys,list) and metric_keys
+              and all(isinstance(k,str) and k in table for k in metric_keys),
+              "Draft numbers must reference recorded metrics")
+        actual={n for text in fields.values() for n in re.findall(r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?",text)}
+        check(actual=={format(table[k],".6g") for k in metric_keys},"Draft numbers disagree with recorded metrics")
 
 
 def verify(snapshot):
@@ -143,7 +165,8 @@ def verify(snapshot):
                 validation(p, winner, obj)
                 checks.append(ident)
         elif stage == "draft":
-            check_text(obj, snapshot["artifacts"][latest["validate"]])
+            check_text(obj, snapshot["artifacts"][latest["validate"]],
+                       get=lambda name:snapshot["artifacts"][latest[name]], keys=latest)
         elif stage == "audit":
             check(
                 obj["replay_scores"] == snapshot["artifacts"][latest["experiment"]]["scores"],

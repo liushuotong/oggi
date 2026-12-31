@@ -291,6 +291,7 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
         raise InterruptedError("Cancelled")
     worker = Path(__file__).with_name("http_worker.py").resolve()
     body = json.dumps({"endpoint": endpoint, "payload": payload, "api_key": api_key,
+                       "defer_stream_retry": usage_log.guarded_retry(),
                        "timeout": timeout_seconds, "anthropic": anthropic, "deltas": bool(output_delta)}).encode()
     deadline = time.monotonic() + timeout_seconds
     with subprocess.Popen([sys.executable, "-I", "-S", str(worker)], stdin=subprocess.PIPE,
@@ -338,6 +339,15 @@ def _post_json(endpoint: str, payload: dict[str, Any], *, api_key: str, timeout_
                 proc.kill()
             proc.wait()
             reader.join()
+        if envelope.get("deferred_stream_retry") and payload.get("stream"):
+            usage_log.retry()
+            plain = {**payload, "stream": False}
+            plain.pop("stream_options", None)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Timed out waiting for the model endpoint.")
+            return _post_json(endpoint, plain, api_key=api_key, timeout_seconds=remaining,
+                              cancel=cancel, anthropic=anthropic)
         if envelope.get("tools_unsupported"):
             raise ToolsUnsupported("This model does not accept native tools.")
         if "error" in envelope:

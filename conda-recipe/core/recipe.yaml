@@ -19,6 +19,7 @@ requirements:
     - pip
   run:
     - python >=3.11
+    - python-quickjs ==1.19.4
     - numpy
     - scipy
     - pandas
@@ -34,7 +35,10 @@ tests:
       imports:
         - oggi
         - orthofinder_hog
+        - quickjs
   - script: oggi --version
+  - script: python -c "import quickjs; assert quickjs.Context().eval('42') == 42"
+  - script: oggi research cycle --help
   - script: python -c "import importlib.util; assert importlib.util.find_spec('oggi.desktop') is None"
 
 about:

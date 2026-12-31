@@ -15,6 +15,7 @@ build:
       else:
         - mkdir -p "$PREFIX/libexec/oggi" "$PREFIX/bin"
         - install -m 755 "$RECIPE_DIR/../dist/native/${{ target_platform }}/oggi-agents-tui" "$PREFIX/libexec/oggi/"
+        - install -m 755 "$RECIPE_DIR/../dist/native/${{ target_platform }}/oggi-tables" "$RECIPE_DIR/../dist/native/${{ target_platform }}/oggi-tbtools" "$PREFIX/bin/"
         - install -m 755 "$RECIPE_DIR/../dist/native/${{ target_platform }}"/agat_* "$PREFIX/bin/"
 
 requirements:
@@ -49,6 +50,8 @@ requirements:
 
 tests:
   - script: oggi --version
+  - script: oggi research cycle --help
+  - script: oggi tools --json
 
 about:
   homepage: https://github.com/liushuotong/oggi

@@ -1,5 +1,6 @@
 """Regression checks for independently verified audit findings; tools are mocked."""
 import argparse
+from contextlib import chdir
 import importlib.util
 import json
 import os
@@ -38,6 +39,43 @@ class ParserRegressionTests(unittest.TestCase):
         for reader in (sc.load_bed,wg.read_agat_bed):
             with self.assertRaisesRegex(ValueError,'ambiguous'):
                 reader(file)
+
+    def test_subcoli_preserves_numeric_and_na_identifiers(self):
+        hits = self.root / 'hits.tsv'
+        for gene_a, gene_b in [('101', '202'), ('0001', '1'), ('NA', '002')]:
+            with self.subTest(genes=(gene_a, gene_b)):
+                rows = []
+                for asm, gene in [('A', gene_a), ('B', gene_b)]:
+                    bed = self.root / (asm + '.bed')
+                    bed.write_text(f'chr1\t0\t10\t{gene}\n')
+                    rows.append(dict(assembly=asm, bed=str(bed)))
+                hits.write_text(f'{gene_a}\t{gene_b}\t90\t1\t0\t0\t1\t1\t1\t1\t1e-30\t90\n')
+                pairs = sc.batch_member_pair_collinearity(
+                    rows, {gene_a: 'A', gene_b: 'B'}, hits, backend='python', verbose=False)
+                self.assertEqual(pairs[['gene_1', 'gene_2']].values.tolist(), [[gene_a, gene_b]])
+
+    def test_blast_matrix_literal_ids_and_inclusive_coordinates(self):
+        from oggi.matrices.blastp import process_blastp_output
+        target, hits = self.root / 'target.fa', self.root / 'hits.tsv'
+        target.write_text('>0001\nM\n>1\nMPQT\n>NA\nMRTA\n')
+        hits.write_text('0001\t1\t100\t1\t0\t0\t1\t1\t3\t3\t0\t30\n'
+                        '1\tNA\t80\t4\t0\t0\t1\t4\t4\t1\t0\t80\n')
+        alignment, similarity = process_blastp_output(target, hits, ['0001', '1', 'NA'])
+        self.assertEqual(similarity.loc['0001', '1'], 1)
+        self.assertEqual(alignment.loc['0001', '1'], 1)
+        self.assertEqual(alignment.loc['1', '0001'], .25)
+        self.assertEqual(alignment.loc['1', 'NA'], .8)
+        self.assertEqual(alignment.loc['NA', '1'], .8)
+
+    def test_blast_records_cannot_shift_ids_or_omit_scores(self):
+        hits = self.root / 'hits.tsv'
+        row = '0001\t1\t90\t1\t0\t0\t1\t1\t1\t1\t0\t70'
+        for text in (row + '\t42', row.rsplit('\t', 1)[0], row + '\n3\t4'):
+            hits.write_text(text + '\n')
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, '12 tab-separated columns'):
+                sc._read_blast(hits)
+        hits.write_text('')
+        self.assertTrue(sc._read_blast(hits).empty)
 
     def test_nonfinite_and_empty_scoring_rejected(self):
         with self.assertRaises(ValueError):
@@ -84,7 +122,7 @@ class UpstreamIntegrationTests(unittest.TestCase):
 
     def test_mcscanx_pair_adapter_no_name_collision(self):
         import mcscan_all_vs_all as m
-        with patch.object(m,'_match_stems',return_value=[('A','A.gff','A.fa'),('B','B.gff','B.fa')]), \
+        with chdir(self.root), patch.object(m,'_match_stems',return_value=[('A','A.gff','A.fa'),('B','B.gff','B.fa')]), \
              patch.object(m,'prepare_gene_inputs',side_effect=lambda rows,cache:rows), \
              patch.object(m.pre,'sub_collinearity_gff_process',side_effect=lambda g,s:(g,'cds',s,s+'.bed')), \
              patch.object(m,'bed_to_gff_for_mcscanx'), patch.object(m,'mcscanx_BLASTP'), \
@@ -92,6 +130,41 @@ class UpstreamIntegrationTests(unittest.TestCase):
             names,prefixes=m.run_mcscanx('gff','fa',verbose=False)
         self.assertEqual(names,['A','B'])
         pair.assert_called_once()
+
+    def test_mcscanx_underscores_do_not_merge_pairs_or_replace_assembly_gff(self):
+        from oggi.synteny import mcscanx as m
+        stems = ['A', 'A_B', 'A_B_C', 'B', 'B_C', 'C']
+        matched = [(name, f'{name}.gff', f'{name}.fa') for name in stems]
+
+        def preprocess(gff, genome):
+            name = pathlib.Path(gff).stem
+            pathlib.Path(gff).write_text('assembly ' + name)
+            pathlib.Path(name + '.pep').write_text(f'>{name}1\nMPQT\n')
+            pathlib.Path(name + '.bed').write_text(f'chr1\t0\t12\t{name}1\n')
+            return gff, 'cds', name + '.pep', name + '.bed'
+
+        def diamond(cmd, check):
+            db = pathlib.Path(cmd[cmd.index('--db') + 1])
+            if cmd[1] == 'makedb':
+                db.write_text('database')
+            else:
+                self.assertEqual(db.read_text(), 'database')
+                pathlib.Path(cmd[cmd.index('--out') + 1]).touch()
+
+        with chdir(self.root), patch.object(m, '_match_stems', return_value=matched), \
+                patch.object(m.pre, 'sub_collinearity_gff_process', side_effect=preprocess), \
+                patch.object(m.shutil, 'which', return_value='diamond'), \
+                patch.object(m.subprocess, 'run', side_effect=diamond), patch.object(m, 'run_mcscanx_pair'):
+            pathlib.Path('A.pep.dmnd').write_text('prior database')
+            _, prefixes = m.run_mcscanx('gff', 'fa', verbose=False)
+            self.assertEqual(len(set(prefixes)), 15)
+            self.assertTrue(all(pathlib.Path(p + '.gff').is_file() for p in prefixes))
+            self.assertTrue(all(pathlib.Path(p + '.blast').is_file() for p in prefixes))
+            self.assertEqual(pathlib.Path('A.pep.dmnd').read_text(), 'prior database')
+            self.assertFalse(list(pathlib.Path('mcscanx_pairs').rglob('*.dmnd')))
+            self.assertEqual(pathlib.Path('A_B.gff').read_text(), 'assembly A_B')
+            self.assertEqual(pathlib.Path('A_B_C.gff').read_text(), 'assembly A_B_C')
+            self.assertEqual(sum(pathlib.Path(p).name == 'A_B_C' for p in prefixes), 2)
 
     def test_reduce_identify_subcoli_chain_with_mocked_external_tools(self):
         import oggi

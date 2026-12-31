@@ -182,6 +182,7 @@ ipcMain.handle('request',async(e,name,a,b)=>{
  case 'computerControl':return computer.control(a)
  case 'draft':return chatState.saveDraft(a)
  case 'taskRead':return chatState.acknowledge(a,b)
+ case 'discardRecovery':return chatState.discardRecovery(a)
  case 'screenshot':return chatState.screenshot(a)
  case 'imageReferences':return chatState.images(a,b)
  case 'imagePreview':return chatState.preview(a)
@@ -198,7 +199,7 @@ ipcMain.handle('request',async(e,name,a,b)=>{
   await shell.openExternal(url.href);return
  }
  case 'save':
-  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','compactPercent','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','layout','shortcuts','collapsedProjects','chatDelivery','researchDelivery','computerUse','computerPreview','computerVision','computerShow'])if(key in a)prefs[key]=a[key]
+  for(const key of ['dark','language','projects','motion','typing','auto_title','folder','size','section','threshold','compactPercent','modelCompact','contextWindows','connectionOrder','suggestions','sidebarWidth','layout','shortcuts','collapsedProjects','chatDelivery','researchDelivery','activityMode','computerUse','computerPreview','computerVision','computerShow'])if(key in a)prefs[key]=a[key]
   if('computerUse' in a||'computerPreview' in a||'computerShow' in a){
    for(const child of [bridge,navigation?.starting,...background.values()])
     post(child,'computer_config',{enabled:prefs.computerUse!==false})
@@ -297,9 +298,9 @@ ipcMain.handle('request',async(e,name,a,b)=>{
  }
  case 'git':{
   if(b?.cwd!==cwd)throw Error('Workspace changed')
+  const project=cwd,opts={cwd:project,env,windowsHide:true,maxBuffer:16*1024*1024}
   b=b.value
   if(a==='changes'){
-   const project=cwd,opts={cwd:project,env,windowsHide:true,maxBuffer:16*1024*1024}
    const root=await exec('git',['rev-parse','--show-toplevel'],opts).catch(()=>null)
    if(!root)return null
    const raw=(await exec('git',['--no-pager','status','--porcelain=v1','--no-renames','-z','--untracked-files=all','--','.'],opts)).stdout
@@ -308,9 +309,20 @@ ipcMain.handle('request',async(e,name,a,b)=>{
     return {status:row.slice(0,2),name:p.relative(project,path),path}
    })
   }
+  if(a==='commit'){
+   // The tree lists only this project. A plain commit consumes the whole
+   // index, whereas a path-limited commit would include unstaged edits.
+   const prefix=(await exec('git',['rev-parse','--show-prefix'],opts)).stdout.replace(/\r?\n$/,'')
+   if(prefix){
+    const staged=(await exec('git',['diff','--cached','--no-relative','--no-renames','--name-only','-z','--'],opts)).stdout
+    if(staged.split('\0').some(name=>name&&!name.startsWith(prefix)))
+     throw Error(prefs.language==='en'?'Staged changes outside this project. Open the repository root to review and commit.':'项目外也有暂存文件。请打开仓库根目录核对后提交。')
+   }
+   if(project!==cwd)throw Error('Workspace changed')
+  }
   const args={status:['status','--short','--branch'],diff:['diff','--no-ext-diff','HEAD'],log:['log','-15','--oneline'],stage:['add','--',b],unstage:['restore','--staged','--',b],commit:['commit','-m',b]}[a]
   if(!args)throw Error('Unknown Git operation')
-  return (await exec('git',['--no-pager','--literal-pathspecs',...args],{cwd,env,windowsHide:true})).stdout
+  return (await exec('git',['--no-pager','--literal-pathspecs',...args],opts)).stdout
  }
  case 'runFiles':{
   if(a.cwd!==cwd||!/^run-[\w-]+$/.test(a.run))throw Error('Invalid run')
@@ -366,7 +378,11 @@ app.whenReady().then(()=>{
  session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false))
  const chrome={backgroundColor:(typeof prefs.dark==='boolean'?prefs.dark:nativeTheme.shouldUseDarkColors)?'#191919':'#ffffff',
  title:'oggi',titleBarStyle:mac?'hiddenInset':'default',trafficLightPosition:mac?{x:13,y:12}:undefined,autoHideMenuBar:true}
- window=new BrowserWindow({...chrome,width:1190,height:802,minWidth:1080,minHeight:700,
+ // Electron reports device-independent pixels. A scaled Windows desktop can be
+ // smaller than the usual minimum even before the taskbar and window frame.
+ const area=require('electron').screen.getPrimaryDisplay().workAreaSize
+ window=new BrowserWindow({...chrome,width:Math.min(area.width,1190),height:Math.min(area.height,802),
+ minWidth:Math.min(area.width,win?760:1080),minHeight:Math.min(area.height,win?480:700),
  webPreferences:{preload:p.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}})
  window.webContents.on('will-navigate',e=>e.preventDefault())
  const popout=require('node:url').pathToFileURL(p.join(__dirname,'popout.html')).href

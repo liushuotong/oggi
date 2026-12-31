@@ -86,7 +86,7 @@ Open **Workflow → Library** to customize a family, phylogeny or combined workf
 | [Tools and command previews](docs/tbtools-store-ports.md) | [Research and review](GUIDE.md#research-in-project-chat) |
 | --- | --- |
 | ![Preview the matrix heatmap command using counts.tsv](assets/screenshots/tool-preview.png) | ![Configure skills and checks for individual research steps](assets/screenshots/research-flow.png) |
-| In **Settings → Tools & extensions**, search by task, command or plugin ID. Check the inputs and preview the command before adding it to a plan or workflow. | In **Research → Flow & skills**, assign skills and output checks to individual steps. Review the draft before launch and follow progress in the activity timeline. |
+| Open **Tools** in the toolbar and search by task, command or plugin ID. Check the inputs and preview the command before adding it to a plan or workflow. | In **Research → Flow & skills**, assign skills and output checks to individual steps. Review the draft before launch and follow progress in the activity timeline. |
 
 ### Native tools
 

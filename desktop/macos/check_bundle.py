@@ -20,6 +20,14 @@ with tempfile.TemporaryDirectory(prefix="oggi clean ") as d:
             raise RuntimeError(f"{args[0]}: {result.stdout.decode(errors='replace')[-1300:]}")
         return result.stdout.decode(errors="replace")
     print(run("oggi","--version").strip(),flush=True)
+    catalog = json.loads((resources/"app/build/catalog.json").read_text(encoding="utf-8"))
+    def command_names(groups):
+        return sorted(t["name"] for g in groups for t in g["tools"] if t["kind"]=="command")
+    tools = command_names(json.loads(run("oggi","tools","--json")))
+    assert tools and tools == command_names(catalog["groups"])
+    assert {"tbtools-plugin", "tbtools-heatmap"}.isdisjoint(tools)
+    assert json.loads(run("oggi","research","cycle","list"))["cycles"] == []
+    print(len(tools), "desktop and CLI commands agree", flush=True)
     print(run(resources/"oggi-tui","--smoke").strip(),flush=True)
     print(run(runtime/"python3.11","-I","-B","-c",'''
 import os,sys,json,sysconfig,ssl,sqlite3,platform

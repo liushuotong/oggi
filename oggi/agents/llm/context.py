@@ -118,6 +118,7 @@ class ModelContext:
         self.capabilities = {}
         self.turns = []
         self.pending = []
+        self._restored_prefix = None
         self.hit = self.miss = self.measured = 0
         self.prompt_bytes = 0
         self.trim_at = 160000
@@ -232,6 +233,7 @@ class ModelContext:
                 rows, tail = kept, candidate
         after = _size(rows)
         self.turns = [(after, rows)]
+        self._restored_prefix = None
         self.pending.clear()
         self.committed_state = {}
         self.next_state = {}
@@ -271,6 +273,7 @@ class ModelContext:
         else:
             tail=None
         self.turns = [(_size(rows), rows)]
+        self._restored_prefix = rows
         self.pending = _after_compaction(history[end:])
         self.visible_start = start
         self.compaction = {k:record[k] for k in fields}
@@ -288,12 +291,19 @@ class ModelContext:
         self.switch_identity(identity, history)
         self.prompt_bytes = len(system['content'].encode('utf8'))
         self.guidance_bytes = len(system['content'].partition('\nApply the following AGENTS.md')[2].encode('utf8'))
+        visible = self.pending[:-1] if self.pending and self.pending[-1]["role"] == "user" else self.pending
+        # Session.converse gives the planner a short fallback history. On
+        # resume the pending dialogue may cover many more exchanges.
+        # Only the prefix reconstructed by restore_compaction is portable.
+        # The first normal turn may contain provider-specific tool records.
+        restored = bool(visible and self.turns and self.turns[0][1] is self._restored_prefix)
+        use_pending = restored or bool(self.compaction and len(visible) > len(history))
         sizes = sum(size for size, _ in self.turns) + _size(self.pending)
         if sizes > self.trim_at:
             self.committed_state = {}
             # Leave room for follow-ups before changing the cached prefix again.
             # A model summary is the compacted prefix, so its turn must stay.
-            protected = 1 if self.compaction and self.compaction.get("summary") else 0
+            protected = 1 if self.compaction and (self.compaction.get("summary") or use_pending) else 0
             while len(self.turns) > protected and sizes > self.trim_at * 3 // 4:
                 size, _ = self.turns.pop(1 if protected else 0)
                 sizes -= size
@@ -305,7 +315,6 @@ class ModelContext:
             # Keep execution consent explicit even when its value is unchanged.
             state = {k: v for k, v in state.items() if k in ("request", "turn_mode", "execution_mode", "available_actions", "review_id", "dialogue", "selected_skill", "local_checks")
                      or k not in self.committed_state or v != self.committed_state[k]}
-            visible = self.pending[:-1] if self.pending and self.pending[-1]["role"] == "user" else self.pending
             if visible:
                 state["recent_terminal_messages"] = visible
         else:
@@ -314,11 +323,18 @@ class ModelContext:
                 prior = [{"role": "user", "content": "Earlier terminal output:\n" + prior[0]["content"]}, *prior[1:]]
         user = {"role": "user", "content": json.dumps(state, ensure_ascii=False, separators=(",", ":"))}
         messages = [system, *prior, user]
-        if not self.request_fits(messages, self.schema_bytes):
+        if not self.request_fits(messages, self.schema_bytes) or (
+                use_pending and self.window_tokens is None and sizes > self.trim_at):
             # Rebuild from portable dialogue when the actual request would exceed
             # the known window. Never shorten the current request or its plan state.
             summary = self.turns[0][1][:1] if self.compaction and self.compaction.get("summary") and self.turns else []
-            prior = [*summary, *_compact_rows(history)]
+            # First shorten the new dialogue. Keep the earlier local goal and
+            # retained exchanges whenever both blocks now fit in the window.
+            prefix = self._restored_prefix if restored else summary
+            recent = _compact_rows(visible if use_pending else history)
+            prior = [*prefix, *recent]
+            if restored and self.window_tokens is None and _size(prior) > self.trim_at:
+                prior = [*summary, *recent]
             state = {**self.next_state, "request": json.loads(user["content"])["request"]}
             user = {"role": "user", "content": json.dumps(state, ensure_ascii=False, separators=(",", ":"))}
             messages = [system, *prior, user]
@@ -330,6 +346,7 @@ class ModelContext:
             self.pending.clear()
             self.committed_state = {}
         self._turn_request = user
+        self._restored_prefix = None
         return messages, len(messages) - 1 if self.turns else 1
 
     def switch_identity(self, identity, history):
@@ -337,6 +354,7 @@ class ModelContext:
             record = self.compaction
             summary_row = self.turns[0][1][0] if record and record.get("summary") and self.turns else None
             self.compaction = None
+            self._restored_prefix = None
             self.turns.clear()
             self.capabilities.clear()
             self.committed_state = {}

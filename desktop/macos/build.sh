@@ -10,7 +10,7 @@ app="$work/oggi.app"
 res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res" "$work/oggi.iconset"
 "$python_bin" -B - "$res" "$(command -v node || true)" <<'PY'
-import sys, json, pathlib, shutil, shlex
+import sys, json, pathlib, shlex
 import oggi.agents.tui_bridge
 P = pathlib.Path
 root = P(sys.argv[1])
@@ -31,7 +31,7 @@ export PATH=""" + shlex.quote(str(P(sys.executable).parent)) + """:$PATH
 exec """ + shlex.quote(sys.executable) + """ -B -P -m oggi agents "$@"
 """)
 launcher.chmod(0o755)
-shutil.copytree('oggi',root/'oggi',ignore=shutil.ignore_patterns('target','__pycache__','.DS_Store','.pytest_cache'))
+# desktop/electron/package.py stages the tracked Python sources and native-only adapters.
 PY
 cp assets/oggi/oggi-1600.png "$res/dark.png"
 for n in 16 32 128 256 512; do

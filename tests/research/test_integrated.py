@@ -43,6 +43,28 @@ def test_independent_statistics_and_text():
         integrity.validation(p, "m", v)
 
 
+def test_recomputed_binding_cannot_cover_false_manuscript_numbers():
+    from oggi.agents.research import fusion
+    stats=experiment.summary({"ref":{"a":2,"b":1},"m":{"a":1,"b":0.5}},"ref","m","mae")
+    validation={"statistics":stats}
+    def sign(draft):
+        draft["metric_bindings"]=integrity.digest(
+            dict(report=draft["report"],limitations=draft["limitations"],statistics=stats))
+    draft={"report":"Internal estimates are uncertain.","limitations":"Small test set."}
+    fusion.bind_draft(draft,{"validation":stats})
+    sign(draft)
+    integrity.check_text(draft,validation)
+    draft["report"]=draft["report"].replace("selected method 0.75","selected method 0.001")
+    sign(draft)
+    with pytest.raises(ValueError,match="disagree"):
+        integrity.check_text(draft,validation)
+    draft.pop("_metric_template")
+    with pytest.raises(ValueError,match="reference recorded"):
+        integrity.check_text(draft,validation)
+    with pytest.raises(ValueError,match="reference recorded"):
+        integrity.check_text({"report":"误差为0.001","limitations":"Small."},validation)
+
+
 def test_false_draft_receipt(tmp_path):
     e = Engine(tmp_path)
     r = e.research_create("test", "create")

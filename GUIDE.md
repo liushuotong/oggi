@@ -139,6 +139,8 @@ and pass `linux-64` to the helper below. For Linux ARM64 use
 ```sh
 python -m pip wheel --no-deps . -w dist
 python conda-recipe/build_unix_tools.py osx-arm64  # select your Unix platform
+# Build this binding locally if python-quickjs 1.19.4 is unavailable for the target.
+rattler-build build -r conda-recipe/quickjs/recipe.yaml -c conda-forge --output-dir dist/conda
 rattler-build build -r conda-recipe/core/recipe.yaml -c conda-forge --output-dir dist/conda
 rattler-build build -r conda-recipe/recipe.yaml -c conda-forge -c bioconda --output-dir dist/conda
 ```
@@ -187,7 +189,7 @@ and GFF files with matching stems in separate directories.
 | Change language or theme | Settings → General |
 | Configure a provider | Settings → Models and accounts |
 | Edit global or project guidance | Settings → Instructions |
-| Inspect a Newick file | Settings → Analysis tools → All tools → Newick (source text) |
+| Inspect a Newick file | Tools → Newick (source text) |
 | Inspect tool output, timing and errors | Expand the activity row in a conversation |
 | Start a separate terminal session | Settings → Workspace → TUI |
 
@@ -229,18 +231,21 @@ service may start local programs. Keep credentials outside the file.
 
 ### Live model activity
 
-When a connection returns displayable reasoning or a summary, the desktop
-shows it as it arrives. Click the row to collapse or reopen it. A waiting
-message or a tool with no output has no expandable panel. Some connections
-return only an answer or provide a summary only after completion.
+The desktop groups consecutive reasoning and tool calls within each turn.
+Choose **Settings → General → Reasoning and tools**. **Standard** shows a
+one-line preview during reasoning and collapses it on completion. **Compact**
+keeps progress and elapsed time visible. [**Detailed**](assets/screenshots/activity-detailed.png) expands available
+reasoning and tool output. You can also expand a group by hand. Failures,
+blocked actions and requests for permission stay visible in all three modes.
+Changing this preference only changes the display.
 
 For supported ChatGPT models, oggi requests a reasoning summary automatically
 when model activity is enabled. The selected reasoning effort is preserved.
 Summaries may be absent on individual requests. Only the public summary is
 displayed, and prior chats cannot recover summaries that were never returned.
 
-New desktop chats keep this activity in the local conversation record for
-review. The display history retains up to 250 entries and one million
+New desktop chats restore tool steps from the local trajectory when the
+message position is known. Reasoning history retains up to 250 entries and one million
 characters per conversation, with a limit of 131,072 characters per entry.
 It is separate from the transcript used to restore model context and from
 manual workspace exports. Older conversations cannot recover missing events.
@@ -256,8 +261,8 @@ in recent local projects. It does not publish, sync or upload a transcript.
 
 ### Compacting conversations
 
-Click the context ring beside the model and choose **Compact now**, or send
-`/compact`. The desktop defaults to the current model for summaries. This can
+Open the model menu, choose **Context**, then **Compact now**, or send
+`/compact`. A shortcut ring appears beside the model at 80% context usage. The desktop defaults to the current model for summaries. This can
 use tokens. Choose **Local only** to keep excerpts without calling a model.
 Short exchanges and unsuccessful summaries use local excerpts. The transcript
 stays available. A compacted request retains recent dialogue and refreshes the
@@ -348,6 +353,41 @@ resume. Model call caches also bind the composed prompt, round, goal and source
 identity; changing a step's skills or rules re-runs that step and invalidates
 later cached stages in the round. Files are immutable: re-running a step with new
 content writes `-v2` (and higher) versions instead of overwriting earlier files.
+
+### Project research from the terminal
+
+Run the following commands from the same workspace as the desktop. Both clients
+read the same conversations, plans, skills, review decisions and output files.
+Use `oggi tools --json` for the command inventory. External programs must be
+installed separately. The desktop exposes the two legacy TBtools adapters
+when the selected Conda environment provides them. The app ships native tools.
+
+```bash
+oggi research cycle list
+oggi research cycle profiles
+oggi research cycle pipeline
+oggi research cycle workflows
+oggi research cycle plan "Compare the groups" --file observations.tsv --rounds 2
+oggi research cycle show DRAFT_ID
+oggi research cycle approve DRAFT_ID --revision REVISION
+oggi research cycle status STUDY_ID
+oggi research cycle limits STUDY_ID --minutes 60 --tokens 200000
+oggi research cycle resume STUDY_ID
+```
+
+`plan` creates a local reviewable draft. Use the revision printed by `show`
+after checking the draft. `edit DRAFT_ID overrides.json` refreshes that revision.
+Use `start` for a new cycle, `discover` for question selection, and
+`outline`, `draft` or `review` for writing tasks. Repeat `--file` for individual
+materials. The optional `--options` JSON accepts author and reviewers as
+profile selections with `id` and `model` fields, and a boolean `parallel`.
+Use `--workflow-id` for a saved analysis workflow. Attached workflows run
+after the scientific question passes review. Interrupt a foreground study
+with Ctrl+C. Change live limits in the owning conversation. Another process
+can inspect progress and adjust limits after the study pauses.
+The terminal workbench also understands `/research --plan TASK`, `/research TASK`
+and `/discover TOPIC`. The existing `oggi research start` interface continues
+to handle registered hypothesis tests.
 
 Project defaults are stored in `.oggi/research-pipeline.json`
 (`{"version":1,"steps":{...}}`); the toolbar supports JSON import/export and reset.
@@ -543,7 +583,7 @@ Use `/workspace` to browse folders, `/cd PATH` to switch with Tab completion,
 Use ↑ and ↓ in the main input to recall commands and questions from this session.
 Use `/skills` for family figures, including pan/core accumulation curves. Ask the assistant to read a configured MCP resource or apply a server prompt, or browse servers with `/mcp`. The MCP client reads `~/.config/oggi/mcp.json` or a JSON, JSONC or TOML configuration selected with `OGGI_MCP_CONFIG` and supports stdio, Streamable HTTP and SSE. Use `/mcp resources SERVER` or `/mcp prompts SERVER` to browse a server in the terminal. Other MCP clients can launch `oggi mcp serve` over stdio. Install optional wheel extras with `pip install "oggi[figures,mcp]"`.
 
-In **Settings → Tools & extensions → Tools**, search by original name, ID or command.
+Open **Tools** in the toolbar or enter `/tools` in the desktop chat. Search by original name, ID or command.
 The TBtools badge identifies native ports within each category. Filter by TBtools to see them all.
 Choose a category or page, select a workspace input and a new output, then check the preview.
 Add the command to your plan for review and execution or place it on the workflow canvas.
@@ -1573,8 +1613,9 @@ must be positive finite values. The declared `target` must match the run; use
 to corresponding loci, while HOG constraints refer to the selected ancestral
 node. Unknown relations never become negative constraints.
 
-A different-edge inside a same-connected component quarantines all constraints
-touching that component in `conflicts.tsv`. Duplicate rows are excluded.
+Construction constraints are resolved before the evaluation labels are examined.
+Within each role, a different-edge inside a same-connected component quarantines
+the constraints touching that component in `conflicts.tsv`. Duplicate rows are excluded.
 Evaluation rows sharing a construction source, block, or pair are excluded;
 `--construction-source` can additionally name evidence producers used by graph,
 tree, or synteny inputs. Block IDs must identify events globally across sources.
@@ -1675,6 +1716,13 @@ oggi orthofinder -h
 oggi wgdi -h
 oggi mcscanx -h
 ```
+
+MMseqs uses a private subdirectory under `--tmp`. Self searches exclude
+equal query and target IDs unless `--keep-self` is set. Searches across
+different FASTA files retain matching IDs. WGDI uses separate working folders for
+each comparison and includes within-assembly pairs with `--include-self`.
+MCScanX writes each comparison under `mcscanx_pairs/INDEX_INDEX/` so
+assembly names with underscores cannot collide with other pairs or annotations.
 
 | Wrapper | Capabilities and output |
 | --- | --- |

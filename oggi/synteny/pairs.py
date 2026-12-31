@@ -1,10 +1,8 @@
 import os
 import numpy as np
 import pandas as pd
+from oggi.inputs import BLAST6_COLS, read_blast6
 from oggi.synteny import blocks as coli
-
-BLAST6_COLS = ["qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
-               "qstart", "qend", "sstart", "send", "evalue", "bitscore"]
 
 
 def load_bed(bed_path):
@@ -36,17 +34,14 @@ def make_window(bed, center_gene, up=10, down=10):
 
 
 def _read_blast(blast):
-    if isinstance(blast, str):
-        try:
-            df = pd.read_csv(blast, sep="\t", header=None)
-        except pd.errors.EmptyDataError:
-            return pd.DataFrame(columns=BLAST6_COLS)
-        df.columns = BLAST6_COLS[: df.shape[1]]
-    else:
-        df = blast.copy()
+    if isinstance(blast, (str, os.PathLike)):
+        return read_blast6(blast)
+    df = blast.copy()
     for col in ("qseqid", "sseqid", "evalue", "bitscore"):
         if col not in df.columns:
             raise ValueError("blast is missing column: %s" % col)
+    for col in ("qseqid", "sseqid"):
+        df[col] = df[col].astype(str)
     return df
 
 
@@ -218,7 +213,7 @@ def batch_member_pair_collinearity(manifest_rows, gene_to_assembly, blast_file,
     # Attribute window neighbours by explicit BED membership, never ID prefixes.
     blast = _read_blast(blast_file)
     blast = blast[blast["evalue"] <= evalue]
-    hit_ids = set(blast["qseqid"].astype(str)) | set(blast["sseqid"].astype(str))
+    hit_ids = set(blast["qseqid"]) | set(blast["sseqid"])
     gene_assembly = dict(gene_to_assembly)
     bed_cache = {}
     for asm, bed_path in bed_of.items():
@@ -236,7 +231,7 @@ def batch_member_pair_collinearity(manifest_rows, gene_to_assembly, blast_file,
     from collections import defaultdict
     idx_by_pair = defaultdict(dict)       # (asm_a, asm_b) -> {gene_a: [(gene_b, bitscore)]}
     for r in blast.itertuples(index=False):
-        qa, sa = asm_of(str(r.qseqid)), asm_of(str(r.sseqid))
+        qa, sa = asm_of(r.qseqid), asm_of(r.sseqid)
         if qa is None or sa is None:
             continue
         if qa == sa:

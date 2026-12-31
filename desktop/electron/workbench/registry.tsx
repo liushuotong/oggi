@@ -3,7 +3,7 @@ import {Explorer} from '../components/FileTree'
 import {Preview,GitView,RunView} from '../views/Project'
 import {TerminalView} from '../views/Terminal'
 
-export function registerViews({t,send,preview,menu,sessions,chat,trajectory,workflow,research,scheduled,plan,parameters}){
+export function registerViews({t,send,preview,menu,sessions,chat,catalog,trajectory,workflow,research,scheduled,plan,parameters}){
  const view=(zh,en,zone,scope,render,optional=false)=>({title:t(zh,en),zone,scope,render,optional})
  const run=kind=>a=><RunView {...{a,t,preview,kind,send}}/>
  return {
@@ -14,6 +14,7 @@ export function registerViews({t,send,preview,menu,sessions,chat,trajectory,work
   trajectory:view('轨迹','Trajectory','center','session',trajectory),
   workflow:view('工作流','Workflow','center','session',workflow),
   research:view('自主研究','Research','center','session',research),
+  catalog:view('工具库','Tools','center','session',catalog,true),
   scheduled:view('定时任务','Scheduled tasks','center','project',scheduled,true),
   preview:view('预览','Preview','center','project',(a,node)=><Preview {...{a,t,node}}/>,true),
   plan:view('计划','Plan','right','session',plan),

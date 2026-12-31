@@ -3,7 +3,7 @@ import Markdown,{defaultUrlTransform} from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
-import {Check, Copy, CornerDownLeft, History, Lightbulb, X} from 'lucide-react'
+import {Check, Copy, CornerDownLeft, Lightbulb, X} from 'lucide-react'
 import 'katex/dist/katex.min.css'
 import './rich-text.css'
 
@@ -143,13 +143,11 @@ function localSteps(a,t){
  return suggestions.slice(0,2)
 }
 
-export function NextSteps({a,t,accept,resume}){
+export function NextSteps({a,t,accept}){
  const [hidden,hide]=useState('')
  if(a.prefs.suggestions===false||!a.ready||a.busy||a.drafts[a.inputKey]||a.popup||a.picks?.length)return null
- const previous=!a.stream.length&&a.threads.find(r=>r.area==='active'&&!r.completed&&r.path===a.cwd&&r.id!==a.sid)
- const key=a.sid+':'+a.stream.length+':'+(previous?.id||'')
+ const key=a.sid+':'+a.stream.length
  if(hidden===key)return null
- if(previous)return <div className="nextSteps"><button className="resumeChip" onClick={()=>resume(previous.path,previous.id)}><History/><span className="clip">{t('继续上次对话','Resume chat')} · {previous.title}</span></button><button aria-label={t('隐藏','Hide')} onClick={()=>hide(key)}><X/></button></div>
  if(!a.stream.length||a.stream.at(-1)?.role==='user')return null
  const normalize=text=>text.trim().replace(/[\s。！？.?！!]+$/g,'').toLowerCase()
  const asked=new Set(a.stream.filter(x=>x.role==='user').slice(-6).map(x=>normalize(x.text||'')))
